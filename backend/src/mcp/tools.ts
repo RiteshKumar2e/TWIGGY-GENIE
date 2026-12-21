@@ -61,11 +61,7 @@ export const previewOrderInput = z.object({});
 
 export const placeOrderInput = z.object({
   confirmation_id: z.string().min(10).max(100).describe('The exact confirmation_id returned by the latest preview_order.'),
-  high_value_acknowledged: z
-    .boolean()
-    .optional()
-    .describe('Required (true) only when preview_order said requires_high_value_ack, and only after the user separately confirmed the high amount.'),
-});
+}).strict();
 
 export const trackOrderInput = z.object({
   order_id: orderId.optional().describe('Order id. Omit to track the most recent order.'),
@@ -226,11 +222,11 @@ export const TOOLS = [
     name: 'place_order',
     title: 'Place order',
     description:
-      'Place the order authorised by a confirmation_id from preview_order. Call only after the user explicitly approved the displayed preview. Rejected if the confirmation is missing, invalid, expired, already used, belongs to someone else, or if the cart, prices or availability changed. Orders above ₹2000 also need high_value_acknowledged=true after a separate user confirmation.',
+      'Place the order authorised by a confirmation_id from preview_order. Call only after the user explicitly approved the displayed preview. Rejected if the confirmation is missing, invalid, expired, already used, belongs to someone else, or if the cart, prices or availability changed. Orders above the configured high-value threshold also require a separate server-recorded user confirmation; do not pass an acknowledgement flag.',
     input: placeOrderInput,
     output: orderOutput,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    run: (u, a) => placeOrder(u, { confirmationId: a.confirmation_id, highValueAcknowledged: a.high_value_acknowledged }),
+    run: (u, a) => placeOrder(u, { confirmationId: a.confirmation_id }),
   }),
   def({
     name: 'track_order',

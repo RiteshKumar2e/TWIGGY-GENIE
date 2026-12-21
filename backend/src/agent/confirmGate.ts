@@ -42,8 +42,8 @@ export function isExplicitApproval(text: string): boolean {
 
 export type GateDecision =
   | { action: 'none' }
-  | { action: 'place'; confirmationId: string; highValueAcknowledged: boolean }
-  | { action: 'need_second_ack'; total: number }
+  | { action: 'place'; confirmationId: string }
+  | { action: 'need_second_ack'; confirmationId: string; total: number }
   | { action: 'expired' };
 
 /** Decide, before the LLM runs, whether this user turn authorises the pending preview. */
@@ -51,10 +51,10 @@ export function decide(state: GenieState, userText: string, turn: number, now = 
   const p = state.pending;
   if (!p || p.shownInTurn >= turn || !isExplicitApproval(userText)) return { action: 'none' };
   if (Date.parse(p.expiresAt) <= now) return { action: 'expired' };
-  if (!p.highValue) return { action: 'place', confirmationId: p.confirmationId, highValueAcknowledged: false };
+  if (!p.highValue) return { action: 'place', confirmationId: p.confirmationId };
   const firstAck = state.highValueFirstAckTurn ?? null;
   if (firstAck !== null && firstAck > p.shownInTurn && firstAck < turn) {
-    return { action: 'place', confirmationId: p.confirmationId, highValueAcknowledged: true };
+    return { action: 'place', confirmationId: p.confirmationId };
   }
-  return { action: 'need_second_ack', total: p.total };
+  return { action: 'need_second_ack', confirmationId: p.confirmationId, total: p.total };
 }

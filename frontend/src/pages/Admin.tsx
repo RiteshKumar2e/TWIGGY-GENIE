@@ -392,6 +392,7 @@ function StatCard({ label, value, hint }: { label: string; value: string; hint?:
 function BarSeriesCard({ title, subtitle, items, formatValue, emptyText }: { title: string; subtitle?: string; items: Array<{ label: string; value: number; title: string }>; formatValue: (v: number) => string; emptyText: string }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   const peak = items.length ? Math.max(...items.map((i) => i.value)) : 0;
+  const chartHeight = 160;
   return (
     <div className="card p-5">
       <div className="mb-4 flex items-start justify-between gap-3">
@@ -402,10 +403,10 @@ function BarSeriesCard({ title, subtitle, items, formatValue, emptyText }: { tit
         {items.length > 0 && <span className="text-xs font-medium tabular-nums text-muted">Peak: {formatValue(peak)}</span>}
       </div>
       {items.length > 0 ? (
-        <div className="flex h-44 items-end gap-1.5 pt-2" aria-label={title}>
+        <div className="flex h-44 items-end gap-1.5 overflow-hidden border-b border-line pt-2" role="img" aria-label={title}>
           {items.map((d) => (
-            <div key={d.label} className="group flex h-full flex-1 flex-col justify-end" title={d.title}>
-              <div className="w-full rounded-t-[3px] bg-brand/85 transition-colors group-hover:bg-brand-deep" style={{ height: `${Math.max(4, (d.value / max) * 100)}%` }} />
+            <div key={d.label} className="group flex h-full min-w-0 flex-1 items-end" title={d.title} aria-label={d.title}>
+              <div className="w-full rounded-t-[3px] bg-brand/85 transition-colors group-hover:bg-brand-deep" style={{ height: `${d.value > 0 ? Math.max(4, (d.value / max) * chartHeight) : 0}px` }} />
             </div>
           ))}
         </div>

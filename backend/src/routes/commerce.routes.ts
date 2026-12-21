@@ -4,7 +4,7 @@ import { parse } from '../middleware/validate.js';
 import { currentUser, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { searchRestaurants, getMenu } from '../services/catalog.service.js';
 import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
-import { cancelOrder, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
+import { acknowledgeHighValueOrder, cancelOrder, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
@@ -61,9 +61,15 @@ export function commerceRouter(): Router {
 
   r.post('/orders/preview', async (req, res) => res.json(await previewOrder(currentUser(req).id)));
 
+  r.post('/orders/confirmations/:confirmationId/high-value-ack', async (req, res) => {
+    const params = parse(z.object({ confirmationId: z.string().min(10).max(100) }), req.params);
+    await acknowledgeHighValueOrder(currentUser(req).id, params.confirmationId);
+    res.status(204).end();
+  });
+
   r.post('/orders', async (req, res) => {
     const a = parse(placeOrderInput, req.body);
-    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id, highValueAcknowledged: a.high_value_acknowledged }));
+    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id }));
   });
 
   r.get('/orders', async (req, res) => {

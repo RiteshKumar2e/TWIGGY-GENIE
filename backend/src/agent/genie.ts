@@ -6,6 +6,7 @@ import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { getProfile } from '../services/user.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
+import { acknowledgeHighValueOrder } from '../services/order.service.js';
 import { appendMessage, loadConversation, messageJson, saveState, type MessageRow } from '../services/conversation.service.js';
 import { decide, type GenieState } from './confirmGate.js';
 import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
@@ -154,6 +155,7 @@ export async function runGenieTurn(params: {
     let serverNote: string | null = null;
 
     if (decision.action === 'need_second_ack') {
+      await acknowledgeHighValueOrder(userId, decision.confirmationId);
       state.highValueFirstAckTurn = turn;
       usage.estimated_cost_usd = 0;
       const msg = `Just to double-check: this order comes to **₹${decision.total}**, which is above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Reply **yes** once more to place it, or tell me what to change.`;
@@ -166,7 +168,7 @@ export async function runGenieTurn(params: {
       serverNote = 'The previous order preview expired before the user approved it. Call preview_order again, summarise it, and ask the user to confirm.';
     }
     if (decision.action === 'place') {
-      const res = await traced('place_order', { confirmation_id: decision.confirmationId, high_value_acknowledged: decision.highValueAcknowledged || undefined });
+      const res = await traced('place_order', { confirmation_id: decision.confirmationId });
       state.pending = null;
       state.highValueFirstAckTurn = null;
       if (res.ok) {

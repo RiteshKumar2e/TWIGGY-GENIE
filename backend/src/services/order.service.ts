@@ -79,6 +79,7 @@ export async function previewOrder(userId: string) {
     snapshotJson,
     total: snapshot.total,
     highValue: state.view.high_value,
+    highValueAckAt: null,
     expiresAt,
   });
   return {
@@ -91,16 +92,42 @@ export async function previewOrder(userId: string) {
     instructions:
       'Show this full preview to the user and wait for their explicit approval before calling place_order. ' +
       (state.view.high_value
-        ? `The total exceeds ₹${env.HIGH_VALUE_THRESHOLD_INR}: the user must separately confirm the high amount, then call place_order with high_value_acknowledged=true.`
+        ? `The total exceeds ₹${env.HIGH_VALUE_THRESHOLD_INR}: the server requires a separate high-value confirmation before order placement.`
         : ''),
   };
+}
+
+/** Record a second, explicit high-value approval in the database, never in tool arguments. */
+export async function acknowledgeHighValueOrder(userId: string, confirmationId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const conf = await tx.select().from(schema.orderConfirmations)
+      .where(and(eq(schema.orderConfirmations.id, confirmationId), eq(schema.orderConfirmations.userId, userId))).get();
+    if (!conf) throw new AppError('CONFIRMATION_INVALID', 'Confirmation ID is not valid. Call preview_order again.');
+    if (!conf.highValue) throw new AppError('VALIDATION_ERROR', 'This order does not require high-value confirmation.');
+    if (conf.consumedAt !== null) throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used.');
+    if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
+    if (conf.highValueAckAt !== null) return;
+
+    const updated = await tx.update(schema.orderConfirmations)
+      .set({ highValueAckAt: Date.now() })
+      .where(and(
+        eq(schema.orderConfirmations.id, confirmationId),
+        eq(schema.orderConfirmations.userId, userId),
+        isNull(schema.orderConfirmations.highValueAckAt),
+        isNull(schema.orderConfirmations.consumedAt),
+        gt(schema.orderConfirmations.expiresAt, Date.now()),
+      ));
+    if (updated.rowsAffected !== 1) {
+      throw new AppError('CONFIRMATION_USED', 'This confirmation is no longer available.');
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
 // place_order
 // ---------------------------------------------------------------------------
 
-export async function placeOrder(userId: string, input: { confirmationId: string; highValueAcknowledged?: boolean }) {
+export async function placeOrder(userId: string, input: { confirmationId: string }) {
   if (!input.confirmationId) throw new AppError('CONFIRMATION_REQUIRED', 'place_order requires the confirmation_id returned by preview_order.');
   const conf = await db.select().from(schema.orderConfirmations).where(eq(schema.orderConfirmations.id, input.confirmationId)).get();
   // Unknown and foreign confirmations get the same answer: no ownership oracle.
@@ -109,10 +136,10 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
   }
   if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
-  if (conf.highValue && input.highValueAcknowledged !== true) {
+  if (conf.highValue && conf.highValueAckAt === null) {
     throw new AppError(
       'HIGH_VALUE_CONFIRMATION_REQUIRED',
-      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Ask the user to explicitly confirm the amount, then retry with high_value_acknowledged=true.`,
+      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. The user must separately confirm the amount before placement.`,
       { total: conf.total },
     );
   }
@@ -141,6 +168,7 @@ export async function placeOrder(userId: string, input: { confirmationId: string
           eq(schema.orderConfirmations.userId, userId),
           isNull(schema.orderConfirmations.consumedAt),
           gt(schema.orderConfirmations.expiresAt, now),
+          conf.highValue ? sql`${schema.orderConfirmations.highValueAckAt} IS NOT NULL` : undefined,
         ),
       );
     if (consumed.rowsAffected !== 1) {

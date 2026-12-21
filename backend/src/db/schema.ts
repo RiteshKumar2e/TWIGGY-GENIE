@@ -261,6 +261,7 @@ export const orderConfirmations = sqliteTable(
     snapshotJson: text('snapshot_json').notNull(),
     total: integer('total').notNull(),
     highValue: integer('high_value', { mode: 'boolean' }).notNull(),
+    highValueAckAt: integer('high_value_ack_at'),
     expiresAt: integer('expires_at').notNull(),
     consumedAt: integer('consumed_at'),
     orderId: text('order_id'),

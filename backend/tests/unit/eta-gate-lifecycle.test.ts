@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { estimateEta, haversineKm, isWithinOpenHours, normalizeCity, resolveDeliveryPoint } from '../../src/domain/eta.js';
 import { decide, isExplicitApproval, type GenieState } from '../../src/agent/confirmGate.js';
+import { placeOrderInput } from '../../src/mcp/tools.js';
 import { canTransition } from '../../src/services/order.service.js';
 
 describe('ETA engine', () => {
@@ -41,6 +42,11 @@ describe('ETA engine', () => {
 });
 
 describe('Genie confirmation gate', () => {
+  it('does not accept client-supplied high-value acknowledgement flags', () => {
+    expect(placeOrderInput.safeParse({ confirmation_id: 'cnf_1234567890' }).success).toBe(true);
+    expect(placeOrderInput.safeParse({ confirmation_id: 'cnf_1234567890', high_value_acknowledged: true }).success).toBe(false);
+  });
+
   it.each(['yes', 'Yes, place my order.', 'confirm', 'ok', 'haan order kar do', 'go ahead'])('accepts "%s"', (t) => {
     expect(isExplicitApproval(t)).toBe(true);
   });

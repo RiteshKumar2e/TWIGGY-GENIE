@@ -44,11 +44,31 @@ export const users = sqliteTable(
     email: text('email'),
     passwordHash: text('password_hash'),
     kind: text('kind', { enum: ['standard', 'eval'] }).notNull().default('standard'),
+    role: text('role', { enum: ['customer', 'admin', 'superadmin'] }).notNull().default('customer'),
+    accountStatus: text('account_status', { enum: ['active', 'suspended'] }).notNull().default('active'),
     /** Incremented on logout; tokens carrying an older version are rejected. */
     tokenVersion: integer('token_version').notNull().default(0),
     createdAt: integer('created_at').notNull().default(now),
   },
   (t) => [uniqueIndex('users_email_uq').on(t.email)],
+);
+
+export const adminAuditLogs = sqliteTable(
+  'admin_audit_logs',
+  {
+    id: text('id').primaryKey(),
+    adminId: text('admin_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    action: text('action').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    reason: text('reason'),
+    metadataJson: text('metadata_json').notNull().default('{}'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [
+    index('admin_audit_logs_created_idx').on(t.createdAt),
+    index('admin_audit_logs_admin_idx').on(t.adminId),
+  ],
 );
 
 export const userProfiles = sqliteTable('user_profiles', {

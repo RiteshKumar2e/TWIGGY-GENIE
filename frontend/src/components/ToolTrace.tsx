@@ -4,7 +4,7 @@ import type { ToolTrace as Trace } from '../lib/types';
 import { TOOL_LABEL } from '../lib/format';
 
 const ICON = {
-  running: <CircleDashed className="size-3.5 animate-spin text-warning" />,
+  running: <CircleDashed className="size-3.5 text-warning" />,
   completed: <CheckCircle2 className="size-3.5 text-success" />,
   awaiting_confirmation: <Hourglass className="size-3.5 text-brand" />,
   failed: <XCircle className="size-3.5 text-danger" />,
@@ -18,17 +18,18 @@ export function ToolTrace({ traces, defaultOpen }: { traces: Trace[]; defaultOpe
   if (!traces.length) return null;
   const running = traces.some((t) => t.status === 'running');
   return (
-    <div className="rounded-lg border border-line bg-subtle/50 text-xs">
+    <div className="rounded-md border border-line bg-surface text-xs">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-ink-soft" aria-expanded={open}>
-        <span className="font-mono text-[10px] tracking-wide text-muted">MCP</span>
+        <span className="text-[11px] font-medium text-muted">Tools</span>
         <span className="flex-1">{running ? 'Working…' : `${traces.length} tool call${traces.length > 1 ? 's' : ''}`}</span>
         <span className="flex -space-x-0.5">{traces.slice(-5).map((t) => <span key={t.id}>{ICON[t.status]}</span>)}</span>
         <ChevronDown className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
         <ol className="space-y-1.5 border-t border-line px-3 py-2">
-          {traces.map((t) => (
+          {traces.map((t, n) => (
             <li key={t.id} className="flex gap-2">
+              <span className="w-4 pt-px text-right text-[10px] tabular-nums text-muted">{n + 1}</span>
               <span className="mt-0.5">{ICON[t.status]}</span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2">

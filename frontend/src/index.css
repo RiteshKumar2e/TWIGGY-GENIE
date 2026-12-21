@@ -9,6 +9,7 @@
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-editorial: 'Newsreader', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
 
   --color-bg: #f6f7f1;          /* page background */
   --color-subtle: #eef1e8;      /* secondary surface */
@@ -39,6 +40,8 @@
 
 @layer base {
   html { background: var(--color-bg); color: var(--color-ink); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  html, body { overflow-x: clip; }
+  img, svg, video, canvas { max-width: 100%; }
   body { font-family: var(--font-sans); font-size: 15px; line-height: 1.55; font-feature-settings: 'cv11', 'ss01', 'tnum' 0; }
   h1, h2, h3, .font-display { font-family: var(--font-sans); font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
   ::selection { background: var(--color-sage-light); }

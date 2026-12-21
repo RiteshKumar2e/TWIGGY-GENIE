@@ -2,6 +2,8 @@ import type { Request, Response, NextFunction } from 'express';
 import { AppError } from '../lib/errors.js';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { authenticate, type AuthUser } from '../services/user.service.js';
+import { db, schema } from '../db/client.js';
+import { eq } from 'drizzle-orm';
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -20,6 +22,26 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     if (!m?.[1]) throw new AppError('UNAUTHENTICATED', 'Missing bearer token.');
     req.accessToken = m[1].trim();
     req.user = await authenticate(req.accessToken);
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  try {
+    const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '');
+    if (!m?.[1]) throw new AppError('UNAUTHENTICATED', 'Missing bearer token.');
+    req.accessToken = m[1].trim();
+    req.user = await authenticate(req.accessToken);
+    const row = await db
+      .select({ role: schema.users.role, accountStatus: schema.users.accountStatus })
+      .from(schema.users)
+      .where(eq(schema.users.id, req.user.id))
+      .get();
+    if (!row || row.accountStatus !== 'active' || !['admin', 'superadmin'].includes(row.role)) {
+      throw new AppError('FORBIDDEN', 'Administrator access required.');
+    }
     next();
   } catch (e) {
     next(e);

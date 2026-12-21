@@ -25,7 +25,7 @@ export function OrdersPage() {
           <li key={o.order_id}>
             <Link to={`/orders/${o.order_id}`} className="card flex items-center gap-4 p-4 transition-shadow hover:shadow-[var(--shadow-lift)]">
               <div className="min-w-0 flex-1">
-                <div className="font-display text-lg text-ink">{o.restaurant.name}</div>
+                <div className="font-medium text-ink">{o.restaurant.name}</div>
                 <div className="text-xs text-muted">{dateTime(o.placed_at)} · {o.order_id.slice(-8)}</div>
               </div>
               <Badge tone={tone(o.status)}>{STATUS_LABEL[o.status]}</Badge>

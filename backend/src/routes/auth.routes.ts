@@ -24,6 +24,8 @@ const profileFields = {
 const SignupBody = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  // Honeypot: hidden from people, so only form-filling bots send a value.
+  website: z.string().max(0, 'Signup could not be completed').optional(),
   ...profileFields,
 });
 const LoginBody = z.object({ email: z.string().trim().max(254), password: z.string().min(1).max(128) });

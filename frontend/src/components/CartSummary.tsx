@@ -2,20 +2,31 @@ import { AlertTriangle, Clock, MapPin, Minus, Plus, ShieldCheck, Trash2 } from '
 import type { Cart } from '../lib/types';
 import { allergenLabel, DIET_LABEL, inr } from '../lib/format';
 import { Badge, VegMark } from './ui';
+import { useEffect, useRef } from 'react';
+import { highlight } from '../animations/gsap/transitions';
+import { useReveal } from '../animations/hooks/useReveal';
 
 export function CartSummary({ cart, editable, onQty, busy, compact }: { cart: Cart; editable?: boolean; onQty?: (dishId: string, qty: number) => void; busy?: boolean; compact?: boolean }) {
+  const totalRef = useRef<HTMLDivElement>(null);
+  const prevTotal = useRef(cart.total);
+  // Tint the total briefly when it changes (Genie or the user edited the cart).
+  useEffect(() => {
+    if (prevTotal.current !== cart.total) highlight(totalRef.current);
+    prevTotal.current = cart.total;
+  }, [cart.total]);
+  const listRef = useReveal<HTMLUListElement>([cart.items.map((i) => i.dish_id).join()]);
   return (
     <div className="space-y-4">
       {cart.restaurant && (
         <div>
           <div className="eyebrow">From</div>
-          <div className="font-display text-lg leading-tight text-ink">{cart.restaurant.name}</div>
+          <div className="text-base font-semibold leading-tight text-ink">{cart.restaurant.name}</div>
           <div className="text-xs text-muted">{cart.restaurant.cuisine} · {cart.restaurant.city}</div>
         </div>
       )}
-      <ul className="divide-y divide-line/70">
+      <ul ref={listRef} className="divide-y divide-line/70">
         {cart.items.map((i) => (
-          <li key={i.dish_id} className="flex items-start gap-3 py-2.5">
+          <li key={i.dish_id} data-reveal className="flex items-start gap-3 py-2.5">
             <span className="mt-1"><VegMark type={i.veg_type} /></span>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-ink">{i.name}</div>
@@ -43,7 +54,7 @@ export function CartSummary({ cart, editable, onQty, busy, compact }: { cart: Ca
         <Row k="Item total" v={inr(cart.subtotal)} />
         <Row k="Delivery fee" v={inr(cart.delivery_fee)} />
         <Row k="Platform fee" v={inr(cart.platform_fee)} />
-        <div className="flex justify-between pt-1.5 text-base font-semibold text-ink"><dt>Total</dt><dd className="tabular-nums">{inr(cart.total)}</dd></div>
+        <div ref={totalRef} className="-mx-1.5 flex justify-between rounded px-1.5 pt-1.5 text-base font-semibold text-ink"><dt>Total</dt><dd className="tabular-nums">{inr(cart.total)}</dd></div>
       </dl>
       {!compact && (
         <div className="space-y-2 text-xs text-muted">

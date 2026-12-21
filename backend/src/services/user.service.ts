@@ -96,6 +96,7 @@ export async function login(emailRaw: string, password: string) {
   const row = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
   const ok = await verifyPassword(password, row?.passwordHash ?? DUMMY_HASH);
   if (!row || !row.passwordHash || !ok) throw new AppError('UNAUTHENTICATED', 'Invalid email or password.');
+  if (row.accountStatus === 'suspended') throw new AppError('FORBIDDEN', 'This account has been suspended.');
   return { ...signAccessToken({ sub: row.id, tv: row.tokenVersion, kind: row.kind }), userId: row.id };
 }
 

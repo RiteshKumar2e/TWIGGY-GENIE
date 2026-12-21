@@ -17,6 +17,8 @@ const EnvSchema = z.object({
   INTERNAL_MCP_URL: z.string().url().optional(),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
   TRUST_PROXY: z.coerce.number().int().min(0).default(1),
+  /** Redirect plain-HTTP requests to HTTPS (behind a TLS-terminating proxy). Defaults on in production. */
+  FORCE_HTTPS: z.enum(['true', 'false']).optional(),
 
   // Turso is the only supported database. Local files and in-memory DBs are rejected.
   DATABASE_URL: z
@@ -78,3 +80,4 @@ function loadEnv(): Env {
 
 export const env: Env = loadEnv();
 export const isProd = env.NODE_ENV === 'production';
+export const forceHttps = env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : isProd;

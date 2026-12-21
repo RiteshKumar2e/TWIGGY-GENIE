@@ -8,6 +8,7 @@ import type { MenuDish, MenuResponse } from '../lib/types';
 import { allergenLabel, inr } from '../lib/format';
 import { RestaurantCover } from '../components/RestaurantCover';
 import { Badge, Button, ErrorNote, SpiceMeter, Spinner, VegMark } from '../components/ui';
+import { useReveal } from '../animations/hooks/useReveal';
 
 export function RestaurantPage() {
   const { id = '' } = useParams();
@@ -22,6 +23,8 @@ export function RestaurantPage() {
     const f = filter.trim().toLowerCase();
     return (menu.data?.dishes ?? []).filter((d) => (!onlyEligible || d.eligible) && (!f || d.name.toLowerCase().includes(f)));
   }, [menu.data, filter, onlyEligible]);
+
+  const listRef = useReveal<HTMLUListElement>([id, dishes.length, onlyEligible, filter]);
 
   const addDish = async (d: MenuDish, replace = false) => {
     setNotice(null);
@@ -51,7 +54,7 @@ export function RestaurantPage() {
               <p className="mt-1 text-sm text-muted">{r.cuisine} · {r.city} · {'₹'.repeat(r.price_band ?? 1)}</p>
             </div>
             <div className="flex items-center gap-2">
-              {r.rating != null && <span className="inline-flex items-center gap-1 rounded-md bg-success px-2 py-1 text-sm font-semibold text-surface"><Star className="size-3.5 fill-current" />{r.rating.toFixed(1)}</span>}
+              {r.rating != null && <span className="inline-flex items-center gap-1 rounded-md bg-success-soft px-2 py-1 text-sm font-semibold text-success"><Star className="size-3.5 fill-current" />{r.rating.toFixed(1)}</span>}
               {r.is_open ? <Badge tone="success">Open · {r.open_hours}</Badge> : <Badge tone="danger">Closed</Badge>}
             </div>
           </div>
@@ -70,7 +73,7 @@ export function RestaurantPage() {
       </div>
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
-        <h2 className="text-2xl text-ink">Menu</h2>
+        <h2 className="text-lg text-ink">Menu</h2>
         <span className="text-sm text-muted">{menu.data.eligible_count} of {menu.data.dish_count} dishes fit your diet and allergies</span>
         <div className="ml-auto flex items-center gap-3">
           <label className="flex items-center gap-2 text-sm text-ink-soft"><input type="checkbox" checked={onlyEligible} onChange={(e) => setOnlyEligible(e.target.checked)} className="accent-brand" />Only dishes for me</label>
@@ -89,9 +92,9 @@ export function RestaurantPage() {
         </div>
       )}
 
-      <ul className="mt-4 divide-y divide-line rounded-[10px] border border-line bg-surface">
+      <ul ref={listRef} className="mt-4 divide-y divide-line rounded-lg border border-line bg-surface">
         {dishes.map((d) => (
-          <li key={d.dish_id} className={`flex items-start gap-4 p-4 ${d.eligible ? '' : 'bg-subtle/40'}`}>
+          <li key={d.dish_id} data-reveal className={`flex items-start gap-4 p-4 ${d.eligible ? '' : 'bg-subtle/40'}`}>
             <span className="mt-1.5"><VegMark type={d.veg_type} /></span>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">

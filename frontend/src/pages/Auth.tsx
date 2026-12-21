@@ -12,10 +12,10 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
   return (
     <div className="flex min-h-dvh items-start justify-center bg-surface px-4 py-12 md:items-center">
       <div className="w-full max-w-md space-y-6">
-        <Link to="/welcome" className="block text-center"><Logo /></Link>
+        <Link to="/welcome" className="flex justify-center" aria-label="Twiggy Genie home"><Logo height={34} /></Link>
         <div className="card space-y-5 p-6 md:p-8">
           <div>
-            <h1 className="text-3xl text-ink">{title}</h1>
+            <h1 className="text-xl text-ink">{title}</h1>
             <p className="mt-1 text-sm text-muted">{subtitle}</p>
           </div>
           {children}
@@ -72,7 +72,7 @@ export function Login() {
 
 export function Signup() {
   const finish = useFinish();
-  const [form, setForm] = useState({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg' as Diet, allergens: [] as string[], budget: '', address: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg' as Diet, allergens: [] as string[], budget: '', address: '', website: '' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -86,6 +86,7 @@ export function Signup() {
         json: {
           email: form.email, password: form.password, name: form.name || undefined, city: form.city, diet: form.diet,
           allergens: form.allergens, budget: form.budget ? Number(form.budget) : undefined, delivery_address: form.address || undefined,
+          website: form.website || undefined,
         },
       });
       finish(r.token, r.profile);
@@ -97,8 +98,8 @@ export function Signup() {
   };
   return (
     <Shell title="Create your account" subtitle="Your diet and allergies protect every order, wherever you place it.">
-      <form onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+      <form onSubmit={submit} className="relative space-y-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Name"><input className="input" autoComplete="name" value={form.name} onChange={(e) => set('name', e.target.value)} /></Field>
           <Field label="City">
             <select className="input" value={form.city} onChange={(e) => set('city', e.target.value)}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select>
@@ -123,12 +124,17 @@ export function Signup() {
             })}
           </div>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Budget per order (₹)" hint="Optional"><input className="input" type="number" min={1} inputMode="numeric" value={form.budget} onChange={(e) => set('budget', e.target.value)} /></Field>
           <Field label="Delivery address" hint="Optional"><input className="input" autoComplete="street-address" value={form.address} onChange={(e) => set('address', e.target.value)} /></Field>
         </div>
+        {/* Honeypot: off-screen and skipped by keyboard and screen readers. Bots that fill every field get rejected. */}
+        <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+          <label>Website<input tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => set('website', e.target.value)} /></label>
+        </div>
         {error && <ErrorNote>{error}</ErrorNote>}
         <Button type="submit" loading={busy} className="w-full" size="lg">Create account</Button>
+        <p className="text-center text-xs text-muted">By creating an account you agree to the <Link className="underline underline-offset-2 hover:text-ink" to="/terms">terms of use</Link> and <Link className="underline underline-offset-2 hover:text-ink" to="/privacy">privacy policy</Link>.</p>
       </form>
       <p className="text-center text-sm text-muted">Already have an account? <Link className="font-medium text-brand hover:underline" to="/login">Log in</Link></p>
     </Shell>

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "South Indian",
+    "restaurant_count": 18,
+    "dish_count": 450,
+    "min_price": 184,
+    "max_price": 409
+  },
+  {
+    "name": "Chinese",
+    "restaurant_count": 15,
+    "dish_count": 375,
+    "min_price": 184,
+    "max_price": 409
+  },
+  {
+    "name": "Street Food",
+    "restaurant_count": 15,
+    "dish_count": 375,
+    "min_price": 92,
+    "max_price": 204
+  },
+  {
+    "name": "Healthy",
+    "restaurant_count": 15,
+    "dish_count": 375,
+    "min_price": 218,
+    "max_price": 483
+  },
+  {
+    "name": "North Indian",
+    "restaurant_count": 15,
+    "dish_count": 375,
+    "min_price": 184,
+    "max_price": 409
+  },
+  {
+    "name": "Seafood",
+    "restaurant_count": 15,
+    "dish_count": 375,
+    "min_price": 319,
+    "max_price": 706
+  },
+  {
+    "name": "Biryani",
+    "restaurant_count": 14,
+    "dish_count": 350,
+    "min_price": 184,
+    "max_price": 409
+  },
+  {
+    "name": "Desserts",
+    "restaurant_count": 13,
+    "dish_count": 325,
+    "min_price": 100,
+    "max_price": 223
+  }
+]

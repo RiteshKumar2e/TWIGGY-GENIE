@@ -7,6 +7,9 @@ import type { SearchResponse } from '../lib/types';
 import { allergenLabel, CUISINES, DIET_LABEL, inr } from '../lib/format';
 import { RestaurantCover } from '../components/RestaurantCover';
 import { Badge, EmptyState, ErrorNote, Spinner, VegMark } from '../components/ui';
+import { Carousel } from '../components/Carousel';
+import { CUISINE_SLIDER, RESTAURANT_SLIDER } from '../animations/glide/sliderConfig';
+import { useReveal } from '../animations/hooks/useReveal';
 
 const SORTS = [
   { v: 'relevance', l: 'Best match' },
@@ -32,13 +35,17 @@ export function Discover() {
   }, [params]);
   const search = useQuery({ queryKey: ['search', qs], queryFn: () => api<SearchResponse>(`/api/restaurants?${qs}`) });
   const page = Number(params.get('page') ?? 1);
+  // Featured: the city's top-rated restaurants (real search, sorted by rating), shown when no filter is active.
+  const featured = useQuery({ queryKey: ['featured'], queryFn: () => api<SearchResponse>('/api/restaurants?sort_by=rating&page_size=12') });
+  const filtered = [...params.keys()].some((k) => k !== 'page');
+  const gridRef = useReveal([qs, search.data?.results.length]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6 md:py-8">
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="eyebrow">Discover</p>
-          <h1 className="text-2xl text-ink">Restaurants in {search.data?.city ?? 'your city'}</h1>
+          <h1 className="text-2xl text-ink">Restaurants in {search.data?.city ?? params.get('city') ?? 'your city'}</h1>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); set('query', q.trim() || null); }} className="relative w-full md:w-96">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
@@ -76,6 +83,38 @@ export function Discover() {
         </div>
       </div>
 
+      <Carousel
+        title="Browse by cuisine"
+        items={CUISINES}
+        options={CUISINE_SLIDER}
+        getKey={(c) => c}
+        render={(c) => (
+          <button onClick={() => set('cuisine', params.get('cuisine') === c ? null : c)} aria-pressed={params.get('cuisine') === c}
+            className={`w-full rounded-lg border px-3 py-3 text-left text-sm transition-colors ${params.get('cuisine') === c ? 'border-brand bg-brand-soft font-medium text-brand-deep' : 'border-line bg-surface text-ink-soft hover:border-sage'}`}>
+            {c}
+          </button>
+        )}
+      />
+
+      {!filtered && featured.data && (
+        <Carousel
+          title="Top rated near you"
+          subtitle={`Highest-rated restaurants delivering in ${featured.data.city ?? 'your city'}`}
+          items={featured.data.results}
+          options={RESTAURANT_SLIDER}
+          getKey={(r) => r.restaurant_id}
+          render={(r) => (
+            <Link to={`/restaurants/${r.restaurant_id}`} className="card block overflow-hidden transition-shadow hover:shadow-[var(--shadow-lift)]">
+              <RestaurantCover cuisine={r.cuisine} name={r.name} />
+              <div className="space-y-1 p-3">
+                <div className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{r.name}</span>{r.rating != null && <span className="text-xs font-medium text-success">★ {r.rating.toFixed(1)}</span>}</div>
+                <div className="text-xs text-muted">{r.cuisine}{r.fastest_eta_minutes != null ? ` · from ${r.fastest_eta_minutes} min` : ''}</div>
+              </div>
+            </Link>
+          )}
+        />
+      )}
+
       {search.data && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <ShieldCheck className="size-3.5 text-success" /> Showing only dishes safe for you:
@@ -91,17 +130,18 @@ export function Discover() {
         <EmptyState icon={<Search className="size-8" />} title="Nothing matches yet">Try removing a filter, or ask Genie for ideas.</EmptyState>
       )}
 
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <h2 className="text-lg text-ink">{filtered ? `${search.data?.total_results ?? 0} results` : 'All restaurants'}</h2>
+      <div ref={gridRef} className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {search.data?.results.map((r) => (
-          <Link key={r.restaurant_id} to={`/restaurants/${r.restaurant_id}`} className="card group overflow-hidden transition-shadow hover:shadow-[var(--shadow-lift)]">
+          <Link key={r.restaurant_id} data-reveal to={`/restaurants/${r.restaurant_id}`} className="card group overflow-hidden transition-shadow hover:shadow-[var(--shadow-lift)]">
             <RestaurantCover cuisine={r.cuisine} name={r.name} />
             <div className="space-y-3 p-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-xl leading-tight text-ink group-hover:text-brand">{r.name}</h3>
+                  <h3 className="text-base leading-tight text-ink group-hover:text-brand-deep">{r.name}</h3>
                   <p className="text-xs text-muted">{r.cuisine} · {'₹'.repeat(r.price_band ?? 1)}</p>
                 </div>
-                {r.rating != null && <span className="inline-flex items-center gap-1 rounded-md bg-success px-1.5 py-0.5 text-xs font-semibold text-surface"><Star className="size-3 fill-current" />{r.rating.toFixed(1)}</span>}
+                {r.rating != null && <span className="inline-flex items-center gap-1 rounded-md bg-success-soft px-1.5 py-0.5 text-xs font-semibold text-success"><Star className="size-3 fill-current" />{r.rating.toFixed(1)}</span>}
               </div>
               <div className="flex items-center gap-3 text-xs text-ink-soft">
                 {r.fastest_eta_minutes != null && <span className="inline-flex items-center gap-1"><Clock className="size-3.5" />from {r.fastest_eta_minutes} min</span>}

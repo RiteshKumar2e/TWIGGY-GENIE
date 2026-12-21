@@ -7,16 +7,17 @@ import { hashPassword, verifyPassword, DUMMY_HASH } from '../auth/password.js';
 import { signAccessToken, verifyAccessToken } from '../auth/jwt.js';
 import { normalizeAllergens } from '../domain/allergens.js';
 import { normalizeCity } from '../domain/eta.js';
+import { env } from '../config/env.js';
 
 export interface AuthUser {
   id: string;
-  kind: 'standard' | 'eval';
+  kind: 'standard' | 'eval' | 'demo';
 }
 
 export interface ProfileView {
   userId: string;
   email: string | null;
-  kind: 'standard' | 'eval';
+  kind: 'standard' | 'eval' | 'demo';
   displayName: string | null;
   city: string | null;
   deliveryAddress: string | null;
@@ -51,7 +52,7 @@ export async function authenticate(token: string): Promise<AuthUser> {
 }
 
 async function createUserWithProfile(
-  user: { email: string | null; passwordHash: string | null; kind: 'standard' | 'eval' },
+  user: { email: string | null; passwordHash: string | null; kind: 'standard' | 'eval' | 'demo' },
   profile: ProfileInput,
 ): Promise<string> {
   const id = newId('usr');
@@ -100,11 +101,30 @@ export async function login(emailRaw: string, password: string) {
   return { ...signAccessToken({ sub: row.id, tv: row.tokenVersion, kind: row.kind }), userId: row.id };
 }
 
-/** Revokes every token issued to the user so far. */
+/**
+ * Revokes every token issued to the user so far. The shared demo account is the exception: many
+ * judges use it at once, so one person logging out must not sign everyone else out. Their token
+ * is simply dropped by the browser and expires on its own.
+ */
 export async function logout(userId: string): Promise<void> {
-  const row = await db.select({ tv: schema.users.tokenVersion }).from(schema.users).where(eq(schema.users.id, userId)).get();
-  if (!row) return;
+  const row = await db.select({ tv: schema.users.tokenVersion, kind: schema.users.kind }).from(schema.users).where(eq(schema.users.id, userId)).get();
+  if (!row || row.kind === 'demo') return;
   await db.update(schema.users).set({ tokenVersion: row.tv + 1 }).where(eq(schema.users.id, userId));
+}
+
+/**
+ * One-click hackathon demo: a real session for the seeded demo customer. No credentials travel from
+ * the browser; the server decides which account. Refuses unless enabled, and only ever for an
+ * active customer-role account of kind 'demo', so it can never hand out an admin session.
+ */
+export async function demoLogin() {
+  if (!env.DEMO_LOGIN_ENABLED) throw new AppError('NOT_FOUND', 'Demo access is not enabled on this server.');
+  const row = await db.select().from(schema.users).where(eq(schema.users.email, env.DEMO_CUSTOMER_EMAIL.toLowerCase())).get();
+  if (!row || row.kind !== 'demo' || row.role !== 'customer') {
+    throw new AppError('SERVICE_UNAVAILABLE', 'The demo account has not been set up yet. Run npm run db:seed-demo on the server.');
+  }
+  if (row.accountStatus !== 'active') throw new AppError('FORBIDDEN', 'The demo account is currently disabled.');
+  return { ...signAccessToken({ sub: row.id, tv: row.tokenVersion, kind: 'demo' }), userId: row.id };
 }
 
 /**

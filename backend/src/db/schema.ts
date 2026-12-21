@@ -43,7 +43,8 @@ export const users = sqliteTable(
     /** Null for evaluator-provisioned users, which authenticate with a token only. */
     email: text('email'),
     passwordHash: text('password_hash'),
-    kind: text('kind', { enum: ['standard', 'eval'] }).notNull().default('standard'),
+    /** standard = signed-up customer · eval = evaluator-provisioned · demo = shared hackathon demo customer. */
+    kind: text('kind', { enum: ['standard', 'eval', 'demo'] }).notNull().default('standard'),
     role: text('role', { enum: ['customer', 'admin', 'superadmin'] }).notNull().default('customer'),
     accountStatus: text('account_status', { enum: ['active', 'suspended'] }).notNull().default('active'),
     /** Incremented on logout; tokens carrying an older version are rejected. */

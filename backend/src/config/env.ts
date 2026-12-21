@@ -34,6 +34,11 @@ const EnvSchema = z.object({
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(15).default(11),
   ADMIN_BOOTSTRAP_EMAIL: z.string().email().optional(),
   ADMIN_BOOTSTRAP_PASSWORD: z.string().min(12).max(128).optional(),
+  /** Hackathon demo customer: one-click login on /login. Off unless explicitly enabled. */
+  DEMO_LOGIN_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  DEMO_CUSTOMER_EMAIL: z.string().email().default('demo.customer@twiggy-genie.demo'),
+  /** Optional: lets the demo account also sign in through the normal form. Never sent to the browser. */
+  DEMO_CUSTOMER_PASSWORD: z.string().min(12).max(128).optional(),
 
   LLM_PROVIDER: z.enum(['groq', 'google']).default('groq'),
   LLM_MODEL: z.string().optional(),

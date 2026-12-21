@@ -8,7 +8,7 @@ const AUDIENCE = 'twiggy-api';
 export interface AccessClaims {
   sub: string;
   tv: number;
-  kind: 'standard' | 'eval';
+  kind: 'standard' | 'eval' | 'demo';
 }
 
 export function signAccessToken(claims: AccessClaims): { token: string; expiresAt: number } {
@@ -32,7 +32,7 @@ export function verifyAccessToken(token: string): AccessClaims & { exp: number }
     if (typeof p === 'string' || typeof p.sub !== 'string' || typeof p.tv !== 'number' || typeof p.exp !== 'number') {
       throw new AppError('UNAUTHENTICATED', 'Invalid access token.');
     }
-    const kind = p.kind === 'eval' ? 'eval' : 'standard';
+    const kind = p.kind === 'eval' || p.kind === 'demo' ? p.kind : 'standard';
     return { sub: p.sub, tv: p.tv, kind, exp: p.exp };
   } catch (e) {
     if (e instanceof AppError) throw e;

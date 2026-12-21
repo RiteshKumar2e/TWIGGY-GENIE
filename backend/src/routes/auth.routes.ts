@@ -4,7 +4,7 @@ import { DIETS } from '../db/schema.js';
 import { parse } from '../middleware/validate.js';
 import { requireAuth, currentUser } from '../middleware/auth.js';
 import { authLimiter, evalTokenLimiter } from '../middleware/rateLimit.js';
-import { createEvalUser, getProfile, login, logout, signup, updateProfile } from '../services/user.service.js';
+import { createEvalUser, demoLogin, getProfile, login, logout, signup, updateProfile } from '../services/user.service.js';
 import { normalizeCity } from '../domain/eta.js';
 
 const allergens = z.array(z.string().trim().min(2).max(40)).max(15);
@@ -80,6 +80,12 @@ export function authRouter(): Router {
   r.post('/auth/login', authLimiter, async (req, res) => {
     const b = parse(LoginBody, req.body);
     const out = await login(b.email, b.password);
+    res.json({ token: out.token, expires_at: out.expiresAt, profile: profileJson(await getProfile(out.userId)) });
+  });
+
+  // Hackathon demo: same tokens, same rules as any customer; rate-limited like login.
+  r.post('/auth/demo', authLimiter, async (_req, res) => {
+    const out = await demoLogin();
     res.json({ token: out.token, expires_at: out.expiresAt, profile: profileJson(await getProfile(out.userId)) });
   });
 

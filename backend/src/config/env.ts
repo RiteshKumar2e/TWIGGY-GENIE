@@ -32,6 +32,8 @@ const EnvSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 7),
   BCRYPT_ROUNDS: z.coerce.number().int().min(8).max(15).default(11),
+  ADMIN_BOOTSTRAP_EMAIL: z.string().email().optional(),
+  ADMIN_BOOTSTRAP_PASSWORD: z.string().min(12).max(128).optional(),
 
   LLM_PROVIDER: z.enum(['groq', 'google']).default('groq'),
   LLM_MODEL: z.string().optional(),

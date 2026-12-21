@@ -14,6 +14,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "admin:bootstrap": "tsx scripts/bootstrap-admin.ts",
     "db:audit": "tsx scripts/audit-dataset.ts",
     "test": "vitest run",
     "evals": "tsx scripts/run-evals.ts"

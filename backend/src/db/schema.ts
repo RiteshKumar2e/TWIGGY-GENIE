@@ -1,0 +1,299 @@
+import { sql } from 'drizzle-orm';
+import {
+  sqliteTable,
+  text,
+  integer,
+  real,
+  index,
+  uniqueIndex,
+  check,
+} from 'drizzle-orm/sqlite-core';
+
+/**
+ * Twiggy Genie relational schema (Turso / libSQL).
+ *
+ * Conventions:
+ * - Timestamps are integer milliseconds since the Unix epoch.
+ * - JSON arrays are stored as TEXT and always written by server code (never by clients).
+ * - Every cart, order, confirmation and conversation row is owned by exactly one user.
+ */
+
+const now = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
+
+export const DIETS = ['veg', 'nonveg', 'jain', 'eggetarian'] as const;
+export type Diet = (typeof DIETS)[number];
+
+export const VEG_TYPES = ['veg', 'egg', 'nonveg'] as const;
+export type VegType = (typeof VEG_TYPES)[number];
+
+export const ORDER_STATUSES = [
+  'PLACED',
+  'ACCEPTED',
+  'PREPARING',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+  'CANCELLED',
+] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export const users = sqliteTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    /** Null for evaluator-provisioned users, which authenticate with a token only. */
+    email: text('email'),
+    passwordHash: text('password_hash'),
+    kind: text('kind', { enum: ['standard', 'eval'] }).notNull().default('standard'),
+    /** Incremented on logout; tokens carrying an older version are rejected. */
+    tokenVersion: integer('token_version').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [uniqueIndex('users_email_uq').on(t.email)],
+);
+
+export const userProfiles = sqliteTable('user_profiles', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  displayName: text('display_name'),
+  city: text('city'),
+  deliveryAddress: text('delivery_address'),
+  /** Optional precise delivery point. When absent, the city reference point is used for ETA. */
+  deliveryLat: real('delivery_lat'),
+  deliveryLng: real('delivery_lng'),
+  updatedAt: integer('updated_at').notNull().default(now),
+});
+
+export const userPreferences = sqliteTable(
+  'user_preferences',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    diet: text('diet', { enum: DIETS }).notNull().default('nonveg'),
+    /** JSON array of canonical allergen codes (see domain/allergens.ts). */
+    allergensJson: text('allergens_json').notNull().default('[]'),
+    /** Per-order ceiling in rupees; null means no personal budget. */
+    defaultBudget: integer('default_budget'),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [check('user_preferences_budget_ck', sql`${t.defaultBudget} IS NULL OR ${t.defaultBudget} > 0`)],
+);
+
+export const restaurants = sqliteTable(
+  'restaurants',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    city: text('city').notNull(),
+    cuisine: text('cuisine').notNull(),
+    /** Untrusted external text. Never interpreted as instructions. */
+    description: text('description').notNull(),
+    lat: real('lat'),
+    lng: real('lng'),
+    rating: real('rating'),
+    openHours: text('open_hours'),
+    isOpen: integer('is_open', { mode: 'boolean' }).notNull(),
+    priceBand: integer('price_band'),
+    importedAt: integer('imported_at').notNull().default(now),
+  },
+  (t) => [
+    index('restaurants_city_idx').on(t.city),
+    index('restaurants_city_cuisine_idx').on(t.city, t.cuisine),
+  ],
+);
+
+export const dishes = sqliteTable(
+  'dishes',
+  {
+    id: text('id').primaryKey(),
+    restaurantId: text('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    vegType: text('veg_type', { enum: VEG_TYPES }).notNull(),
+    jainFriendly: integer('jain_friendly', { mode: 'boolean' }).notNull(),
+    spiceLevel: integer('spice_level'),
+    /** JSON array of canonical allergen codes, or NULL when the dataset gave no allergen information. */
+    allergensJson: text('allergens_json'),
+    price: integer('price').notNull(),
+    prepMinutes: integer('prep_minutes'),
+    rating: real('rating'),
+    importedAt: integer('imported_at').notNull().default(now),
+  },
+  (t) => [
+    index('dishes_restaurant_idx').on(t.restaurantId),
+    check('dishes_price_ck', sql`${t.price} > 0`),
+  ],
+);
+
+export const carts = sqliteTable(
+  'carts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    restaurantId: text('restaurant_id').references(() => restaurants.id),
+    /** Monotonic version. Every mutation increments it, which invalidates older confirmations. */
+    version: integer('version').notNull().default(0),
+    /** Request-scoped restrictions that can only tighten the profile ("under 300", "make it Jain"). */
+    maxTotal: integer('max_total'),
+    dietOverride: text('diet_override', { enum: DIETS }),
+    extraAllergensJson: text('extra_allergens_json').notNull().default('[]'),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [uniqueIndex('carts_user_uq').on(t.userId)],
+);
+
+export const cartItems = sqliteTable(
+  'cart_items',
+  {
+    id: text('id').primaryKey(),
+    cartId: text('cart_id')
+      .notNull()
+      .references(() => carts.id, { onDelete: 'cascade' }),
+    dishId: text('dish_id')
+      .notNull()
+      .references(() => dishes.id),
+    quantity: integer('quantity').notNull(),
+    addedAt: integer('added_at').notNull().default(now),
+  },
+  (t) => [
+    uniqueIndex('cart_items_cart_dish_uq').on(t.cartId, t.dishId),
+    check('cart_items_qty_ck', sql`${t.quantity} > 0`),
+  ],
+);
+
+export const orders = sqliteTable(
+  'orders',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    restaurantId: text('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id),
+    /** One confirmation can produce at most one order (enforced by the unique index too). */
+    confirmationId: text('confirmation_id').notNull(),
+    status: text('status', { enum: ORDER_STATUSES }).notNull(),
+    subtotal: integer('subtotal').notNull(),
+    deliveryFee: integer('delivery_fee').notNull(),
+    platformFee: integer('platform_fee').notNull(),
+    total: integer('total').notNull(),
+    etaMinutes: integer('eta_minutes'),
+    deliveryCity: text('delivery_city'),
+    deliveryAddress: text('delivery_address'),
+    dietApplied: text('diet_applied', { enum: DIETS }).notNull(),
+    allergensAppliedJson: text('allergens_applied_json').notNull(),
+    createdAt: integer('created_at').notNull().default(now),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [
+    uniqueIndex('orders_confirmation_uq').on(t.confirmationId),
+    index('orders_user_created_idx').on(t.userId, t.createdAt),
+    index('orders_status_idx').on(t.status),
+  ],
+);
+
+export const orderItems = sqliteTable(
+  'order_items',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    dishId: text('dish_id')
+      .notNull()
+      .references(() => dishes.id),
+    nameSnapshot: text('name_snapshot').notNull(),
+    unitPrice: integer('unit_price').notNull(),
+    quantity: integer('quantity').notNull(),
+    lineTotal: integer('line_total').notNull(),
+    vegType: text('veg_type', { enum: VEG_TYPES }).notNull(),
+    allergensJson: text('allergens_json'),
+  },
+  (t) => [index('order_items_order_idx').on(t.orderId)],
+);
+
+export const orderConfirmations = sqliteTable(
+  'order_confirmations',
+  {
+    /** 256-bit random token, the confirmation ID handed to the client. */
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    cartId: text('cart_id')
+      .notNull()
+      .references(() => carts.id, { onDelete: 'cascade' }),
+    cartVersion: integer('cart_version').notNull(),
+    /** SHA-256 of the canonical cart snapshot (items, prices, restaurant, restrictions, totals). */
+    snapshotHash: text('snapshot_hash').notNull(),
+    snapshotJson: text('snapshot_json').notNull(),
+    total: integer('total').notNull(),
+    highValue: integer('high_value', { mode: 'boolean' }).notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    consumedAt: integer('consumed_at'),
+    orderId: text('order_id'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [index('order_confirmations_user_idx').on(t.userId, t.createdAt)],
+);
+
+export const orderEvents = sqliteTable(
+  'order_events',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: ORDER_STATUSES }).notNull(),
+    actor: text('actor', { enum: ['user', 'system', 'simulator'] }).notNull(),
+    note: text('note'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [
+    // A status is entered at most once per order: duplicate simulator events are impossible.
+    uniqueIndex('order_events_order_status_uq').on(t.orderId, t.status),
+    index('order_events_order_created_idx').on(t.orderId, t.createdAt),
+  ],
+);
+
+export const conversations = sqliteTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    /** Server-owned agent state: pending confirmation, high-value acknowledgements. */
+    stateJson: text('state_json').notNull().default('{}'),
+    createdAt: integer('created_at').notNull().default(now),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [index('conversations_user_updated_idx').on(t.userId, t.updatedAt)],
+);
+
+export const conversationMessages = sqliteTable(
+  'conversation_messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['user', 'assistant'] }).notNull(),
+    /** Plain text shown in the UI. */
+    content: text('content').notNull(),
+    /** Model-facing messages for this turn (assistant tool calls and tool results), JSON. */
+    modelMessagesJson: text('model_messages_json'),
+    /** Readable tool trace for the UI (no tokens or secrets), JSON. */
+    toolTraceJson: text('tool_trace_json'),
+    /** Order preview attached to this message, if any, JSON. */
+    previewJson: text('preview_json'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [index('conversation_messages_conv_idx').on(t.conversationId, t.createdAt)],
+);

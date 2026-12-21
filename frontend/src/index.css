@@ -1,0 +1,70 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@glidejs/glide/dist/css/glide.core.min.css';
+
+/*
+ * Twiggy design tokens. Every colour used in the app comes from here.
+ * Palette: pale sage ivory, warm ivory, muted forest sage.
+ */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-bg: #f6f7f1;          /* page background */
+  --color-subtle: #eef1e8;      /* secondary surface */
+  --color-surface: #fffefa;     /* cards, inputs */
+  --color-line: #e1e7dc;        /* borders */
+  --color-sage: #a8b9a3;        /* soft accent, inactive marks */
+  --color-sage-light: #dce5d7;  /* pale accent */
+
+  --color-brand: #647c68;       /* primary actions, active states */
+  --color-brand-deep: #506957;  /* hover */
+  --color-brand-soft: #e7ede3;  /* selected backgrounds */
+
+  --color-ink: #26342b;         /* main text */
+  --color-ink-soft: #3d4b41;    /* body text */
+  --color-muted: #68746a;       /* secondary text */
+
+  --color-success: #557a5c;
+  --color-success-soft: #e4ede3;
+  --color-warning: #8f6c35;     /* darkened #B18A4E for AA contrast on light backgrounds */
+  --color-warning-soft: #f5eddf;
+  --color-danger: #a4504a;      /* darkened #B65F59 for AA contrast on light backgrounds */
+  --color-danger-soft: #f6e6e3;
+
+  --radius-card: 8px;
+  --shadow-soft: 0 1px 2px rgb(38 52 43 / 0.04);
+  --shadow-lift: 0 1px 3px rgb(38 52 43 / 0.06), 0 6px 16px rgb(38 52 43 / 0.06);
+}
+
+@layer base {
+  html { background: var(--color-bg); color: var(--color-ink); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body { font-family: var(--font-sans); font-size: 15px; line-height: 1.55; font-feature-settings: 'cv11', 'ss01', 'tnum' 0; }
+  h1, h2, h3, .font-display { font-family: var(--font-sans); font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
+  ::selection { background: var(--color-sage-light); }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 4px; }
+}
+
+@layer components {
+  .card { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-card); box-shadow: var(--shadow-soft); }
+  .eyebrow { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: var(--color-muted); }
+  .input { width: 100%; height: 2.5rem; background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 6px; padding: 0 0.75rem; font-size: 0.9375rem; color: var(--color-ink); transition: border-color .15s, box-shadow .15s; }
+  textarea.input { height: auto; padding: 0.5rem 0.75rem; }
+  .input:hover { border-color: var(--color-sage); }
+  .input:focus { outline: none; border-color: var(--color-brand); box-shadow: 0 0 0 3px rgb(100 124 104 / 0.15); }
+  .input:disabled { background: var(--color-subtle); color: var(--color-muted); }
+  .prose-genie p { margin: 0.3rem 0; }
+  .prose-genie ul { margin: 0.3rem 0 0.3rem 1.1rem; list-style: disc; }
+  .prose-genie ol { margin: 0.3rem 0 0.3rem 1.1rem; list-style: decimal; }
+  .prose-genie strong { font-weight: 600; color: var(--color-ink); }
+
+  /* Glide carousels */
+  .glide__slide { height: auto; }
+  .glide-arrow { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 6px; border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-ink-soft); transition: background-color .15s, border-color .15s; }
+  .glide-arrow:hover:not(:disabled) { background: var(--color-subtle); border-color: var(--color-sage); }
+  .glide-arrow:disabled { opacity: .4; cursor: not-allowed; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

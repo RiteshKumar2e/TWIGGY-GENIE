@@ -1,0 +1,124 @@
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { parse } from '../middleware/validate.js';
+import { requireAuth, currentUser } from '../middleware/auth.js';
+import { searchRestaurants, getMenu } from '../services/catalog.service.js';
+import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
+import { cancelOrder, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
+import { preferenceInsights } from '../services/insights.service.js';
+import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
+import { AppError } from '../lib/errors.js';
+
+/** Query strings arrive as strings: coerce, then reuse the exact MCP input schema. */
+function coerceQuery(q: Request['query']): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(q)) {
+    if (typeof v !== 'string' || v === '') continue;
+    if (k === 'avoid_allergens') out[k] = v.split(',').map((s) => s.trim()).filter(Boolean);
+    else if (k === 'eligible_only') out[k] = v === 'true';
+    else if (/^(min_|max_|page)/.test(k)) out[k] = Number(v);
+    else out[k] = v;
+  }
+  return out;
+}
+
+export function commerceRouter(): Router {
+  const r = Router();
+  r.use(requireAuth);
+
+  r.get('/restaurants', async (req, res) => {
+    const a = parse(searchInput, coerceQuery(req.query));
+    res.json(
+      await searchRestaurants(currentUser(req).id, {
+        query: a.query, city: a.city, cuisine: a.cuisine, diet: a.diet, avoidAllergens: a.avoid_allergens,
+        minPrice: a.min_price, maxPrice: a.max_price, maxPriceBand: a.max_price_band, minRating: a.min_rating,
+        minSpice: a.min_spice, maxSpice: a.max_spice, maxEtaMinutes: a.max_eta_minutes, sortBy: a.sort_by,
+        page: a.page, pageSize: a.page_size,
+      }),
+    );
+  });
+
+  r.get('/restaurants/:id/menu', async (req, res) => {
+    const a = parse(getMenuInput, { ...coerceQuery(req.query), restaurant_id: req.params.id });
+    res.json(await getMenu(currentUser(req).id, a.restaurant_id, { eligibleOnly: a.eligible_only, query: a.query, diet: a.diet, avoidAllergens: a.avoid_allergens }));
+  });
+
+  r.get('/cart', async (req, res) => res.json(await viewCart(currentUser(req).id)));
+
+  r.post('/cart/items', async (req, res) => {
+    const a = parse(addToCartInput, req.body);
+    res.json(
+      await addToCart(currentUser(req).id, {
+        dishId: a.dish_id, quantity: a.quantity, mode: a.mode, replaceCart: a.replace_cart,
+        maxTotal: a.max_total, diet: a.diet, avoidAllergens: a.avoid_allergens,
+      }),
+    );
+  });
+
+  r.delete('/cart', async (req, res) => res.json(await clearCart(currentUser(req).id)));
+
+  r.post('/orders/preview', async (req, res) => res.json(await previewOrder(currentUser(req).id)));
+
+  r.post('/orders', async (req, res) => {
+    const a = parse(placeOrderInput, req.body);
+    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id, highValueAcknowledged: a.high_value_acknowledged }));
+  });
+
+  r.get('/orders', async (req, res) => {
+    const q = parse(z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), page_size: z.coerce.number().int().min(1).max(50).default(20) }), req.query);
+    res.json(await listOrders(currentUser(req).id, q.page, q.page_size));
+  });
+
+  r.get('/orders/:id', async (req, res) => res.json(await getOrderForUser(currentUser(req).id, String(req.params.id))));
+
+  r.post('/orders/:id/cancel', async (req, res) => {
+    const a = parse(cancelOrderInput, { ...(req.body ?? {}), order_id: req.params.id });
+    res.json(await cancelOrder(currentUser(req).id, a.order_id, a.reason));
+  });
+
+  /** Live order tracking (SSE). Backed by the order_events table, so it works across instances. */
+  r.get('/orders/:id/stream', async (req: Request, res: Response) => {
+    const userId = currentUser(req).id;
+    const orderId = String(req.params.id);
+    const initial = await getOrderForUser(userId, orderId); // ownership check before streaming
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    send('snapshot', initial);
+    if (['DELIVERED', 'CANCELLED'].includes(initial.status)) {
+      send('end', { order_id: orderId });
+      res.end();
+      return;
+    }
+    let since = Math.max(0, ...initial.events.map((e) => Date.parse(e.at)));
+    let closed = false;
+    const tick = async () => {
+      if (closed) return;
+      try {
+        const events = await listEventsSince(userId, orderId, since);
+        for (const e of events) {
+          since = Math.max(since, e.createdAt);
+          send('status', { order_id: orderId, status: e.status, at: new Date(e.createdAt).toISOString(), note: e.note });
+        }
+        if (events.length && ['DELIVERED', 'CANCELLED'].includes(events.at(-1)!.status)) {
+          send('end', { order_id: orderId });
+          res.end();
+          closed = true;
+          return;
+        }
+        res.write(': keep-alive\n\n');
+      } catch (e) {
+        send('error', { message: e instanceof AppError ? e.message : 'Tracking interrupted.' });
+      }
+      if (!closed) timer = setTimeout(() => void tick(), 2000);
+    };
+    let timer = setTimeout(() => void tick(), 2000);
+    req.on('close', () => {
+      closed = true;
+      clearTimeout(timer);
+    });
+  });
+
+  r.get('/preferences/insights', async (req, res) => res.json(await preferenceInsights(currentUser(req).id)));
+
+  return r;
+}

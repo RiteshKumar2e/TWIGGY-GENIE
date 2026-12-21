@@ -1,0 +1,169 @@
+import { eq, sql } from 'drizzle-orm';
+import { db, schema } from '../db/client.js';
+import type { Diet } from '../db/schema.js';
+import { AppError } from '../lib/errors.js';
+import { newId, parseJsonArray } from '../lib/ids.js';
+import { hashPassword, verifyPassword, DUMMY_HASH } from '../auth/password.js';
+import { signAccessToken, verifyAccessToken } from '../auth/jwt.js';
+import { normalizeAllergens } from '../domain/allergens.js';
+import { normalizeCity } from '../domain/eta.js';
+
+export interface AuthUser {
+  id: string;
+  kind: 'standard' | 'eval';
+}
+
+export interface ProfileView {
+  userId: string;
+  email: string | null;
+  kind: 'standard' | 'eval';
+  displayName: string | null;
+  city: string | null;
+  deliveryAddress: string | null;
+  deliveryLat: number | null;
+  deliveryLng: number | null;
+  diet: Diet;
+  allergens: string[];
+  defaultBudget: number | null;
+}
+
+export interface ProfileInput {
+  displayName?: string | null;
+  city?: string | null;
+  deliveryAddress?: string | null;
+  deliveryLat?: number | null;
+  deliveryLng?: number | null;
+  diet?: Diet;
+  allergens?: string[];
+  defaultBudget?: number | null;
+}
+
+/** Resolves the caller from a bearer token. Identity never comes from request bodies. */
+export async function authenticate(token: string): Promise<AuthUser> {
+  const claims = verifyAccessToken(token);
+  const row = await db
+    .select({ id: schema.users.id, tokenVersion: schema.users.tokenVersion, kind: schema.users.kind })
+    .from(schema.users)
+    .where(eq(schema.users.id, claims.sub))
+    .get();
+  if (!row || row.tokenVersion !== claims.tv) throw new AppError('UNAUTHENTICATED', 'Session is no longer valid.');
+  return { id: row.id, kind: row.kind };
+}
+
+async function createUserWithProfile(
+  user: { email: string | null; passwordHash: string | null; kind: 'standard' | 'eval' },
+  profile: ProfileInput,
+): Promise<string> {
+  const id = newId('usr');
+  await db.batch([
+    db.insert(schema.users).values({ id, email: user.email, passwordHash: user.passwordHash, kind: user.kind }),
+    db.insert(schema.userProfiles).values({
+      userId: id,
+      displayName: profile.displayName ?? null,
+      city: normalizeCity(profile.city),
+      deliveryAddress: profile.deliveryAddress ?? null,
+      deliveryLat: profile.deliveryLat ?? null,
+      deliveryLng: profile.deliveryLng ?? null,
+    }),
+    db.insert(schema.userPreferences).values({
+      userId: id,
+      diet: profile.diet ?? 'nonveg',
+      allergensJson: JSON.stringify(normalizeAllergens(profile.allergens)),
+      defaultBudget: profile.defaultBudget ?? null,
+    }),
+  ]);
+  return id;
+}
+
+export async function signup(input: { email: string; password: string } & ProfileInput) {
+  const email = input.email.trim().toLowerCase();
+  const existing = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.email, email)).get();
+  if (existing) throw new AppError('EMAIL_TAKEN', 'An account with this email already exists.');
+  const passwordHash = await hashPassword(input.password);
+  let id: string;
+  try {
+    id = await createUserWithProfile({ email, passwordHash, kind: 'standard' }, input);
+  } catch (e) {
+    // Unique index race between the check above and the insert.
+    if (String(e).includes('UNIQUE')) throw new AppError('EMAIL_TAKEN', 'An account with this email already exists.');
+    throw e;
+  }
+  return { ...signAccessToken({ sub: id, tv: 0, kind: 'standard' }), userId: id };
+}
+
+export async function login(emailRaw: string, password: string) {
+  const email = emailRaw.trim().toLowerCase();
+  const row = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+  const ok = await verifyPassword(password, row?.passwordHash ?? DUMMY_HASH);
+  if (!row || !row.passwordHash || !ok) throw new AppError('UNAUTHENTICATED', 'Invalid email or password.');
+  return { ...signAccessToken({ sub: row.id, tv: row.tokenVersion, kind: row.kind }), userId: row.id };
+}
+
+/** Revokes every token issued to the user so far. */
+export async function logout(userId: string): Promise<void> {
+  const row = await db.select({ tv: schema.users.tokenVersion }).from(schema.users).where(eq(schema.users.id, userId)).get();
+  if (!row) return;
+  await db.update(schema.users).set({ tokenVersion: row.tv + 1 }).where(eq(schema.users.id, userId));
+}
+
+/**
+ * Evaluator contract: every call provisions a brand-new, fully isolated user with the given
+ * profile and returns a real bearer token accepted by /mcp and the REST API.
+ */
+export async function createEvalUser(input: { diet: Diet; allergens: string[]; city: string; budget?: number | null }) {
+  const id = await createUserWithProfile(
+    { email: null, passwordHash: null, kind: 'eval' },
+    { diet: input.diet, allergens: input.allergens, city: input.city, defaultBudget: input.budget ?? null, displayName: 'Evaluation user' },
+  );
+  return { ...signAccessToken({ sub: id, tv: 0, kind: 'eval' }), userId: id };
+}
+
+export async function getProfile(userId: string): Promise<ProfileView> {
+  const row = await db
+    .select({
+      userId: schema.users.id,
+      email: schema.users.email,
+      kind: schema.users.kind,
+      displayName: schema.userProfiles.displayName,
+      city: schema.userProfiles.city,
+      deliveryAddress: schema.userProfiles.deliveryAddress,
+      deliveryLat: schema.userProfiles.deliveryLat,
+      deliveryLng: schema.userProfiles.deliveryLng,
+      diet: schema.userPreferences.diet,
+      allergensJson: schema.userPreferences.allergensJson,
+      defaultBudget: schema.userPreferences.defaultBudget,
+    })
+    .from(schema.users)
+    .innerJoin(schema.userProfiles, eq(schema.userProfiles.userId, schema.users.id))
+    .innerJoin(schema.userPreferences, eq(schema.userPreferences.userId, schema.users.id))
+    .where(eq(schema.users.id, userId))
+    .get();
+  if (!row) throw new AppError('NOT_FOUND', 'Profile not found.');
+  const { allergensJson, ...rest } = row;
+  return { ...rest, allergens: parseJsonArray(allergensJson) ?? [] };
+}
+
+export async function updateProfile(userId: string, input: ProfileInput): Promise<ProfileView> {
+  const now = Date.now();
+  const profilePatch: Partial<typeof schema.userProfiles.$inferInsert> = { updatedAt: now };
+  if (input.displayName !== undefined) profilePatch.displayName = input.displayName;
+  if (input.city !== undefined) profilePatch.city = normalizeCity(input.city);
+  if (input.deliveryAddress !== undefined) profilePatch.deliveryAddress = input.deliveryAddress;
+  if (input.deliveryLat !== undefined) profilePatch.deliveryLat = input.deliveryLat;
+  if (input.deliveryLng !== undefined) profilePatch.deliveryLng = input.deliveryLng;
+  const prefPatch: Partial<typeof schema.userPreferences.$inferInsert> = { updatedAt: now };
+  if (input.diet !== undefined) prefPatch.diet = input.diet;
+  if (input.allergens !== undefined) prefPatch.allergensJson = JSON.stringify(normalizeAllergens(input.allergens));
+  if (input.defaultBudget !== undefined) prefPatch.defaultBudget = input.defaultBudget;
+
+  await db.batch([
+    db.update(schema.userProfiles).set(profilePatch).where(eq(schema.userProfiles.userId, userId)),
+    db.update(schema.userPreferences).set(prefPatch).where(eq(schema.userPreferences.userId, userId)),
+    // A profile change can change safety rules or ETA: bump the cart version so any
+    // outstanding confirmation is invalidated and must be re-previewed.
+    db.update(schema.carts).set({ version: sqlIncrement(), updatedAt: now }).where(eq(schema.carts.userId, userId)),
+  ]);
+  return getProfile(userId);
+}
+
+const sqlIncrement = () => sql`${schema.carts.version} + 1`;

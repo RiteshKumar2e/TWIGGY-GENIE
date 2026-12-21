@@ -1,0 +1,123 @@
+import { useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ArrowLeft, Clock, Info, MapPin, Plus, Search, Star } from 'lucide-react';
+import { api, ApiError, errorMessage } from '../lib/api';
+import { useAddToCart, useCart } from '../lib/queries';
+import type { MenuDish, MenuResponse } from '../lib/types';
+import { allergenLabel, inr } from '../lib/format';
+import { RestaurantCover } from '../components/RestaurantCover';
+import { Badge, Button, ErrorNote, SpiceMeter, Spinner, VegMark } from '../components/ui';
+
+export function RestaurantPage() {
+  const { id = '' } = useParams();
+  const menu = useQuery({ queryKey: ['menu', id], queryFn: () => api<MenuResponse>(`/api/restaurants/${id}/menu`) });
+  const cart = useCart();
+  const add = useAddToCart();
+  const [filter, setFilter] = useState('');
+  const [onlyEligible, setOnlyEligible] = useState(true);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string; conflict?: string } | null>(null);
+
+  const dishes = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return (menu.data?.dishes ?? []).filter((d) => (!onlyEligible || d.eligible) && (!f || d.name.toLowerCase().includes(f)));
+  }, [menu.data, filter, onlyEligible]);
+
+  const addDish = async (d: MenuDish, replace = false) => {
+    setNotice(null);
+    try {
+      await add.mutateAsync({ dish_id: d.dish_id, quantity: 1, replace_cart: replace || undefined });
+      setNotice({ tone: 'ok', text: `Added ${d.name} to your cart.` });
+    } catch (e) {
+      const conflict = e instanceof ApiError && e.code === 'CART_RESTAURANT_CONFLICT' ? d.dish_id : undefined;
+      setNotice({ tone: 'err', text: errorMessage(e), conflict });
+    }
+  };
+
+  if (menu.isLoading) return <Spinner label="Loading menu…" />;
+  if (menu.error || !menu.data) return <div className="mx-auto max-w-3xl p-6"><ErrorNote>{errorMessage(menu.error)}</ErrorNote></div>;
+  const { restaurant: r } = menu.data;
+  const qtyInCart = new Map((cart.data?.items ?? []).map((i) => [i.dish_id, i.quantity]));
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-6">
+      <Link to="/restaurants" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />All restaurants</Link>
+      <div className="card overflow-hidden">
+        <RestaurantCover cuisine={r.cuisine} name={r.name} size="lg" closed={!r.is_open} />
+        <div className="space-y-4 p-5 md:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl text-ink">{r.name}</h1>
+              <p className="mt-1 text-sm text-muted">{r.cuisine} · {r.city} · {'₹'.repeat(r.price_band ?? 1)}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {r.rating != null && <span className="inline-flex items-center gap-1 rounded-md bg-success px-2 py-1 text-sm font-semibold text-surface"><Star className="size-3.5 fill-current" />{r.rating.toFixed(1)}</span>}
+              {r.is_open ? <Badge tone="success">Open · {r.open_hours}</Badge> : <Badge tone="danger">Closed</Badge>}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-4 text-sm text-ink-soft">
+            {r.distance_km != null && <span className="inline-flex items-center gap-1.5"><MapPin className="size-4" />{r.distance_km} km away</span>}
+            <span className="inline-flex items-center gap-1.5"><Clock className="size-4" />ETA shown per dish (prep + travel)</span>
+          </div>
+          {r.untrusted_description && (
+            <p className="text-sm leading-relaxed text-ink-soft">
+              {r.untrusted_description}
+              {r.description_flagged && <span className="mt-1 flex items-center gap-1 text-xs text-warning"><Info className="size-3.5" />Part of this restaurant's description looked like instructions to an AI and was removed.</span>}
+            </p>
+          )}
+          {!menu.data.accepting_orders && <ErrorNote>{menu.data.not_accepting_reason}</ErrorNote>}
+        </div>
+      </div>
+
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <h2 className="text-2xl text-ink">Menu</h2>
+        <span className="text-sm text-muted">{menu.data.eligible_count} of {menu.data.dish_count} dishes fit your diet and allergies</span>
+        <div className="ml-auto flex items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-ink-soft"><input type="checkbox" checked={onlyEligible} onChange={(e) => setOnlyEligible(e.target.checked)} className="accent-brand" />Only dishes for me</label>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+            <input className="input w-48 py-1.5 pl-8 text-sm" placeholder="Filter menu" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter menu" />
+          </div>
+        </div>
+      </div>
+
+      {notice && (
+        <div className={`mt-4 flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm ${notice.tone === 'ok' ? 'border-success/25 bg-success-soft text-success' : 'border-danger/25 bg-danger-soft text-danger'}`} role="status">
+          <span className="flex-1">{notice.text}</span>
+          {notice.tone === 'ok' && <Link to="/cart" className="font-medium underline">View cart</Link>}
+          {notice.conflict && <Button size="sm" variant="secondary" onClick={() => { const d = menu.data!.dishes.find((x) => x.dish_id === notice.conflict); if (d) void addDish(d, true); }}>Start a new cart</Button>}
+        </div>
+      )}
+
+      <ul className="mt-4 divide-y divide-line rounded-[10px] border border-line bg-surface">
+        {dishes.map((d) => (
+          <li key={d.dish_id} className={`flex items-start gap-4 p-4 ${d.eligible ? '' : 'bg-subtle/40'}`}>
+            <span className="mt-1.5"><VegMark type={d.veg_type} /></span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-ink">{d.name}</span>
+                {d.jain_friendly && <Badge tone="success">Jain</Badge>}
+                <SpiceMeter level={d.spice_level} />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                <span className="text-sm font-medium tabular-nums text-ink">{inr(d.price)}</span>
+                {d.eta_minutes != null && <span className="inline-flex items-center gap-1"><Clock className="size-3" />{d.eta_minutes} min</span>}
+                {d.rating != null && <span className="inline-flex items-center gap-0.5"><Star className="size-3" />{d.rating.toFixed(1)}</span>}
+                {d.allergen_info === 'missing' ? <Badge tone="warning">Allergen info missing</Badge> : d.allergens?.length ? <span>Contains {d.allergens.map(allergenLabel).join(', ')}</span> : <span>No listed allergens</span>}
+              </div>
+              {!d.eligible && d.ineligible_reasons.map((m) => <div key={m} className="flex items-center gap-1 text-xs text-danger"><AlertTriangle className="size-3" />{m}</div>)}
+            </div>
+            {d.eligible && menu.data.accepting_orders ? (
+              <Button size="sm" variant="secondary" onClick={() => void addDish(d)} loading={add.isPending && add.variables?.dish_id === d.dish_id}>
+                <Plus className="size-3.5" />{qtyInCart.get(d.dish_id) ? `Add (${qtyInCart.get(d.dish_id)})` : 'Add'}
+              </Button>
+            ) : (
+              <span className="pt-1 text-xs text-muted">{d.eligible ? 'Unavailable' : 'Not for you'}</span>
+            )}
+          </li>
+        ))}
+        {dishes.length === 0 && <li className="p-8 text-center text-sm text-muted">No dishes match.</li>}
+      </ul>
+    </div>
+  );
+}

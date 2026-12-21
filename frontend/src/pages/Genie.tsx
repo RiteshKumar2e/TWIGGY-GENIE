@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUp, CheckCircle2, Clock, MessageSquarePlus, Mic, PanelLeft, ShoppingBag, Trash2, X } from 'lucide-react';
+import { LogoMark } from '../brand/Logo';
+import { useReveal } from '../animations/hooks/useReveal';
+import { api, errorMessage, streamSse } from '../lib/api';
+import { qk, useCart, useProfile } from '../lib/queries';
+import type { Cart, Conversation, GenieMessage, ToolTrace as Trace } from '../lib/types';
+import { allergenLabel, DIET_LABEL, inr } from '../lib/format';
+import { Markdown } from '../components/Markdown';
+import { ToolTrace } from '../components/ToolTrace';
+import { PreviewCard } from '../components/PreviewCard';
+import { CartSummary } from '../components/CartSummary';
+import { Badge, Button, ErrorNote } from '../components/ui';
+
+interface ConversationDetail {
+  id: string;
+  title: string;
+  awaiting_confirmation: { total: number; high_value: boolean; expires_at: string } | null;
+  messages: GenieMessage[];
+}
+
+interface Draft {
+  user: string;
+  text: string;
+  traces: Trace[];
+  preview: GenieMessage['preview'];
+  error: string | null;
+}
+
+const SUGGESTIONS = [
+  'Something spicy under ₹300 that arrives within 30 minutes',
+  'A light Jain lunch',
+  'Chicken biryani for two',
+  'Kuch meetha chahiye, ₹200 ke andar',
+];
+
+const placedOrderId = (traces: Trace[]) => {
+  const t = traces.find((x) => x.name === 'place_order' && x.status === 'completed');
+  return t?.output ? /Order (ord_[a-f0-9]+)/.exec(t.output)?.[1] ?? null : null;
+};
+
+type SpeechRec = { lang: string; interimResults: boolean; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
+const SpeechRecognitionCtor = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }).SpeechRecognition
+  ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRec }).webkitSpeechRecognition;
+
+export function GeniePage() {
+  const { conversationId } = useParams();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const profile = useProfile();
+  const cart = useCart();
+  const conversations = useQuery({ queryKey: qk.conversations, queryFn: () => api<{ conversations: Conversation[] }>('/api/genie/conversations') });
+  const detail = useQuery({
+    queryKey: qk.conversation(conversationId ?? ''),
+    queryFn: () => api<ConversationDetail>(`/api/genie/conversations/${conversationId}`),
+    enabled: Boolean(conversationId),
+  });
+  const [input, setInput] = useState('');
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [showList, setShowList] = useState(false);
+  const [showCart, setShowCart] = useState(false);
+  const [listening, setListening] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const busy = draft !== null && !draft.error;
+  // New messages slide in gently; the hook only animates elements it has not seen yet.
+  const revealRef = useReveal([conversationId, detail.data?.messages.length, draft?.user, Boolean(draft?.text), draft?.preview]);
+
+  const messages = conversationId ? (detail.data?.messages ?? []) : [];
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages.length, draft?.text, draft?.traces.length, draft?.preview]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const send = useCallback(
+    async (textRaw: string) => {
+      const text = textRaw.trim();
+      if (!text || busy) return;
+      setInput('');
+      let id = conversationId;
+      if (!id) {
+        const c = await api<Conversation>('/api/genie/conversations', { method: 'POST', json: {} });
+        id = c.id;
+        qc.setQueryData(qk.conversation(id), { id, title: c.title, awaiting_confirmation: null, messages: [] } satisfies ConversationDetail);
+        nav(`/genie/${id}`, { replace: true });
+      }
+      const convId = id;
+      setDraft({ user: text, text: '', traces: [], preview: null, error: null });
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      try {
+        await streamSse(`/api/genie/conversations/${convId}/messages`, {
+          method: 'POST',
+          json: { text },
+          signal: ctrl.signal,
+          onEvent: (event, raw) => {
+            const e = raw as Record<string, unknown>;
+            if (event === 'text') setDraft((d) => d && { ...d, text: d.text + String(e.delta) });
+            else if (event === 'tool') {
+              const t = e as unknown as Trace;
+              setDraft((d) => d && { ...d, traces: d.traces.some((x) => x.id === t.id) ? d.traces.map((x) => (x.id === t.id ? t : x)) : [...d.traces, t] });
+            } else if (event === 'preview') setDraft((d) => d && { ...d, preview: e.preview as GenieMessage['preview'] });
+            else if (event === 'cart') qc.setQueryData(qk.cart, e.cart as Cart);
+            else if (event === 'order') {
+              void qc.invalidateQueries({ queryKey: qk.cart });
+              void qc.invalidateQueries({ queryKey: qk.orders });
+            } else if (event === 'error') setDraft((d) => d && { ...d, error: String(e.message) });
+            else if (event === 'done') {
+              const msg = e.message as GenieMessage;
+              qc.setQueryData<ConversationDetail>(qk.conversation(convId), (old) => {
+                const base = old ?? { id: convId, title: 'Conversation', awaiting_confirmation: null, messages: [] };
+                const userMsg: GenieMessage = { id: `local-${msg.id}`, role: 'user', content: text, tool_trace: [], preview: null, created_at: msg.created_at };
+                return { ...base, messages: [...base.messages, userMsg, msg] };
+              });
+              setDraft(null);
+            }
+          },
+        });
+      } catch (err) {
+        if (!ctrl.signal.aborted) setDraft((d) => (d ? { ...d, error: errorMessage(err) } : d));
+      } finally {
+        void qc.invalidateQueries({ queryKey: qk.conversation(convId) });
+        void qc.invalidateQueries({ queryKey: qk.conversations });
+        void qc.invalidateQueries({ queryKey: qk.cart });
+      }
+    },
+    [busy, conversationId, nav, qc],
+  );
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void send(input);
+  };
+
+  const remove = async (id: string) => {
+    await api(`/api/genie/conversations/${id}`, { method: 'DELETE' });
+    void qc.invalidateQueries({ queryKey: qk.conversations });
+    if (id === conversationId) nav('/genie');
+  };
+
+  const listen = () => {
+    if (!SpeechRecognitionCtor || listening) return;
+    const rec = new SpeechRecognitionCtor();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.onresult = (ev) => setInput((v) => `${v ? `${v} ` : ''}${ev.results[0]?.[0]?.transcript ?? ''}`);
+    rec.onend = () => setListening(false);
+    setListening(true);
+    rec.start();
+  };
+
+  const lastPreviewIdx = messages.map((m) => Boolean(m.preview)).lastIndexOf(true);
+  const previewActive = (i: number) => i === lastPreviewIdx && Boolean(detail.data?.awaiting_confirmation) && !draft;
+  const p = profile.data;
+
+  const ConversationList = (
+    <div className="flex h-full flex-col">
+      <div className="p-3">
+        <Button variant="secondary" className="w-full justify-start" onClick={() => { setDraft(null); setShowList(false); nav('/genie'); }}>
+          <MessageSquarePlus className="size-4" />New conversation
+        </Button>
+      </div>
+      <div className="eyebrow px-4 pb-2">Recent</div>
+      <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
+        {conversations.data?.conversations.map((c) => (
+          <li key={c.id} className="group relative">
+            <Link to={`/genie/${c.id}`} onClick={() => setShowList(false)} className={`block truncate rounded-lg py-2 pl-3 pr-8 text-sm ${c.id === conversationId ? 'bg-subtle font-medium text-brand' : 'text-ink-soft hover:bg-subtle/60'}`}>{c.title}</Link>
+            <button onClick={() => void remove(c.id)} aria-label={`Delete ${c.title}`} className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted hover:text-danger group-hover:block"><Trash2 className="size-3.5" /></button>
+          </li>
+        ))}
+        {conversations.data?.conversations.length === 0 && <li className="px-3 text-xs text-muted">No conversations yet.</li>}
+      </ul>
+    </div>
+  );
+
+  const CartPanel = (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center gap-2"><ShoppingBag className="size-4 text-brand" /><span className="font-medium">Live cart</span></div>
+        {cart.data && cart.data.items.length > 0 && (cart.data.valid ? <Badge tone="success"><CheckCircle2 className="size-3" />Valid</Badge> : <Badge tone="danger">Needs attention</Badge>)}
+      </div>
+      <div className="flex-1 overflow-y-auto p-4">
+        {cart.data && cart.data.items.length > 0 ? (
+          <CartSummary cart={cart.data} />
+        ) : (
+          <div className="space-y-2 py-8 text-center">
+            <ShoppingBag className="mx-auto size-7 text-sage" />
+            <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will appear here.</p>
+          </div>
+        )}
+      </div>
+      {cart.data && cart.data.items.length > 0 && (
+        <div className="border-t border-line p-3 text-xs text-muted">
+          <Link to="/cart" className="font-medium text-brand hover:underline">Open full cart</Link> · Genie keeps this in sync
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto flex h-[calc(100dvh-3.5rem-4rem)] max-w-[1440px] md:h-[calc(100dvh-3.5rem)]">
+      {/* Left: conversations */}
+      <aside className="hidden w-64 shrink-0 border-r border-line bg-surface/60 lg:block">{ConversationList}</aside>
+
+      {/* Center: chat */}
+      <section className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+          <button className="rounded-lg p-1.5 text-ink-soft hover:bg-subtle lg:hidden" onClick={() => setShowList(true)} aria-label="Conversations"><PanelLeft className="size-5" /></button>
+          <h1 className="truncate font-sans text-sm font-medium text-ink">{detail.data?.title ?? 'New conversation'}</h1>
+          {p && (
+            <div className="ml-auto hidden items-center gap-1.5 sm:flex">
+              <Badge tone="success">{DIET_LABEL[p.diet]}</Badge>
+              {p.allergens.map((a) => <Badge key={a} tone="danger">No {allergenLabel(a)}</Badge>)}
+              {p.budget != null && <Badge tone="warning">≤ {inr(p.budget)}</Badge>}
+            </div>
+          )}
+          <button className="ml-auto rounded-lg p-1.5 text-ink-soft hover:bg-subtle sm:ml-2 xl:hidden" onClick={() => setShowCart(true)} aria-label="Cart">
+            <span className="relative block"><ShoppingBag className="size-5" />{(cart.data?.item_count ?? 0) > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] text-surface">{cart.data?.item_count}</span>}</span>
+          </button>
+        </div>
+
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+          <div ref={revealRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {!conversationId && !draft && (
+              <div className="space-y-6 pt-8 text-center md:pt-16">
+                <LogoMark size={44} className="mx-auto" />
+                <div>
+                  <h2 className="text-xl text-ink md:text-2xl">What are you in the mood for{p?.name ? `, ${p.name.split(' ')[0]}` : ''}?</h2>
+                  <p className="mt-2 text-sm text-muted">Genie searches real menus in {p?.city ?? 'your city'}, respects your diet and allergies, and only orders when you say yes.</p>
+                </div>
+                <div className="mx-auto grid max-w-xl gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((s) => (
+                    <button key={s} onClick={() => void send(s)} className="rounded-lg border border-line bg-surface px-4 py-3 text-left text-sm text-ink-soft transition-colors hover:border-brand/40 hover:text-ink">{s}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {conversationId && detail.isLoading && <div className="py-10 text-center text-sm text-muted">Loading conversation…</div>}
+            {detail.error && <ErrorNote>{errorMessage(detail.error)}</ErrorNote>}
+
+            {messages.map((m, i) =>
+              m.role === 'user' ? (
+                <UserBubble key={m.id} text={m.content} />
+              ) : (
+                <div key={m.id} className="space-y-3">
+                  {m.tool_trace.length > 0 && <ToolTrace traces={m.tool_trace} />}
+                  {m.content && <AgentText text={m.content} />}
+                  {m.preview && <PreviewCard preview={m.preview} active={previewActive(i)} onConfirm={() => void send('Yes, place my order.')} onChange={() => inputRef.current?.focus()} />}
+                  {placedOrderId(m.tool_trace) && <OrderLink id={placedOrderId(m.tool_trace)!} />}
+                </div>
+              ),
+            )}
+
+            {draft && (
+              <>
+                <UserBubble text={draft.user} />
+                <div className="space-y-3">
+                  {draft.traces.length > 0 && <ToolTrace traces={draft.traces} defaultOpen />}
+                  {draft.text ? <AgentText text={draft.text} streaming /> : !draft.error && <Thinking />}
+                  {draft.preview && <PreviewCard preview={draft.preview} active={false} onConfirm={() => undefined} onChange={() => undefined} />}
+                  {placedOrderId(draft.traces) && <OrderLink id={placedOrderId(draft.traces)!} />}
+                  {draft.error && <ErrorNote>{draft.error} <button className="underline" onClick={() => { const t = draft.user; setDraft(null); void send(t); }}>Retry</button></ErrorNote>}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        <form onSubmit={submit} className="border-t border-line bg-surface px-4 py-3">
+          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-xl border border-line bg-surface p-2 shadow-[var(--shadow-soft)] focus-within:border-brand/50">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={input}
+              maxLength={1000}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(input); } }}
+              placeholder={detail.data?.awaiting_confirmation ? 'Reply "yes" to place the order, or ask for changes…' : 'Ask for anything, e.g. "paneer under ₹250, mild"'}
+              className="max-h-40 min-h-[2.25rem] flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-muted"
+              aria-label="Message Genie"
+            />
+            {SpeechRecognitionCtor && (
+              <button type="button" onClick={listen} aria-label="Speak your order" className={`grid size-9 place-items-center rounded-lg ${listening ? 'bg-danger-soft text-danger' : 'text-muted hover:bg-subtle hover:text-ink'}`}><Mic className="size-4" /></button>
+            )}
+            <button type="submit" disabled={!input.trim() || busy} aria-label="Send" className="grid size-9 place-items-center rounded-lg bg-brand text-surface transition-colors hover:bg-brand-deep disabled:opacity-40"><ArrowUp className="size-4" /></button>
+          </div>
+          <p className="mx-auto mt-1.5 max-w-3xl text-center text-[11px] text-muted">Genie never places an order without your explicit confirmation. Safety rules are enforced by Twiggy's servers.</p>
+        </form>
+      </section>
+
+      {/* Right: live cart */}
+      <aside className="hidden w-80 shrink-0 border-l border-line bg-surface/60 xl:block">{CartPanel}</aside>
+
+      {/* Mobile drawers */}
+      {showList && (
+        <Drawer side="left" onClose={() => setShowList(false)} title="Conversations">{ConversationList}</Drawer>
+      )}
+      {showCart && (
+        <Drawer side="right" onClose={() => setShowCart(false)} title="Cart">{CartPanel}</Drawer>
+      )}
+    </div>
+  );
+}
+
+function UserBubble({ text }: { text: string }) {
+  return (
+    <div className="flex justify-end" data-reveal>
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-br-sm border border-sage-light bg-brand-soft px-4 py-2.5 text-[15px] text-ink">{text}</div>
+    </div>
+  );
+}
+
+function AgentText({ text, streaming }: { text: string; streaming?: boolean }) {
+  return (
+    <div data-reveal>
+      <div className="mb-1 text-xs font-medium text-brand-deep">Genie</div>
+      <div className="text-[15px] leading-relaxed text-ink-soft">
+        <Markdown text={text} />
+        {streaming && <span className="ml-0.5 inline-block h-4 w-px translate-y-0.5 bg-brand" aria-hidden />}
+      </div>
+    </div>
+  );
+}
+
+function Thinking() {
+  return (
+    <div className="text-sm text-muted" role="status" data-reveal>
+      <div className="mb-1 text-xs font-medium text-brand-deep">Genie</div>
+      Looking through menus…
+    </div>
+  );
+}
+
+function OrderLink({ id }: { id: string }) {
+  return (
+    <Link to={`/orders/${id}`} className="card flex items-center gap-3 p-3 transition-shadow hover:shadow-[var(--shadow-lift)]">
+      <Clock className="size-4 text-success" />
+      <span className="flex-1 text-sm text-ink">Track order {id.slice(-8)} live</span>
+      <span className="text-xs font-medium text-brand">Open →</span>
+    </Link>
+  );
+}
+
+function Drawer({ side, title, onClose, children }: { side: 'left' | 'right'; title: string; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="absolute inset-0 bg-ink/30" onClick={onClose} />
+      <div className={`absolute inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} flex w-[85%] max-w-sm flex-col bg-surface shadow-[var(--shadow-lift)]`}>
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <span className="font-medium">{title}</span>
+          <button onClick={onClose} aria-label="Close" className="rounded p-1 text-muted hover:text-ink"><X className="size-5" /></button>
+        </div>
+        <div className="min-h-0 flex-1">{children}</div>
+      </div>
+    </div>
+  );
+}

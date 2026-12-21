@@ -1,0 +1,194 @@
+export type Diet = 'veg' | 'nonveg' | 'jain' | 'eggetarian';
+export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
+
+export interface Profile {
+  user_id: string;
+  email: string | null;
+  kind: 'standard' | 'eval';
+  name: string | null;
+  city: string | null;
+  delivery_address: string | null;
+  delivery_lat: number | null;
+  delivery_lng: number | null;
+  diet: Diet;
+  allergens: string[];
+  budget: number | null;
+}
+
+export interface RestaurantCard {
+  restaurant_id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  rating: number | null;
+  price_band: number | null;
+  open_hours: string | null;
+  is_open: boolean;
+  untrusted_description: string;
+  description_flagged: boolean;
+}
+
+export interface DishMatch {
+  dish_id: string;
+  name: string;
+  price: number;
+  veg_type: string;
+  spice_level: number | null;
+  allergens: string[] | null;
+  eta_minutes: number | null;
+  rating: number | null;
+}
+
+export interface SearchResult extends RestaurantCard {
+  accepting_orders: boolean;
+  distance_km: number | null;
+  fastest_eta_minutes: number | null;
+  eligible_dish_count: number;
+  cheapest_eligible_price: number;
+  top_matches: DishMatch[];
+}
+
+export interface SearchResponse {
+  city: string | null;
+  applied_restrictions: { diet: Diet; allergens: string[] };
+  total_results: number;
+  page: number;
+  page_size: number;
+  results: SearchResult[];
+  hidden_for_safety: number;
+  eta_basis: string;
+}
+
+export interface MenuDish {
+  dish_id: string;
+  name: string;
+  price: number;
+  veg_type: 'veg' | 'egg' | 'nonveg';
+  jain_friendly: boolean;
+  spice_level: number | null;
+  allergens: string[] | null;
+  allergen_info: 'declared' | 'missing';
+  prep_minutes: number | null;
+  rating: number | null;
+  eta_minutes: number | null;
+  eligible: boolean;
+  ineligible_reasons: string[];
+}
+
+export interface MenuResponse {
+  restaurant: RestaurantCard & { distance_km: number | null };
+  accepting_orders: boolean;
+  not_accepting_reason: string | null;
+  applied_restrictions: { diet: Diet; allergens: string[] };
+  dish_count: number;
+  eligible_count: number;
+  dishes: MenuDish[];
+  data_notes: string;
+}
+
+export interface CartLine {
+  dish_id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number | null;
+  allergens: string[] | null;
+  ok: boolean;
+  issues: string[];
+}
+
+export interface Cart {
+  cart_id: string;
+  version: number;
+  restaurant: RestaurantCard | null;
+  items: CartLine[];
+  item_count: number;
+  subtotal: number;
+  delivery_fee: number;
+  platform_fee: number;
+  total: number;
+  eta: { etaMinutes: number | null; prepMinutes: number | null; travelMinutes: number | null; distanceKm: number | null; basis: string; note?: string } | null;
+  restrictions: { diet: Diet; allergens: string[]; budget_limit: number | null; budget_source: string | null };
+  high_value: boolean;
+  valid: boolean;
+  issues: Array<{ code: string; message: string; dish_id?: string }>;
+  delivery: { city: string | null; address: string | null; point: string | null };
+}
+
+export interface PreviewResponse {
+  confirmation_id: string;
+  expires_at: string;
+  expires_in_seconds: number;
+  requires_high_value_ack: boolean;
+  high_value_threshold: number;
+  preview: Cart;
+}
+
+export interface OrderEvent {
+  status: OrderStatus;
+  at: string;
+  actor: string;
+  note: string | null;
+}
+
+export interface Order {
+  order_id: string;
+  status: OrderStatus;
+  restaurant: { id: string; name: string; city: string; cuisine: string } | null;
+  items: Array<{ dish_id: string; name: string; quantity: number; unit_price: number; line_total: number; veg_type: string; allergens: string[] | null }>;
+  subtotal: number;
+  delivery_fee: number;
+  platform_fee: number;
+  total: number;
+  eta_minutes: number | null;
+  estimated_delivery_at: string | null;
+  delivery_city: string | null;
+  delivery_address: string | null;
+  diet_applied: Diet;
+  allergens_applied: string[];
+  cancellable: boolean;
+  placed_at: string;
+  events: OrderEvent[];
+}
+
+export interface OrderSummary {
+  order_id: string;
+  status: OrderStatus;
+  total: number;
+  placed_at: string;
+  restaurant: { id: string; name: string };
+}
+
+export interface ToolTrace {
+  id: string;
+  name: string;
+  status: 'running' | 'completed' | 'failed' | 'blocked' | 'awaiting_confirmation';
+  input?: string;
+  output?: string;
+}
+
+export interface GenieMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tool_trace: ToolTrace[];
+  preview: (Cart & { requires_high_value_ack?: boolean; expires_at?: string }) | null;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Insights {
+  order_count: number;
+  favourite_cuisines: Array<{ cuisine: string; orders: number }>;
+  favourite_dishes: Array<{ dish_id: string; name: string; restaurant_id: string; restaurant_name: string | null; times_ordered: number; price: number }>;
+  average_order_value: number | null;
+}

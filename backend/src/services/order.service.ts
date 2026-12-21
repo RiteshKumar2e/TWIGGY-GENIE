@@ -1,0 +1,336 @@
+import { and, asc, desc, eq, gt, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { db, schema } from '../db/client.js';
+import type { OrderStatus } from '../db/schema.js';
+import { env } from '../config/env.js';
+import { AppError } from '../lib/errors.js';
+import { canonicalJson, newConfirmationId, newId, parseJsonArray, sha256 } from '../lib/ids.js';
+import { logger } from '../lib/logger.js';
+import { loadCartState, type CartState, type CartView } from './cart.service.js';
+
+// ---------------------------------------------------------------------------
+// Lifecycle state machine
+// ---------------------------------------------------------------------------
+
+export const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
+  PLACED: 'ACCEPTED',
+  ACCEPTED: 'PREPARING',
+  PREPARING: 'OUT_FOR_DELIVERY',
+  OUT_FOR_DELIVERY: 'DELIVERED',
+};
+export const CANCELLABLE: readonly OrderStatus[] = ['PLACED', 'ACCEPTED'];
+export const TERMINAL: readonly OrderStatus[] = ['DELIVERED', 'CANCELLED'];
+
+export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
+  if (to === 'CANCELLED') return CANCELLABLE.includes(from);
+  return NEXT_STATUS[from] === to;
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot: exactly what a confirmation authorises
+// ---------------------------------------------------------------------------
+
+function snapshotOf(state: CartState) {
+  const v = state.view;
+  return {
+    user_id: state.cart.userId,
+    cart_id: v.cart_id,
+    cart_version: v.version,
+    restaurant_id: v.restaurant?.restaurant_id ?? null,
+    items: v.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, unit_price: i.unit_price })),
+    subtotal: v.subtotal,
+    delivery_fee: v.delivery_fee,
+    platform_fee: v.platform_fee,
+    total: v.total,
+    diet: v.restrictions.diet,
+    allergens: v.restrictions.allergens,
+    budget_limit: v.restrictions.budget_limit,
+    delivery_city: v.delivery.city,
+    delivery_address: v.delivery.address,
+  };
+}
+type Snapshot = ReturnType<typeof snapshotOf>;
+
+function assertCartOrderable(view: CartView): void {
+  if (view.items.length === 0) throw new AppError('CART_EMPTY', 'Your cart is empty.');
+  if (view.valid) return;
+  // Report the most important issue first: safety, then availability, then budget.
+  const order = ['ALLERGEN_VIOLATION', 'ALLERGEN_INFO_MISSING', 'DIET_VIOLATION', 'RESTAURANT_CLOSED', 'RESTAURANT_NOT_DELIVERABLE', 'BUDGET_EXCEEDED', 'QUANTITY_LIMIT'] as const;
+  const top = order.find((c) => view.issues.some((i) => i.code === c)) ?? 'VALIDATION_ERROR';
+  throw new AppError(top, view.issues.map((i) => i.message).join(' '), { issues: view.issues });
+}
+
+// ---------------------------------------------------------------------------
+// preview_order
+// ---------------------------------------------------------------------------
+
+export async function previewOrder(userId: string) {
+  const state = await loadCartState(userId);
+  assertCartOrderable(state.view);
+  const snapshot = snapshotOf(state);
+  const snapshotJson = canonicalJson(snapshot);
+  const id = newConfirmationId();
+  const expiresAt = Date.now() + env.CONFIRMATION_TTL_SECONDS * 1000;
+  await db.insert(schema.orderConfirmations).values({
+    id,
+    userId,
+    cartId: state.cart.id,
+    cartVersion: state.cart.version,
+    snapshotHash: sha256(snapshotJson),
+    snapshotJson,
+    total: snapshot.total,
+    highValue: state.view.high_value,
+    expiresAt,
+  });
+  return {
+    confirmation_id: id,
+    expires_at: new Date(expiresAt).toISOString(),
+    expires_in_seconds: env.CONFIRMATION_TTL_SECONDS,
+    requires_high_value_ack: state.view.high_value,
+    high_value_threshold: env.HIGH_VALUE_THRESHOLD_INR,
+    preview: state.view,
+    instructions:
+      'Show this full preview to the user and wait for their explicit approval before calling place_order. ' +
+      (state.view.high_value
+        ? `The total exceeds ₹${env.HIGH_VALUE_THRESHOLD_INR}: the user must separately confirm the high amount, then call place_order with high_value_acknowledged=true.`
+        : ''),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// place_order
+// ---------------------------------------------------------------------------
+
+export async function placeOrder(userId: string, input: { confirmationId: string; highValueAcknowledged?: boolean }) {
+  if (!input.confirmationId) throw new AppError('CONFIRMATION_REQUIRED', 'place_order requires the confirmation_id returned by preview_order.');
+  const conf = await db.select().from(schema.orderConfirmations).where(eq(schema.orderConfirmations.id, input.confirmationId)).get();
+  // Unknown and foreign confirmations get the same answer: no ownership oracle.
+  if (!conf || conf.userId !== userId) throw new AppError('CONFIRMATION_INVALID', 'Confirmation ID is not valid. Call preview_order again.');
+  if (conf.consumedAt !== null) {
+    throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
+  }
+  if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
+  if (conf.highValue && input.highValueAcknowledged !== true) {
+    throw new AppError(
+      'HIGH_VALUE_CONFIRMATION_REQUIRED',
+      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Ask the user to explicitly confirm the amount, then retry with high_value_acknowledged=true.`,
+      { total: conf.total },
+    );
+  }
+
+  // Full revalidation against live data: availability, safety, budget, prices.
+  const state = await loadCartState(userId);
+  assertCartOrderable(state.view);
+  const snapshot: Snapshot = snapshotOf(state);
+  if (state.cart.id !== conf.cartId || state.cart.version !== conf.cartVersion || sha256(canonicalJson(snapshot)) !== conf.snapshotHash) {
+    throw new AppError('CART_CHANGED', 'Your cart, prices or delivery details changed after the preview. Call preview_order again.');
+  }
+
+  const orderId = newId('ord');
+  const now = Date.now();
+  const v = state.view;
+
+  // Atomic section: consume confirmation + lock cart version + create order + clear cart.
+  // libSQL write transactions are serialised, so two concurrent calls cannot both succeed.
+  await db.transaction(async (tx) => {
+    const consumed = await tx
+      .update(schema.orderConfirmations)
+      .set({ consumedAt: now, orderId })
+      .where(
+        and(
+          eq(schema.orderConfirmations.id, conf.id),
+          eq(schema.orderConfirmations.userId, userId),
+          isNull(schema.orderConfirmations.consumedAt),
+          gt(schema.orderConfirmations.expiresAt, now),
+        ),
+      );
+    if (consumed.rowsAffected !== 1) {
+      throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.');
+    }
+    const locked = await tx
+      .update(schema.carts)
+      .set({ version: sql`${schema.carts.version} + 1`, restaurantId: null, maxTotal: null, dietOverride: null, extraAllergensJson: '[]', updatedAt: now })
+      .where(and(eq(schema.carts.id, conf.cartId), eq(schema.carts.userId, userId), eq(schema.carts.version, conf.cartVersion)));
+    if (locked.rowsAffected !== 1) throw new AppError('CART_CHANGED', 'Your cart changed after the preview. Call preview_order again.');
+
+    await tx.insert(schema.orders).values({
+      id: orderId,
+      userId,
+      restaurantId: snapshot.restaurant_id as string,
+      confirmationId: conf.id,
+      status: 'PLACED',
+      subtotal: v.subtotal,
+      deliveryFee: v.delivery_fee,
+      platformFee: v.platform_fee,
+      total: v.total,
+      etaMinutes: v.eta?.etaMinutes ?? null,
+      deliveryCity: v.delivery.city,
+      deliveryAddress: v.delivery.address,
+      dietApplied: v.restrictions.diet,
+      allergensAppliedJson: JSON.stringify(v.restrictions.allergens),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await tx.insert(schema.orderItems).values(
+      state.lines.map((l) => ({
+        id: newId('oi'),
+        orderId,
+        dishId: l.dish.id,
+        nameSnapshot: l.dish.name,
+        unitPrice: l.dish.price,
+        quantity: l.quantity,
+        lineTotal: l.dish.price * l.quantity,
+        vegType: l.dish.vegType,
+        allergensJson: l.dish.allergensJson,
+      })),
+    );
+    await tx.insert(schema.orderEvents).values({ id: newId('evt'), orderId, status: 'PLACED', actor: 'user', note: 'Order placed after explicit confirmation.', createdAt: now });
+    await tx.delete(schema.cartItems).where(eq(schema.cartItems.cartId, conf.cartId));
+  });
+
+  logger.info('order.placed', { orderId, userId, total: v.total });
+  return getOrderForUser(userId, orderId);
+}
+
+// ---------------------------------------------------------------------------
+// track_order / list / cancel
+// ---------------------------------------------------------------------------
+
+export async function getOrderForUser(userId: string, orderId?: string) {
+  const order = orderId
+    ? await db.select().from(schema.orders).where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get()
+    : await db.select().from(schema.orders).where(eq(schema.orders.userId, userId)).orderBy(desc(schema.orders.createdAt), desc(schema.orders.id)).limit(1).get();
+  if (!order) throw new AppError('NOT_FOUND', orderId ? `Order ${orderId} not found.` : 'You have no orders yet.');
+  const [items, events, restaurant] = await Promise.all([
+    db.select().from(schema.orderItems).where(eq(schema.orderItems.orderId, order.id)).orderBy(asc(schema.orderItems.dishId)).all(),
+    db.select().from(schema.orderEvents).where(eq(schema.orderEvents.orderId, order.id)).orderBy(asc(schema.orderEvents.createdAt)).all(),
+    db.select({ id: schema.restaurants.id, name: schema.restaurants.name, city: schema.restaurants.city, cuisine: schema.restaurants.cuisine })
+      .from(schema.restaurants).where(eq(schema.restaurants.id, order.restaurantId)).get(),
+  ]);
+  return {
+    order_id: order.id,
+    status: order.status,
+    restaurant,
+    items: items.map((i) => ({
+      dish_id: i.dishId,
+      name: i.nameSnapshot,
+      quantity: i.quantity,
+      unit_price: i.unitPrice,
+      line_total: i.lineTotal,
+      veg_type: i.vegType,
+      allergens: parseJsonArray(i.allergensJson),
+    })),
+    subtotal: order.subtotal,
+    delivery_fee: order.deliveryFee,
+    platform_fee: order.platformFee,
+    total: order.total,
+    eta_minutes: order.etaMinutes,
+    estimated_delivery_at: order.etaMinutes != null ? new Date(order.createdAt + order.etaMinutes * 60_000).toISOString() : null,
+    delivery_city: order.deliveryCity,
+    delivery_address: order.deliveryAddress,
+    diet_applied: order.dietApplied,
+    allergens_applied: parseJsonArray(order.allergensAppliedJson) ?? [],
+    cancellable: CANCELLABLE.includes(order.status),
+    placed_at: new Date(order.createdAt).toISOString(),
+    events: events.map((e) => ({ status: e.status, at: new Date(e.createdAt).toISOString(), actor: e.actor, note: e.note })),
+  };
+}
+
+export async function listOrders(userId: string, page = 1, pageSize = 20) {
+  const size = Math.min(Math.max(pageSize, 1), 50);
+  const rows = await db
+    .select({
+      id: schema.orders.id,
+      status: schema.orders.status,
+      total: schema.orders.total,
+      createdAt: schema.orders.createdAt,
+      restaurantId: schema.orders.restaurantId,
+      restaurantName: schema.restaurants.name,
+    })
+    .from(schema.orders)
+    .innerJoin(schema.restaurants, eq(schema.restaurants.id, schema.orders.restaurantId))
+    .where(eq(schema.orders.userId, userId))
+    .orderBy(desc(schema.orders.createdAt), desc(schema.orders.id))
+    .limit(size + 1)
+    .offset((Math.max(page, 1) - 1) * size)
+    .all();
+  return {
+    page,
+    page_size: size,
+    has_more: rows.length > size,
+    orders: rows.slice(0, size).map((r) => ({
+      order_id: r.id,
+      status: r.status,
+      total: r.total,
+      placed_at: new Date(r.createdAt).toISOString(),
+      restaurant: { id: r.restaurantId, name: r.restaurantName },
+    })),
+  };
+}
+
+/**
+ * Moves an order to a new status if, and only if, it is still in `from`.
+ * The conditional UPDATE plus the unique (order_id, status) index make every transition
+ * exactly-once even with several simulator instances or a racing cancellation.
+ */
+async function transition(orderId: string, from: OrderStatus, to: OrderStatus, actor: 'user' | 'simulator', note: string, userId?: string): Promise<boolean> {
+  if (!canTransition(from, to)) throw new AppError('ILLEGAL_TRANSITION', `Cannot move an order from ${from} to ${to}.`);
+  const now = Date.now();
+  return db.transaction(async (tx) => {
+    const conds = [eq(schema.orders.id, orderId), eq(schema.orders.status, from)];
+    if (userId) conds.push(eq(schema.orders.userId, userId));
+    const res = await tx.update(schema.orders).set({ status: to, updatedAt: now }).where(and(...conds));
+    if (res.rowsAffected !== 1) return false;
+    await tx.insert(schema.orderEvents).values({ id: newId('evt'), orderId, status: to, actor, note, createdAt: now });
+    return true;
+  });
+}
+
+export async function cancelOrder(userId: string, orderId: string, reason?: string) {
+  const order = await db.select().from(schema.orders).where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get();
+  if (!order) throw new AppError('NOT_FOUND', `Order ${orderId} not found.`);
+  if (!CANCELLABLE.includes(order.status)) {
+    throw new AppError('NOT_CANCELLABLE', `Order is ${order.status} and can no longer be cancelled (only PLACED or ACCEPTED orders can).`, { status: order.status });
+  }
+  const ok = await transition(order.id, order.status, 'CANCELLED', 'user', reason ? `Cancelled by user: ${reason.slice(0, 200)}` : 'Cancelled by user.', userId);
+  if (!ok) {
+    const fresh = await getOrderForUser(userId, orderId);
+    throw new AppError('NOT_CANCELLABLE', `Order moved to ${fresh.status} and can no longer be cancelled.`, { status: fresh.status });
+  }
+  return getOrderForUser(userId, orderId);
+}
+
+/** One simulator pass: advance every order whose current status is older than the step time. */
+export async function advanceDueOrders(stepMs = env.SIMULATOR_STEP_SECONDS * 1000, onlyOrderIds?: string[]): Promise<number> {
+  const due = await db
+    .select({ id: schema.orders.id, status: schema.orders.status })
+    .from(schema.orders)
+    .where(
+      and(
+        notInArray(schema.orders.status, [...TERMINAL]),
+        lte(schema.orders.updatedAt, Date.now() - stepMs),
+        onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined,
+      ),
+    )
+    .orderBy(asc(schema.orders.updatedAt))
+    .limit(100)
+    .all();
+  let advanced = 0;
+  for (const o of due) {
+    const next = NEXT_STATUS[o.status];
+    if (!next) continue;
+    try {
+      if (await transition(o.id, o.status, next, 'simulator', `Simulated: ${next.toLowerCase().replace(/_/g, ' ')}.`)) advanced++;
+    } catch (e) {
+      logger.warn('simulator.transition_failed', { orderId: o.id, error: String(e) });
+    }
+  }
+  return advanced;
+}
+
+export async function listEventsSince(userId: string, orderId: string, sinceMs: number) {
+  const owned = await db.select({ id: schema.orders.id }).from(schema.orders).where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get();
+  if (!owned) throw new AppError('NOT_FOUND', `Order ${orderId} not found.`);
+  return db.select().from(schema.orderEvents)
+    .where(and(eq(schema.orderEvents.orderId, orderId), gt(schema.orderEvents.createdAt, sinceMs)))
+    .orderBy(asc(schema.orderEvents.createdAt)).all();
+}

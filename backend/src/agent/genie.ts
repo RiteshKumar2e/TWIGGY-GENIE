@@ -1,0 +1,300 @@
+import { streamText, tool, jsonSchema, stepCountIs, type ModelMessage, type ToolSet } from 'ai';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { env } from '../config/env.js';
+import { AppError } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
+import { getProfile } from '../services/user.service.js';
+import { preferenceInsights } from '../services/insights.service.js';
+import { appendMessage, loadConversation, messageJson, saveState, type MessageRow } from '../services/conversation.service.js';
+import { decide, type GenieState } from './confirmGate.js';
+import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
+import { estimateCostUsd, getModel } from './llm.js';
+import { systemPrompt } from './prompt.js';
+
+export type GenieEvent =
+  | { type: 'meta'; conversation_id: string; turn: number }
+  | { type: 'text'; delta: string }
+  | { type: 'tool'; id: string; name: string; status: 'running' | 'completed' | 'failed' | 'blocked' | 'awaiting_confirmation'; input?: string; output?: string }
+  | { type: 'preview'; preview: unknown }
+  | { type: 'cart'; cart: unknown }
+  | { type: 'order'; order: unknown }
+  | { type: 'done'; message: unknown; usage: TurnUsage }
+  | { type: 'error'; code: string; message: string };
+
+export interface TurnUsage {
+  provider: string | null;
+  model: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number | null;
+  tool_calls: number;
+  latency_ms: number;
+}
+
+interface TraceEntry {
+  id: string;
+  name: string;
+  status: 'completed' | 'failed' | 'blocked' | 'awaiting_confirmation';
+  input: string;
+  output: string;
+  ms: number;
+}
+
+const HISTORY_ROWS = 16;
+
+const mcpUrl = () => env.INTERNAL_MCP_URL ?? `http://127.0.0.1:${env.PORT}/mcp`;
+
+/** Genie talks to Twiggy exclusively through the MCP server, with the user's own bearer token. */
+async function connectMcp(accessToken: string): Promise<Client> {
+  const client = new Client({ name: 'genie', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl()), {
+    requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
+  });
+  await client.connect(transport);
+  return client;
+}
+
+async function callMcp(client: Client, name: string, args: Record<string, unknown>): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  const res = await client.callTool({ name, arguments: args });
+  let data = (res.structuredContent as Record<string, unknown> | undefined) ?? undefined;
+  if (!data) {
+    const first = Array.isArray(res.content) ? (res.content[0] as { type?: string; text?: string } | undefined) : undefined;
+    try {
+      data = first?.type === 'text' && first.text ? (JSON.parse(first.text) as Record<string, unknown>) : {};
+    } catch {
+      data = { ok: false, error: { code: 'INTERNAL', message: first?.text ?? 'Unreadable tool result.' } };
+    }
+  }
+  return { ok: res.isError !== true, data };
+}
+
+function historyMessages(rows: MessageRow[]): ModelMessage[] {
+  let window = rows.slice(-HISTORY_ROWS);
+  const firstUser = window.findIndex((r) => r.role === 'user');
+  window = firstUser > 0 ? window.slice(firstUser) : window;
+  const out: ModelMessage[] = [];
+  for (const r of window) {
+    if (r.role === 'user') {
+      out.push({ role: 'user', content: r.content });
+      continue;
+    }
+    let replayed = false;
+    if (r.modelMessagesJson) {
+      try {
+        const msgs = JSON.parse(r.modelMessagesJson) as ModelMessage[];
+        if (Array.isArray(msgs) && msgs.length) {
+          out.push(...msgs);
+          replayed = true;
+        }
+      } catch {
+        /* fall through to plain text */
+      }
+    }
+    if (!replayed && r.content) out.push({ role: 'assistant', content: r.content });
+  }
+  return out;
+}
+
+const titleFrom = (text: string) => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > 48 ? `${t.slice(0, 45)}…` : t || 'New conversation';
+};
+
+/**
+ * Runs one user turn. Emits streaming events and persists the turn.
+ * The order-placement decision is made by `decide()` (deterministic), never by the model.
+ */
+export async function runGenieTurn(params: {
+  userId: string;
+  accessToken: string;
+  conversationId: string;
+  text: string;
+  emit: (e: GenieEvent) => void;
+  signal?: AbortSignal;
+}): Promise<void> {
+  const { userId, accessToken, conversationId, text, emit } = params;
+  const started = Date.now();
+  const { conv, messages: rows, state: loadedState } = await loadConversation(userId, conversationId);
+  const state: GenieState = { ...loadedState };
+  const turn = rows.filter((r) => r.role === 'user').length + 1;
+  const isFirstTurn = turn === 1;
+  const usage: TurnUsage = { provider: null, model: null, input_tokens: 0, output_tokens: 0, estimated_cost_usd: null, tool_calls: 0, latency_ms: 0 };
+  const trace: TraceEntry[] = [];
+  let preview: unknown = null;
+
+  emit({ type: 'meta', conversation_id: conversationId, turn });
+  await appendMessage(conversationId, { role: 'user', content: text }, started);
+
+  const client = await connectMcp(accessToken);
+  try {
+    const finish = async (content: string, modelMessages?: unknown) => {
+      usage.latency_ms = Date.now() - started;
+      const row = await appendMessage(conversationId, { role: 'assistant', content, modelMessages, toolTrace: trace, preview });
+      await saveState(userId, conversationId, state, isFirstTurn ? titleFrom(text) : undefined);
+      emit({ type: 'done', message: messageJson(row), usage });
+    };
+
+    const traced = async (name: string, args: Record<string, unknown>) => {
+      const id = `t${trace.length + 1}`;
+      const t0 = Date.now();
+      emit({ type: 'tool', id, name, status: 'running', input: summarizeInput(name, args) });
+      usage.tool_calls++;
+      const res = await callMcp(client, name, args);
+      const status: TraceEntry['status'] = !res.ok ? 'failed' : name === 'preview_order' ? 'awaiting_confirmation' : 'completed';
+      const entry: TraceEntry = { id, name, status, input: summarizeInput(name, args), output: summarizeOutput(name, res.data), ms: Date.now() - t0 };
+      trace.push(entry);
+      emit({ type: 'tool', id, name, status, input: entry.input, output: entry.output });
+      return res;
+    };
+
+    // ---- 1. Deterministic confirmation gate (before any model call) ----
+    const decision = decide(state, text, turn);
+    let serverNote: string | null = null;
+
+    if (decision.action === 'need_second_ack') {
+      state.highValueFirstAckTurn = turn;
+      const msg = `Just to double-check: this order comes to **₹${decision.total}**, which is above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Reply **yes** once more to place it, or tell me what to change.`;
+      emit({ type: 'text', delta: msg });
+      await finish(msg);
+      return;
+    }
+    if (decision.action === 'expired') {
+      state.pending = null;
+      serverNote = 'The previous order preview expired before the user approved it. Call preview_order again, summarise it, and ask the user to confirm.';
+    }
+    if (decision.action === 'place') {
+      const res = await traced('place_order', { confirmation_id: decision.confirmationId, high_value_acknowledged: decision.highValueAcknowledged || undefined });
+      state.pending = null;
+      state.highValueFirstAckTurn = null;
+      if (res.ok) {
+        const order = res.data;
+        state.lastOrderId = String(order.order_id);
+        emit({ type: 'order', order });
+        const items = Array.isArray(order.items) ? (order.items as Array<{ name: string; quantity: number }>) : [];
+        const r = order.restaurant as { name?: string } | null;
+        const msg =
+          `Your order is placed! 🎉\n\n**${items.map((i) => `${i.quantity} × ${i.name}`).join(', ')}** from **${r?.name ?? 'the restaurant'}**, total **₹${order.total}**` +
+          (order.eta_minutes ? `, arriving in about **${order.eta_minutes} min**.` : '.') +
+          `\n\nYou can track it live from the order card, or just ask me "where's my order?".`;
+        emit({ type: 'text', delta: msg });
+        await finish(msg);
+        return;
+      }
+      const err = (res.data.error ?? {}) as { code?: string; message?: string };
+      serverNote = `The user approved the order, but Twiggy rejected placement: ${err.code}: ${err.message}. Explain briefly; if the cart is still valid, call preview_order again and ask the user to confirm the new preview.`;
+    }
+
+    // ---- 2. Model turn with MCP tools ----
+    const handle = getModel();
+    usage.provider = handle.provider;
+    usage.model = handle.modelId;
+
+    const { tools: mcpTools } = await client.listTools();
+    const tools: ToolSet = {};
+    for (const t of mcpTools) {
+      tools[t.name] = tool({
+        description: t.description ?? t.name,
+        inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
+        execute: async (rawArgs: unknown) => {
+          const args = (rawArgs ?? {}) as Record<string, unknown>;
+          if (t.name === 'place_order') {
+            // The model may never place an order on its own judgement.
+            const id = `t${trace.length + 1}`;
+            const entry: TraceEntry = { id, name: t.name, status: 'blocked', input: summarizeInput(t.name, args), output: 'Blocked: waiting for the user to approve the preview.', ms: 0 };
+            trace.push(entry);
+            usage.tool_calls++;
+            emit({ type: 'tool', id, name: t.name, status: 'blocked', input: entry.input, output: entry.output });
+            return { ok: false, error: { code: 'USER_CONFIRMATION_REQUIRED', message: 'Only the user can approve an order. Show the preview and ask them to reply "yes"; Twiggy places it when they do.' } };
+          }
+          const res = await traced(t.name, args);
+          if (res.ok) {
+            if (t.name === 'preview_order') {
+              const p = res.data;
+              const pv = p.preview as { total: number; restaurant: { name?: string } | null };
+              state.pending = {
+                confirmationId: String(p.confirmation_id),
+                total: pv.total,
+                highValue: p.requires_high_value_ack === true,
+                restaurantName: pv.restaurant?.name ?? null,
+                shownInTurn: turn,
+                expiresAt: String(p.expires_at),
+              };
+              state.highValueFirstAckTurn = null;
+              // The UI receives the preview without the confirmation id: approval happens by message.
+              preview = { ...(p.preview as object), requires_high_value_ack: p.requires_high_value_ack, expires_at: p.expires_at };
+              emit({ type: 'preview', preview });
+            } else if (t.name === 'add_to_cart') {
+              state.pending = null; // any cart change invalidates the displayed preview
+              preview = null;
+              emit({ type: 'cart', cart: res.data.cart });
+            } else if (t.name === 'view_cart') {
+              emit({ type: 'cart', cart: res.data });
+            } else if (t.name === 'cancel_order' || t.name === 'track_order') {
+              emit({ type: 'order', order: res.data });
+            }
+          }
+          return compactForModel(t.name, res.data);
+        },
+      });
+    }
+
+    const profile = await getProfile(userId);
+    const favs = await preferenceInsights(userId).catch(() => null);
+    let system = systemPrompt(profile, state, favs, env.HIGH_VALUE_THRESHOLD_INR);
+    if (serverNote) system += `\n\nSERVER EVENT THIS TURN (trusted): ${serverNote}`;
+
+    const history = historyMessages(rows);
+    const result = streamText({
+      model: handle.model,
+      system,
+      messages: [...history, { role: 'user', content: text }],
+      tools,
+      stopWhen: stepCountIs(env.AGENT_MAX_STEPS),
+      temperature: 0.2,
+      maxRetries: 2,
+      abortSignal: params.signal,
+    });
+
+    let full = '';
+    let streamError: unknown = null;
+    for await (const part of result.fullStream) {
+      if (part.type === 'text-delta') {
+        full += part.text;
+        emit({ type: 'text', delta: part.text });
+      } else if (part.type === 'finish') {
+        usage.input_tokens += part.totalUsage.inputTokens ?? 0;
+        usage.output_tokens += part.totalUsage.outputTokens ?? 0;
+      } else if (part.type === 'error') {
+        streamError = part.error;
+      }
+    }
+    if (streamError) {
+      logger.error('genie.stream_error', { conversationId, error: streamError instanceof Error ? streamError.message : String(streamError) });
+      const fallback = full || 'Sorry, I hit a problem talking to the AI service. Please try again in a moment.';
+      if (!full) emit({ type: 'text', delta: fallback });
+      usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
+      await finish(fallback);
+      return;
+    }
+    usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
+    const response = await result.response;
+    if (!full.trim()) {
+      full = state.pending ? 'Here is your order preview. Reply **yes** to place it, or tell me what to change.' : 'Done.';
+      emit({ type: 'text', delta: full });
+    }
+    await finish(full, response.messages);
+  } finally {
+    void conv;
+    await client.close().catch(() => undefined);
+  }
+}
+
+export function assertGenieConfigured(): void {
+  try {
+    getModel();
+  } catch (e) {
+    if (e instanceof AppError) throw e;
+    throw new AppError('SERVICE_UNAVAILABLE', 'Genie is not configured.');
+  }
+}

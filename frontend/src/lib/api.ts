@@ -23,7 +23,9 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   if (res.status === 204) return undefined as T;
   const body = (await res.json().catch(() => ({}))) as { error?: { code: string; message: string; details?: unknown } };
   if (!res.ok) {
-    if (res.status === 401 && token) useAuth.getState().setToken(null);
+    // 401: token invalid or revoked. 403 FORBIDDEN on a token-bearing request: the server refuses this
+    // account on the customer API (an administrator, or a suspended account). Either way the session is dead.
+    if (token && (res.status === 401 || (res.status === 403 && body.error?.code === 'FORBIDDEN'))) useAuth.getState().setToken(null);
     throw new ApiError(res.status, body.error?.code ?? 'ERROR', body.error?.message ?? `Request failed (${res.status})`, body.error?.details);
   }
   return body as T;

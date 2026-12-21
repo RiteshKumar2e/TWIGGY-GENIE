@@ -38,8 +38,9 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
   const adminToken = useAdminAuth((s) => s.token);
   const loc = useLocation();
-  if (!token && adminToken) return <Navigate to="/admin" replace />;
-  return token ? <>{children}</> : <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+  // An administrator session always wins: admins are never shown the customer dashboard.
+  if (adminToken) return <Navigate to="/admin" replace />;
+  return token ? <>{children}</> : <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
 }
 
 function RequireAdmin({ children }: { children: ReactNode }) {
@@ -81,7 +82,7 @@ function RequireAdmin({ children }: { children: ReactNode }) {
 export function App() {
   const token = useAuth((s) => s.token);
   const adminToken = useAdminAuth((s) => s.token);
-  const home = token ? <Navigate to="/dashboard" replace /> : adminToken ? <Navigate to="/admin" replace /> : <Landing />;
+  const home = adminToken ? <Navigate to="/admin" replace /> : token ? <Navigate to="/dashboard" replace /> : <Landing />;
 
   return (
     <>

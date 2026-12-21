@@ -398,10 +398,14 @@ export function DashboardShell({
             <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
               {breadcrumbs.map((c, idx) => {
                 const isLast = idx === breadcrumbs.length - 1;
+                const hasMultiple = breadcrumbs.length > 1;
+                // On mobile: hide the root crumb and the orphan chevron on the crumb after it
+                const hideSpanOnMobile = idx === 0 && hasMultiple;
+                const hideChevronOnMobile = idx === 1 && hasMultiple;
                 return (
-                  <span key={`${c.label}-${idx}`} className="flex min-w-0 items-center gap-1.5">
+                  <span key={`${c.label}-${idx}`} className={`flex min-w-0 items-center gap-1.5 ${hideSpanOnMobile ? 'hidden sm:flex' : ''}`}>
                     {idx > 0 && (
-                      <ChevronRight className="size-3.5 shrink-0 text-muted/60" aria-hidden="true" />
+                      <ChevronRight className={`size-3.5 shrink-0 text-muted/60 ${hideChevronOnMobile ? 'hidden sm:block' : ''}`} aria-hidden="true" />
                     )}
                     {c.to && !isLast ? (
                       <Link

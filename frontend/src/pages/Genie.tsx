@@ -203,7 +203,7 @@ export function GeniePage() {
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-3.5rem-4rem)] max-w-[1440px] md:h-[calc(100dvh-3.5rem)]">
+    <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1440px]">
       {/* Left: conversations */}
       <aside className="hidden w-64 shrink-0 border-r border-line bg-surface/60 lg:block">{ConversationList}</aside>
 

@@ -210,45 +210,70 @@ export function DashboardPage() {
             </div>
 
             {allOrders.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[580px] text-left text-sm">
-                  <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    <tr>
-                      <th className="px-5 py-2.5">Order ID</th>
-                      <th className="px-4 py-2.5">Restaurant</th>
-                      <th className="px-4 py-2.5">Date</th>
-                      <th className="px-4 py-2.5 text-right">Total</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-5 py-2.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {allOrders.slice(0, 6).map((o) => (
-                      <tr key={o.order_id} className="transition-colors hover:bg-bg/70">
-                        <td className="px-5 py-3 font-mono text-xs text-muted">
-                          {o.order_id.slice(-8)}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-ink">{o.restaurant.name}</td>
-                        <td className="px-4 py-3 text-xs text-muted">{dateTime(o.placed_at)}</td>
-                        <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">
-                          {inr(o.total)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          <Link
-                            to={`/orders/${o.order_id}`}
-                            className="text-xs font-medium text-brand hover:text-brand-deep hover:underline"
-                          >
-                            View details
-                          </Link>
-                        </td>
+              <>
+                {/* Mobile card list */}
+                <div className="divide-y divide-line sm:hidden">
+                  {allOrders.slice(0, 6).map((o) => (
+                    <Link
+                      key={o.order_id}
+                      to={`/orders/${o.order_id}`}
+                      className="block px-5 py-4 transition-colors hover:bg-bg/70"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-ink">{o.restaurant.name}</div>
+                          <div className="mt-0.5 text-xs text-muted">{dateTime(o.placed_at)}</div>
+                        </div>
+                        <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between">
+                        <span className="font-mono text-xs text-muted">{o.order_id.slice(-8)}</span>
+                        <span className="text-sm font-medium tabular-nums text-ink">{inr(o.total)}</span>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full min-w-[580px] text-left text-sm">
+                    <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
+                      <tr>
+                        <th className="px-5 py-2.5">Order ID</th>
+                        <th className="px-4 py-2.5">Restaurant</th>
+                        <th className="px-4 py-2.5">Date</th>
+                        <th className="px-4 py-2.5 text-right">Total</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-5 py-2.5 text-right">Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {allOrders.slice(0, 6).map((o) => (
+                        <tr key={o.order_id} className="transition-colors hover:bg-bg/70">
+                          <td className="px-5 py-3 font-mono text-xs text-muted">
+                            {o.order_id.slice(-8)}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-ink">{o.restaurant.name}</td>
+                          <td className="px-4 py-3 text-xs text-muted">{dateTime(o.placed_at)}</td>
+                          <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">
+                            {inr(o.total)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
+                          </td>
+                          <td className="px-5 py-3 text-right">
+                            <Link
+                              to={`/orders/${o.order_id}`}
+                              className="text-xs font-medium text-brand hover:text-brand-deep hover:underline"
+                            >
+                              View details
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             ) : (
               <div className="px-5 py-10 text-center text-sm text-muted">
                 You have not placed any orders yet.

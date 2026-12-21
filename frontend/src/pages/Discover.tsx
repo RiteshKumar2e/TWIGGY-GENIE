@@ -53,33 +53,37 @@ export function Discover() {
         </form>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <select className="input w-auto py-1.5 text-sm" value={params.get('cuisine') ?? ''} onChange={(e) => set('cuisine', e.target.value || null)} aria-label="Cuisine">
-          <option value="">All cuisines</option>
-          {CUISINES.map((c) => <option key={c}>{c}</option>)}
-        </select>
-        <select className="input w-auto py-1.5 text-sm" value={params.get('max_price') ?? ''} onChange={(e) => set('max_price', e.target.value || null)} aria-label="Max dish price">
-          <option value="">Any price</option>
-          {[150, 250, 350, 500].map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
-        </select>
-        <select className="input w-auto py-1.5 text-sm" value={params.get('max_eta_minutes') ?? ''} onChange={(e) => set('max_eta_minutes', e.target.value || null)} aria-label="Delivery time">
-          <option value="">Any delivery time</option>
-          {[30, 40, 50].map((m) => <option key={m} value={m}>Within {m} min</option>)}
-        </select>
-        <select className="input w-auto py-1.5 text-sm" value={params.get('min_spice') ?? ''} onChange={(e) => set('min_spice', e.target.value || null)} aria-label="Spice">
-          <option value="">Any spice</option>
-          <option value="3">Spicy (3+)</option>
-          <option value="4">Very spicy (4+)</option>
-        </select>
-        <select className="input w-auto py-1.5 text-sm" value={params.get('min_rating') ?? ''} onChange={(e) => set('min_rating', e.target.value || null)} aria-label="Rating">
-          <option value="">Any rating</option>
-          <option value="4">4.0+</option>
-          <option value="4.5">4.5+</option>
-        </select>
-        <div className="ml-auto flex rounded-lg border border-line bg-surface p-0.5">
-          {SORTS.map((s) => (
-            <button key={s.v} onClick={() => set('sort_by', s.v === 'relevance' ? null : s.v)} className={`rounded-md px-3 py-1 text-xs ${(params.get('sort_by') ?? 'relevance') === s.v ? 'bg-brand text-surface' : 'text-ink-soft hover:bg-subtle'}`}>{s.l}</button>
-          ))}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="input w-auto py-1.5 text-sm" value={params.get('cuisine') ?? ''} onChange={(e) => set('cuisine', e.target.value || null)} aria-label="Cuisine">
+            <option value="">All cuisines</option>
+            {CUISINES.map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <select className="input w-auto py-1.5 text-sm" value={params.get('max_price') ?? ''} onChange={(e) => set('max_price', e.target.value || null)} aria-label="Max dish price">
+            <option value="">Any price</option>
+            {[150, 250, 350, 500].map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
+          </select>
+          <select className="input w-auto py-1.5 text-sm" value={params.get('max_eta_minutes') ?? ''} onChange={(e) => set('max_eta_minutes', e.target.value || null)} aria-label="Delivery time">
+            <option value="">Any delivery time</option>
+            {[30, 40, 50].map((m) => <option key={m} value={m}>Within {m} min</option>)}
+          </select>
+          <select className="input w-auto py-1.5 text-sm" value={params.get('min_spice') ?? ''} onChange={(e) => set('min_spice', e.target.value || null)} aria-label="Spice">
+            <option value="">Any spice</option>
+            <option value="3">Spicy (3+)</option>
+            <option value="4">Very spicy (4+)</option>
+          </select>
+          <select className="input w-auto py-1.5 text-sm" value={params.get('min_rating') ?? ''} onChange={(e) => set('min_rating', e.target.value || null)} aria-label="Rating">
+            <option value="">Any rating</option>
+            <option value="4">4.0+</option>
+            <option value="4.5">4.5+</option>
+          </select>
+        </div>
+        <div className="flex sm:justify-end">
+          <div className="flex rounded-lg border border-line bg-surface p-0.5">
+            {SORTS.map((s) => (
+              <button key={s.v} onClick={() => set('sort_by', s.v === 'relevance' ? null : s.v)} className={`rounded-md px-3 py-1 text-xs ${(params.get('sort_by') ?? 'relevance') === s.v ? 'bg-brand text-surface' : 'text-ink-soft hover:bg-subtle'}`}>{s.l}</button>
+            ))}
+          </div>
         </div>
       </div>
 

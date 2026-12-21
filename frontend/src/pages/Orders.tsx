@@ -135,7 +135,30 @@ export function OrdersPage() {
 
       {filtered.length > 0 && (
         <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile card list */}
+          <div className="divide-y divide-line sm:hidden">
+            {filtered.map((o) => (
+              <Link
+                key={o.order_id}
+                to={`/orders/${o.order_id}`}
+                className="block px-4 py-4 transition-colors hover:bg-bg/70"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-ink">{o.restaurant.name}</div>
+                    <div className="mt-0.5 text-xs text-muted">{dateTime(o.placed_at)}</div>
+                  </div>
+                  <Badge tone={tone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="font-mono text-xs text-muted">{o.order_id.slice(-10)}</span>
+                  <span className="text-sm font-medium tabular-nums text-ink">{inr(o.total)}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+          {/* Desktop table */}
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[680px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>

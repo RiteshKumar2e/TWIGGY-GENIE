@@ -1,7 +1,7 @@
 # Fly.io config for the Twiggy Commerce API and remote MCP server.
 # First deploy:  fly launch --no-deploy --copy-config   (pick a unique app name), then set secrets:
 #   fly secrets set DATABASE_URL=libsql://... DATABASE_AUTH_TOKEN=... JWT_SECRET=... GROQ_API_KEY=... \
-#                   CORS_ORIGINS=https://<your-frontend-domain>
+#                   CORS_ORIGINS=https://twiggy-genie-henna-eight.vercel.app
 #   fly deploy
 # MCP endpoint afterwards: https://<app>.fly.dev/mcp
 app = "twiggy-genie-api"

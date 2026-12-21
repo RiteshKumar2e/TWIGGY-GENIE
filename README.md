@@ -23,7 +23,7 @@ Twiggy Genie is a full-stack food-commerce platform combining restaurant discove
 
 <br />
 
-[Overview](#overview) · [Architecture](#system-architecture) · [MCP Tools](#mcp-integration) · [Evaluation](#evaluation-framework) · [Local Setup](#local-development) · [API Reference](#api-documentation)
+**[Live App](https://twiggy-genie-henna-eight.vercel.app)** · [Overview](#overview) · [Architecture](#system-architecture) · [MCP Tools](#mcp-integration) · [Evaluation](#evaluation-framework) · [Local Setup](#local-development) · [API Reference](#api-documentation)
 
 </div>
 
@@ -446,7 +446,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `NODE_ENV` | `development` \| `test` \| `production`. | No |
 | `PUBLIC_BASE_URL` | Public backend origin used in OpenAPI metadata. | No |
 | `INTERNAL_MCP_URL` | URL Genie uses to reach `/mcp` (defaults to loopback `http://127.0.0.1:$PORT/mcp`). | No |
-| `CORS_ORIGINS` | Comma-separated allowed browser origins (default `http://localhost:5173`). | No |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins (default `http://localhost:5173,https://twiggy-genie-henna-eight.vercel.app`). | No |
 | `TRUST_PROXY` | Proxy hop count for rate limiting & HTTPS detection (default `1`). | No |
 | `FORCE_HTTPS` | Redirect plain HTTP to HTTPS (defaults `true` when `NODE_ENV=production`). | No |
 | `JWT_TTL_SECONDS` | Token lifetime in seconds (default `604800` / 7 days). | No |
@@ -550,7 +550,7 @@ Test suites currently included:
 
 ## Deployment
 
-Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). No public deployment URL is published yet. When deploying:
+Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app**. When deploying:
 
 - **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it.
 - **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.

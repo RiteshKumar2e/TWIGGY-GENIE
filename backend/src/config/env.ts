@@ -15,7 +15,7 @@ const EnvSchema = z.object({
   PUBLIC_BASE_URL: z.string().url().optional(),
   /** URL Genie uses to reach this server's own /mcp endpoint (loopback by default). */
   INTERNAL_MCP_URL: z.string().url().optional(),
-  CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  CORS_ORIGINS: z.string().default('http://localhost:5173,https://twiggy-genie-henna-eight.vercel.app'),
   TRUST_PROXY: z.coerce.number().int().min(0).default(1),
   /** Redirect plain-HTTP requests to HTTPS (behind a TLS-terminating proxy). Defaults on in production. */
   FORCE_HTTPS: z.enum(['true', 'false']).optional(),

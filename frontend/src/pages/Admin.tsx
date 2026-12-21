@@ -987,7 +987,7 @@ export function AdminDishes() {
   const save = useMutation({
     mutationFn: (d: Partial<AdminDish>) => {
       const payload = {
-        restaurant_id: d.restaurant_id ?? restaurants.data?.restaurants[0]?.id ?? '',
+        restaurant_id: d.restaurant_id ?? restaurants.data?.[0]?.id ?? '',
         name: (d.name ?? '').trim(),
         description: d.description ?? '',
         category: d.category || 'Main Course',
@@ -1026,7 +1026,7 @@ export function AdminDishes() {
         title="Dishes & Menus"
         description={`${data.data?.total ?? 0} menu items persisted in Turso.`}
         actions={
-          <Button size="sm" onClick={() => { setErr(''); setEditing({ restaurant_id: restaurants.data?.restaurants[0]?.id ?? '', category: 'Main Course', veg_type: 'veg', jain_friendly: false, spice_level: 2, allergens: null, price: 180, is_active: true }); }}>
+          <Button size="sm" disabled={restaurants.isLoading || !restaurants.data?.length} onClick={() => { setErr(''); setEditing({ restaurant_id: restaurants.data?.[0]?.id ?? '', category: 'Main Course', veg_type: 'veg', jain_friendly: false, spice_level: 2, allergens: null, price: 180, is_active: true }); }}>
             <Plus className="size-4" /> Add dish
           </Button>
         }
@@ -1047,7 +1047,7 @@ export function AdminDishes() {
         </select>
         <select className="input h-9 w-auto text-sm" value={restaurantFilter} onChange={(e) => { setRestaurantFilter(e.target.value); setPage(1); }} aria-label="Filter dishes by restaurant">
           <option value="">All restaurants</option>
-          {restaurants.data?.restaurants.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          {restaurants.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
         <select className="input h-9 w-auto text-sm" value={dishStatus} onChange={(e) => { setDishStatus(e.target.value); setPage(1); }} aria-label="Filter dishes by status">
           <option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
@@ -1100,7 +1100,7 @@ export function AdminDishes() {
         <Modal title={editing.id ? 'Edit dish' : 'Add dish'} onClose={() => setEditing(null)}>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(editing); }}>
             <select className="input" required value={editing.restaurant_id ?? ''} onChange={(e) => setEditing({ ...editing, restaurant_id: e.target.value })}>
-              {restaurants.data?.restaurants.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.city})</option>)}
+              {restaurants.data?.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.city})</option>)}
             </select>
             <input className="input" required placeholder="Dish name" value={editing.name ?? ''} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             <textarea className="input" rows={3} placeholder="Description (optional)" aria-label="Dish description" value={editing.description ?? ''} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />

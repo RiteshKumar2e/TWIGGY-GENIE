@@ -28,6 +28,15 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   }
 }
 
+/**
+ * Public catalogue routes: guests browse without a token. A token that is present must still be
+ * valid. A bad or revoked one is rejected, never silently downgraded to guest.
+ */
+export async function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  if (!req.headers.authorization) return next();
+  return requireAuth(req, res, next);
+}
+
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   try {
     const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '');

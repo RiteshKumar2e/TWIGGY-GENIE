@@ -42,7 +42,7 @@ export function HeroVideo() {
       if (paused || !visible.current || document.hidden) v.pause();
       else v.play().catch(() => { /* autoplay refused: the poster stays, which is fine */ });
     };
-    const io = new IntersectionObserver(([e]) => { visible.current = e.isIntersecting; sync(); }, { threshold: 0.05 });
+    const io = new IntersectionObserver(([e]) => { visible.current = e?.isIntersecting ?? true; sync(); }, { threshold: 0.05 });
     io.observe(v);
     document.addEventListener('visibilitychange', sync);
     sync();

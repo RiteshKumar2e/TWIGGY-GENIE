@@ -114,25 +114,27 @@ export function restaurantCard(r: RestaurantRow) {
   };
 }
 
-export async function searchRestaurants(userId: string, f: SearchFilters) {
-  return searchWithContext(await loadUserContext(userId), f);
-}
+type CatalogContext = Awaited<ReturnType<typeof loadUserContext>>;
 
 /**
- * Read-only browsing for signed-out visitors (landing page search). Same search, a neutral guest
- * profile: no diet or allergen restrictions of its own, ETA measured from the chosen city's centre.
- * Request filters (diet, allergens) still apply and can only tighten.
+ * Signed-out browsing uses a neutral guest profile: no diet or allergen restrictions of its own,
+ * ETA from the given city's centre. Request filters (diet, allergens) still apply and only tighten.
+ * Guests can read the catalogue; carts and orders always need an account.
  */
-export async function searchPublicCatalog(f: SearchFilters) {
-  const city = normalizeCity(f.city);
+function guestContext(city: string | null): CatalogContext {
   const guest: ProfileView = {
     userId: 'guest', email: null, kind: 'standard', displayName: null, city, deliveryAddress: null,
     deliveryLat: null, deliveryLng: null, diet: 'nonveg', allergens: [], defaultBudget: null,
   };
-  return searchWithContext({ profile: guest, deliveryPoint: resolveDeliveryPoint(guest) }, f);
+  return { profile: guest, deliveryPoint: resolveDeliveryPoint(guest) };
 }
 
-async function searchWithContext({ profile, deliveryPoint }: Awaited<ReturnType<typeof loadUserContext>>, f: SearchFilters) {
+/** userId null = guest. */
+export async function searchRestaurants(userId: string | null, f: SearchFilters) {
+  return searchWithContext(userId ? await loadUserContext(userId) : guestContext(normalizeCity(f.city)), f);
+}
+
+async function searchWithContext({ profile, deliveryPoint }: CatalogContext, f: SearchFilters) {
   const policy = policyFor(profile, null, { diet: f.diet, avoidAllergens: f.avoidAllergens });
   const city = normalizeCity(f.city) ?? profile.city;
   const tokens = queryTokens(f.query);
@@ -249,14 +251,15 @@ function emptySearch(city: string | null, policy: { diet: Diet; allergens: strin
   };
 }
 
+/** userId null = guest. */
 export async function getMenu(
-  userId: string,
+  userId: string | null,
   restaurantId: string,
   opts: { eligibleOnly?: boolean; query?: string; diet?: Diet; avoidAllergens?: string[] } = {},
 ) {
   const r = await getRestaurant(restaurantId);
   if (!r) throw new AppError('NOT_FOUND', `Restaurant ${restaurantId} not found.`);
-  const { profile, deliveryPoint } = await loadUserContext(userId);
+  const { profile, deliveryPoint } = userId ? await loadUserContext(userId) : guestContext(r.city);
   const policy = policyFor(profile, null, { diet: opts.diet, avoidAllergens: opts.avoidAllergens });
   const ds = await db.select().from(schema.dishes).where(eq(schema.dishes.restaurantId, r.id)).all();
   const tokens = queryTokens(opts.query);

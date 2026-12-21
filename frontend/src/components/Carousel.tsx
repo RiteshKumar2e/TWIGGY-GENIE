@@ -6,8 +6,10 @@ import { useGlide } from '../animations/hooks/useGlide';
  * Accessible Glide.js carousel: real prev/next buttons that disable at the ends,
  * touch/drag swiping, and arrow keys while the region has focus.
  */
-export function Carousel<T>({ title, subtitle, items, options, render, getKey }: {
+export function Carousel<T>({ title, subtitle, items, options, render, getKey, srOnlyTitle }: {
   title: string;
+  /** Keep the heading for screen readers when the page already shows its own section heading. */
+  srOnlyTitle?: boolean;
   subtitle?: string;
   items: T[];
   options: Record<string, unknown>;
@@ -18,9 +20,9 @@ export function Carousel<T>({ title, subtitle, items, options, render, getKey }:
   if (items.length === 0) return null;
   return (
     <section aria-roledescription="carousel" aria-label={title} className="space-y-3">
-      <div className="flex items-end justify-between gap-4">
+      <div className={`flex items-end gap-4 ${srOnlyTitle ? 'justify-end' : 'justify-between'}`}>
         <div>
-          <h2 className="text-lg text-ink">{title}</h2>
+          <h2 className={srOnlyTitle ? 'sr-only' : 'text-lg text-ink'}>{title}</h2>
           {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
         </div>
         <div className="flex gap-1.5">

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { parse } from '../middleware/validate.js';
-import { requireAuth, currentUser } from '../middleware/auth.js';
+import { currentUser, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { searchRestaurants, getMenu } from '../services/catalog.service.js';
 import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
 import { cancelOrder, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
@@ -10,7 +10,7 @@ import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, search
 import { AppError } from '../lib/errors.js';
 
 /** Query strings arrive as strings: coerce, then reuse the exact MCP input schema. */
-export function coerceQuery(q: Request['query']): Record<string, unknown> {
+function coerceQuery(q: Request['query']): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(q)) {
     if (typeof v !== 'string' || v === '') continue;
@@ -24,12 +24,11 @@ export function coerceQuery(q: Request['query']): Record<string, unknown> {
 
 export function commerceRouter(): Router {
   const r = Router();
-  r.use(requireAuth);
-
-  r.get('/restaurants', async (req, res) => {
+  // Catalogue: public. Signed-in callers get results personalised to their profile.
+  r.get('/restaurants', optionalAuth, async (req, res) => {
     const a = parse(searchInput, coerceQuery(req.query));
     res.json(
-      await searchRestaurants(currentUser(req).id, {
+      await searchRestaurants(req.user?.id ?? null, {
         query: a.query, city: a.city, cuisine: a.cuisine, diet: a.diet, avoidAllergens: a.avoid_allergens,
         minPrice: a.min_price, maxPrice: a.max_price, maxPriceBand: a.max_price_band, minRating: a.min_rating,
         minSpice: a.min_spice, maxSpice: a.max_spice, maxEtaMinutes: a.max_eta_minutes, sortBy: a.sort_by,
@@ -38,10 +37,13 @@ export function commerceRouter(): Router {
     );
   });
 
-  r.get('/restaurants/:id/menu', async (req, res) => {
+  r.get('/restaurants/:id/menu', optionalAuth, async (req, res) => {
     const a = parse(getMenuInput, { ...coerceQuery(req.query), restaurant_id: req.params.id });
-    res.json(await getMenu(currentUser(req).id, a.restaurant_id, { eligibleOnly: a.eligible_only, query: a.query, diet: a.diet, avoidAllergens: a.avoid_allergens }));
+    res.json(await getMenu(req.user?.id ?? null, a.restaurant_id, { eligibleOnly: a.eligible_only, query: a.query, diet: a.diet, avoidAllergens: a.avoid_allergens }));
   });
+
+  // Everything below handles a customer's own cart and orders: account required, always.
+  r.use(requireAuth);
 
   r.get('/cart', async (req, res) => res.json(await viewCart(currentUser(req).id)));
 

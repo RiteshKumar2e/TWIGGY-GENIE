@@ -550,7 +550,7 @@ Test suites currently included:
 
 ## Deployment
 
-Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app**. When deploying:
+Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app** and the backend at **https://twiggy-backend.vercel.app** (MCP: `https://twiggy-backend.vercel.app/mcp`). When deploying:
 
 - **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it.
 - **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.

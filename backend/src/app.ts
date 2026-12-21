@@ -1,6 +1,6 @@
-import express, { type Express } from 'express';
+import express, { type Express, type RequestHandler } from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
+import helmetModule, { type HelmetOptions } from 'helmet';
 import { env, forceHttps } from './config/env.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler, notFound, requestId } from './middleware/errors.js';
@@ -11,6 +11,10 @@ import { healthRouter } from './routes/health.routes.js';
 import { docsRouter } from './routes/docs.routes.js';
 import { mcpRouter } from './mcp/router.js';
 import { adminRouter } from './routes/admin.routes.js';
+
+// helmet ships ESM + CJS typings. Vercel's compiler resolves the CJS ones, where the default import is the
+// module namespace rather than the function, so unwrap `.default` when present (the runtime value has both).
+const helmet = ((helmetModule as unknown as { default?: unknown }).default ?? helmetModule) as (options?: Readonly<HelmetOptions>) => RequestHandler;
 
 export function createApp(): Express {
   const app = express();
@@ -34,6 +38,10 @@ export function createApp(): Express {
     exposedHeaders: ['X-Request-Id'],
   });
 
+  // Root: a small service index so the bare backend URL does not 404.
+  app.get('/', (_req, res) =>
+    res.json({ service: 'twiggy-genie-backend', status: 'ok', health: '/health', docs: '/api/docs', openapi: '/api/openapi.json', mcp: '/mcp' }),
+  );
   app.use(healthRouter());
 
   // MCP: any origin may call it (MCP Inspector, desktop clients); every call needs a bearer token.

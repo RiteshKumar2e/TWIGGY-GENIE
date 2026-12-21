@@ -4,7 +4,8 @@ import type { Diet } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
 import { parseJsonArray } from '../lib/ids.js';
 import { checkDish, sanitizeUntrustedText, type Violation } from '../domain/guardrails.js';
-import { estimateEta, normalizeCity, type EtaEstimate } from '../domain/eta.js';
+import { estimateEta, normalizeCity, resolveDeliveryPoint, type EtaEstimate } from '../domain/eta.js';
+import type { ProfileView } from './user.service.js';
 import {
   availability,
   deliverable,
@@ -114,7 +115,24 @@ export function restaurantCard(r: RestaurantRow) {
 }
 
 export async function searchRestaurants(userId: string, f: SearchFilters) {
-  const { profile, deliveryPoint } = await loadUserContext(userId);
+  return searchWithContext(await loadUserContext(userId), f);
+}
+
+/**
+ * Read-only browsing for signed-out visitors (landing page search). Same search, a neutral guest
+ * profile: no diet or allergen restrictions of its own, ETA measured from the chosen city's centre.
+ * Request filters (diet, allergens) still apply and can only tighten.
+ */
+export async function searchPublicCatalog(f: SearchFilters) {
+  const city = normalizeCity(f.city);
+  const guest: ProfileView = {
+    userId: 'guest', email: null, kind: 'standard', displayName: null, city, deliveryAddress: null,
+    deliveryLat: null, deliveryLng: null, diet: 'nonveg', allergens: [], defaultBudget: null,
+  };
+  return searchWithContext({ profile: guest, deliveryPoint: resolveDeliveryPoint(guest) }, f);
+}
+
+async function searchWithContext({ profile, deliveryPoint }: Awaited<ReturnType<typeof loadUserContext>>, f: SearchFilters) {
   const policy = policyFor(profile, null, { diet: f.diet, avoidAllergens: f.avoidAllergens });
   const city = normalizeCity(f.city) ?? profile.city;
   const tokens = queryTokens(f.query);

@@ -10,7 +10,7 @@ import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, search
 import { AppError } from '../lib/errors.js';
 
 /** Query strings arrive as strings: coerce, then reuse the exact MCP input schema. */
-function coerceQuery(q: Request['query']): Record<string, unknown> {
+export function coerceQuery(q: Request['query']): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(q)) {
     if (typeof v !== 'string' || v === '') continue;

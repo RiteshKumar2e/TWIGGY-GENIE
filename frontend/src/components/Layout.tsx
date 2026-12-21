@@ -1,5 +1,5 @@
 import { NavLink, Outlet, Link, useLocation } from 'react-router-dom';
-import { Compass, MessagesSquare, Receipt, ShoppingBag, UserRound } from 'lucide-react';
+import { Compass, LayoutDashboard, MessagesSquare, Receipt, ShoppingBag, UserRound } from 'lucide-react';
 import { useCart, useProfile } from '../lib/queries';
 import { Logo } from '../brand/Logo';
 import { useGSAP, gsap, MOTION, motionAllowed } from '../animations/gsap/presets';
@@ -8,6 +8,7 @@ import { useRef } from 'react';
 export { Logo };
 
 const NAV = [
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/genie', label: 'Genie', icon: MessagesSquare },
   { to: '/restaurants', label: 'Restaurants', icon: Compass },
   { to: '/orders', label: 'Orders', icon: Receipt },
@@ -52,7 +53,7 @@ export function Layout() {
       <main ref={main} className="flex-1 pb-16 md:pb-0">
         <Outlet />
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-surface md:hidden" aria-label="Primary">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface md:hidden" aria-label="Primary">
         {[...NAV, { to: '/profile', label: 'Account', icon: UserRound }].map((n) => (
           <NavLink key={n.to} to={n.to} className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive ? 'font-medium text-brand-deep' : 'text-muted'}`}>
             <n.icon className="size-5" strokeWidth={1.8} /> {n.label}

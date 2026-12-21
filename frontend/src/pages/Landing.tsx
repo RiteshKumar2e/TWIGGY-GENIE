@@ -839,13 +839,13 @@ export function Landing() {
                   </a>
                 </li>
                 <li>
-                  <Link to="/profile" className="transition-colors hover:text-ink">
-                    Dietary preferences
+                  <Link to="/privacy" className="transition-colors hover:text-ink">
+                    Privacy policy
                   </Link>
                 </li>
                 <li>
-                  <Link to="/genie" className="transition-colors hover:text-ink">
-                    Order assistant
+                  <Link to="/terms" className="transition-colors hover:text-ink">
+                    Terms of use
                   </Link>
                 </li>
               </ul>

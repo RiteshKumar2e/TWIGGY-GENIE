@@ -9,6 +9,7 @@ import { commerceRouter } from './routes/commerce.routes.js';
 import { genieRouter } from './routes/genie.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { docsRouter } from './routes/docs.routes.js';
+import { publicRouter } from './routes/public.routes.js';
 import { mcpRouter } from './mcp/router.js';
 import { adminRouter } from './routes/admin.routes.js';
 
@@ -45,6 +46,7 @@ export function createApp(): Express {
 
   app.use('/api', webCors, express.json({ limit: '32kb' }), apiLimiter);
   app.use('/api', docsRouter());
+  app.use('/api', publicRouter());
   app.use('/api', authRouter());
   app.use('/api/admin', webCors, adminRouter());
   app.use('/api/genie', genieRouter());

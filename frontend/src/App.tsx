@@ -13,6 +13,8 @@ import { OrderPage } from './pages/Order';
 import { OrdersPage } from './pages/Orders';
 import { ProfilePage } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
+import { DashboardPage, DashboardAlias } from './pages/Dashboard';
+import { AdminLogin, AdminLayout, RequireAdmin, AdminDashboard, AdminUsers, AdminRestaurants, AdminDishes, AdminOrders, AdminActivity } from './pages/Admin';
 import { PrivacyPage, TermsPage } from './pages/Legal';
 import { RouteMeta } from './components/RouteMeta';
 
@@ -36,6 +38,13 @@ export function App() {
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/terms" element={<TermsPage />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard/orders" element={<OrdersPage />} />
+        <Route path="/dashboard/orders/:id" element={<OrderPage />} />
+        <Route path="/dashboard/cart" element={<CartPage />} />
+        <Route path="/dashboard/addresses" element={<ProfilePage />} />
+        <Route path="/dashboard/preferences" element={<ProfilePage />} />
+        <Route path="/dashboard/profile" element={<ProfilePage />} />
         <Route path="/genie" element={<GeniePage />} />
         <Route path="/genie/:conversationId" element={<GeniePage />} />
         <Route path="/restaurants" element={<Discover />} />
@@ -45,6 +54,17 @@ export function App() {
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/:id" element={<OrderPage />} />
         <Route path="/profile" element={<ProfilePage />} />
+      </Route>
+      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
+        <Route index element={<AdminDashboard />} />
+        <Route path="users" element={<AdminUsers />} />
+        <Route path="restaurants" element={<AdminRestaurants />} />
+        <Route path="dishes" element={<AdminDishes />} />
+        <Route path="orders" element={<AdminOrders />} />
+        <Route path="activity" element={<AdminActivity />} />
+        <Route path="analytics" element={<AdminDashboard />} />
+        <Route path="settings" element={<AdminActivity />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check } from 'lucide-react';
-import { ApiError, api, errorMessage } from '../lib/api';
+import { ApiError, adminApi, api, errorMessage } from '../lib/api';
 import { useAuth } from '../store/auth';
 import { useAdminAuth } from '../store/admin';
 import { AuthSplitLayout } from '../components/AuthSplitLayout';
@@ -60,6 +60,10 @@ function FormLabel({
 
 export function Login() {
   const finish = useFinish();
+  const setToken = useAuth((s) => s.setToken);
+  const setAdminToken = useAdminAuth((s) => s.setToken);
+  const qc = useQueryClient();
+  const nav = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ email: false, password: false });
@@ -110,6 +114,23 @@ export function Login() {
       });
       finish(r.token, r.profile);
     } catch (err) {
+      // The customer API refuses administrator accounts. If the same credentials are valid on the
+      // admin API, the server has confirmed the role: open the admin portal instead of failing.
+      if (err instanceof ApiError && err.status === 401) {
+        try {
+          const a = await adminApi<{ token: string }>('/api/admin/auth/login', {
+            method: 'POST',
+            json: { email: email.trim(), password },
+          });
+          qc.clear();
+          setToken(null);
+          setAdminToken(a.token);
+          nav('/admin', { replace: true });
+          return;
+        } catch {
+          /* not an administrator either: show the original error */
+        }
+      }
       setError(errorMessage(err));
     } finally {
       setBusy(false);

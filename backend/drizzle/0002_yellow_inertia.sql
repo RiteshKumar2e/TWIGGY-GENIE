@@ -3,4 +3,4 @@ ALTER TABLE `dishes` ADD `category` text DEFAULT 'Uncategorized' NOT NULL;--> st
 ALTER TABLE `dishes` ADD `is_active` integer DEFAULT true NOT NULL;--> statement-breakpoint
 ALTER TABLE `restaurants` ADD `is_active` integer DEFAULT true NOT NULL;--> statement-breakpoint
 ALTER TABLE `restaurants` ADD `address` text;--> statement-breakpoint
-ALTER TABLE `restaurants` ADD `prep_minutes` integer;--> statement-breakpoint
+ALTER TABLE `restaurants` ADD `prep_minutes` integer;

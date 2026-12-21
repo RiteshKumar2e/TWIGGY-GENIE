@@ -58,6 +58,11 @@ export function Layout() {
           </div>
         </div>
       </header>
+      {profile.data?.kind === 'demo' && (
+        <div className="border-b border-warning/25 bg-warning-soft px-4 py-2 text-center text-xs text-ink-soft" role="note">
+          <strong className="font-semibold text-ink">Demo account.</strong> Shared with other visitors: orders are simulated, nothing is charged or delivered, and the profile is reset regularly.
+        </div>
+      )}
       <main ref={main} className={`flex-1 ${signedIn ? 'pb-16 md:pb-0' : ''}`}>
         <Outlet />
       </main>

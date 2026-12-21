@@ -4,7 +4,7 @@ export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PREPARING' | 'OUT_FOR_DELIVER
 export interface Profile {
   user_id: string;
   email: string | null;
-  kind: 'standard' | 'eval';
+  kind: 'standard' | 'eval' | 'demo';
   name: string | null;
   city: string | null;
   delivery_address: string | null;

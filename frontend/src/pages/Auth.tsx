@@ -16,11 +16,11 @@ function useFinish() {
   const qc = useQueryClient();
   const nav = useNavigate();
   const loc = useLocation() as { state?: { from?: string } };
-  return (token: string, profile: Profile) => {
+  return (token: string, profile: Profile, fallback = '/genie') => {
     qc.clear();
     setToken(token);
     qc.setQueryData(['profile'], profile);
-    nav(loc.state?.from ?? '/genie', { replace: true });
+    nav(loc.state?.from ?? fallback, { replace: true });
   };
 }
 
@@ -53,6 +53,23 @@ export function Login() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
+
+  // A genuine session for the server's seeded demo customer. The browser sends no credentials:
+  // the server decides which account, and it is always an ordinary customer.
+  const exploreDemo = async () => {
+    setDemoBusy(true);
+    setDemoError(null);
+    try {
+      const r = await api<{ token: string; profile: Profile }>('/api/auth/demo', { method: 'POST' });
+      finish(r.token, r.profile, '/dashboard');
+    } catch (err) {
+      setDemoError(err instanceof ApiError && err.status === 404 ? 'Demo access is not available on this server.' : errorMessage(err));
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   const showEmailError =
     (touched.email || submitted) &&
@@ -174,6 +191,29 @@ export function Login() {
           {!busy && <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />}
         </Button>
       </form>
+
+      <div className="mt-6">
+        <div className="flex items-center gap-3 text-xs text-muted" aria-hidden="true">
+          <span className="h-px flex-1 bg-line" />
+          or
+          <span className="h-px flex-1 bg-line" />
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => void exploreDemo()}
+          loading={demoBusy}
+          disabled={busy}
+          aria-describedby="demo-account-note"
+          className="mt-5 h-11 w-full rounded-[6px] text-[0.9375rem] font-medium"
+        >
+          Explore Demo Account
+        </Button>
+        <p id="demo-account-note" className="mt-2 text-center text-xs leading-relaxed text-muted">
+          Explore Twiggy Genie with a ready-to-use demo account. No registration required.
+        </p>
+        {demoError && <div className="mt-3"><ErrorNote>{demoError}</ErrorNote></div>}
+      </div>
     </AuthSplitLayout>
   );
 }

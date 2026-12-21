@@ -119,6 +119,8 @@ Recommended screenshots to capture and store under `frontend/public/screenshots/
 
 ## System Architecture
 
+> The full design write-up (request paths, the confirmation engine, the agent's two-phase turn, the data model, access policy, deployment and known limits) is in [ARCHITECTURE.md](./ARCHITECTURE.md).
+
 ```mermaid
 flowchart LR
     subgraph Clients["Clients"]
@@ -548,7 +550,7 @@ Test suites currently included:
 
 ## Deployment
 
-No production deployment URL or platform manifest (`Dockerfile`, `fly.toml`, `render.yaml`, or `vercel.json`) is currently committed in the repository. When deploying:
+Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). No public deployment URL is published yet. When deploying:
 
 - **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it.
 - **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.

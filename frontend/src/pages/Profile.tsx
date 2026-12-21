@@ -40,7 +40,7 @@ export function ProfilePage() {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setToken(null);
     qc.clear();
-    nav('/welcome', { replace: true });
+    nav('/', { replace: true });
   };
 
   if (!form) return <Spinner />;

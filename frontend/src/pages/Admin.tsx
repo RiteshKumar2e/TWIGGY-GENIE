@@ -216,7 +216,7 @@ export function AdminLayout() {
   const logout = async () => {
     await adminApi('/api/admin/auth/logout', { method: 'POST' }).catch(() => undefined);
     setToken(null);
-    nav('/admin/login', { replace: true });
+    nav('/', { replace: true });
   };
 
   const admin = me.data?.admin;
@@ -918,7 +918,7 @@ export function AdminSettings() {
   const logout = async () => {
     await adminApi('/api/admin/auth/logout', { method: 'POST' }).catch(() => undefined);
     setToken(null);
-    nav('/admin/login', { replace: true });
+    nav('/', { replace: true });
   };
 
   return (

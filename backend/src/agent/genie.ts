@@ -154,6 +154,7 @@ export async function runGenieTurn(params: {
 
     if (decision.action === 'need_second_ack') {
       state.highValueFirstAckTurn = turn;
+      usage.estimated_cost_usd = 0;
       const msg = `Just to double-check: this order comes to **₹${decision.total}**, which is above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Reply **yes** once more to place it, or tell me what to change.`;
       emit({ type: 'text', delta: msg });
       await finish(msg);
@@ -168,6 +169,7 @@ export async function runGenieTurn(params: {
       state.pending = null;
       state.highValueFirstAckTurn = null;
       if (res.ok) {
+        usage.estimated_cost_usd = 0;
         const order = res.data;
         state.lastOrderId = String(order.order_id);
         emit({ type: 'order', order });
@@ -245,45 +247,83 @@ export async function runGenieTurn(params: {
     if (serverNote) system += `\n\nSERVER EVENT THIS TURN (trusted): ${serverNote}`;
 
     const history = historyMessages(rows);
-    const result = streamText({
-      model: handle.model,
-      system,
-      messages: [...history, { role: 'user', content: text }],
-      tools,
-      stopWhen: stepCountIs(env.AGENT_MAX_STEPS),
-      temperature: 0.2,
-      maxRetries: 2,
-      abortSignal: params.signal,
-    });
+    const MUTATING_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order']);
+    const isTransientError = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return /429|rate[_ -]?limit|too many requests|quota|overloaded|timeout|timed out|ECONNRESET|ETIMEDOUT|503|502|500|fetch failed/i.test(msg);
+    };
 
     let full = '';
     let streamError: unknown = null;
-    for await (const part of result.fullStream) {
-      if (part.type === 'text-delta') {
-        full += part.text;
-        emit({ type: 'text', delta: part.text });
-      } else if (part.type === 'finish') {
-        usage.input_tokens += part.totalUsage.inputTokens ?? 0;
-        usage.output_tokens += part.totalUsage.outputTokens ?? 0;
-      } else if (part.type === 'error') {
-        streamError = part.error;
+    let finalMessages: unknown = undefined;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const traceBeforeAttempt = trace.length;
+      full = '';
+      streamError = null;
+      finalMessages = undefined;
+
+      const result = streamText({
+        model: handle.model,
+        system,
+        messages: [...history, { role: 'user', content: text }],
+        tools,
+        stopWhen: stepCountIs(env.AGENT_MAX_STEPS),
+        temperature: 0.2,
+        maxRetries: 2,
+        abortSignal: params.signal,
+      });
+
+      for await (const part of result.fullStream) {
+        if (part.type === 'text-delta') {
+          full += part.text;
+          emit({ type: 'text', delta: part.text });
+        } else if (part.type === 'finish') {
+          usage.input_tokens += part.totalUsage.inputTokens ?? 0;
+          usage.output_tokens += part.totalUsage.outputTokens ?? 0;
+        } else if (part.type === 'error') {
+          streamError = part.error;
+        }
       }
+
+      if (!streamError) {
+        const response = await result.response;
+        finalMessages = response.messages;
+        break;
+      }
+
+      // Only retry transient provider errors when zero mutating tools ran in this attempt
+      // and no partial text was streamed, so retries cannot duplicate cart mutations or orders.
+      const attemptTraces = trace.slice(traceBeforeAttempt);
+      const hadMutation = attemptTraces.some((t) => MUTATING_TOOLS.has(t.name));
+      if (attempt === 0 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
+        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1 });
+        await new Promise((r) => setTimeout(r, 2500));
+        continue;
+      }
+      break;
     }
+
     if (streamError) {
-      logger.error('genie.stream_error', { conversationId, error: streamError instanceof Error ? streamError.message : String(streamError) });
-      const fallback = full || 'Sorry, I hit a problem talking to the AI service. Please try again in a moment.';
-      if (!full) emit({ type: 'text', delta: fallback });
+      const errMsg = streamError instanceof Error ? streamError.message : String(streamError);
+      logger.error('genie.stream_error', { conversationId, error: errMsg });
       usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
-      await finish(fallback);
+      const isRateLimit = /429|rate[_ -]?limit|too many requests|quota|overloaded/i.test(errMsg);
+      const code = isRateLimit ? 'RATE_LIMITED' : 'SERVICE_UNAVAILABLE';
+      const userMessage = isRateLimit
+        ? 'The AI service is temporarily rate-limited. Please try again in a few seconds.'
+        : 'Sorry, I hit a problem talking to the AI service. Please try again in a moment.';
+      emit({ type: 'error', code, message: userMessage });
+      if (!full) emit({ type: 'text', delta: userMessage });
+      await finish(full || userMessage);
       return;
     }
     usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
-    const response = await result.response;
     if (!full.trim()) {
       full = state.pending ? 'Here is your order preview. Reply **yes** to place it, or tell me what to change.' : 'Done.';
       emit({ type: 'text', delta: full });
     }
-    await finish(full, response.messages);
+    await finish(full, finalMessages);
   } finally {
     void conv;
     await client.close().catch(() => undefined);

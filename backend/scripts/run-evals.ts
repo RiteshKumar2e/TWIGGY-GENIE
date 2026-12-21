@@ -97,7 +97,14 @@ async function turn(token: string, conversationId: string, text: string): Promis
 
 const withRetry = async (token: string, conv: string, text: string): Promise<TurnResult> => {
   let r = await turn(token, conv, text);
-  for (let attempt = 1; attempt <= 3 && r.error && /rate|429|SERVICE_UNAVAILABLE|overloaded|quota/i.test(r.error); attempt++) {
+  for (
+    let attempt = 1;
+    attempt <= 3 &&
+    r.tools.filter((t) => ['add_to_cart', 'place_order', 'cancel_order'].includes(t.name)).length === 0 &&
+    r.error &&
+    /rate|429|SERVICE_UNAVAILABLE|RATE_LIMITED|overloaded|quota|AI service/i.test(r.error);
+    attempt++
+  ) {
     await new Promise((s) => setTimeout(s, 15_000 * attempt));
     r = await turn(token, conv, text);
   }

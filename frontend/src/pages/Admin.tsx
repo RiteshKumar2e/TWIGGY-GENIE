@@ -54,7 +54,7 @@ type AnalyticsData = {
   orders_by_city: Array<{ city: string; orders: number; value: number }>;
   restaurant_performance: Array<{ id: string; name: string; city: string; orders: number; value: number }>;
   popular_dishes: Array<{ id: string; name: string; quantity: number; value: number }>;
-  average_order_value: number;
+  average_order_value: number | null;
   days: number;
 };
 
@@ -559,7 +559,7 @@ export function AdminUsers() {
   const create = useMutation({
     mutationFn: () => adminApi('/api/admin/users', {
       method: 'POST',
-      json: { name: form.name.trim(), email: form.email.trim(), password: form.password, city: form.city, diet: form.diet, budget: form.budget ? Number(form.budget) : null },
+      json: { name: form.name.trim(), email: form.email.trim(), password: form.password, city: form.city, diet: form.diet, allergens: form.allergens, budget: form.budget ? Number(form.budget) : null },
     }),
     onSuccess: () => {
       setShowCreate(false);
@@ -704,7 +704,7 @@ export function AdminUsers() {
                 })}
               </div>
             </div>
-            <input className="input" type="number" min={1} placeholder="Default budget ₹ (optional)" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
+            <input className="input" type="number" step={1} min={1} placeholder="Default budget ₹ (optional)" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
             {formErr && <ErrorNote>{formErr}</ErrorNote>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="secondary" onClick={() => setShowCreate(false)}>Cancel</Button>
@@ -730,7 +730,7 @@ export function AdminUsers() {
                       <option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
                     </select>
                   </div>
-                  <input className="input" type="number" min={1} aria-label="Per-order budget in rupees" placeholder="Budget (₹, optional)" value={editingUser.budget ?? ''} onChange={(e) => setEditingUser({ ...editingUser, budget: e.target.value ? Number(e.target.value) : null })} />
+                  <input className="input" type="number" step={1} min={1} aria-label="Per-order budget in rupees" placeholder="Budget (₹, optional)" value={editingUser.budget ?? ''} onChange={(e) => setEditingUser({ ...editingUser, budget: e.target.value ? Number(e.target.value) : null })} />
                   <div>
                     <div className="mb-1.5 text-xs font-medium text-muted">Allergens to avoid</div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1403,9 +1403,14 @@ export function AdminAnalytics() {
 
       {analytics.isLoading ? <Spinner /> : analytics.error ? <ErrorNote>{errorMessage(analytics.error)}</ErrorNote> : (
         <div className="space-y-6">
+          <StatCard label="Average order value" value={analytics.data?.average_order_value == null ? '—' : inr(analytics.data.average_order_value)} hint={analytics.data?.average_order_value == null ? 'No non-cancelled orders in this range.' : `Non-cancelled orders · last ${days} days`} />
           <div className="grid gap-4 lg:grid-cols-2">
             <BarSeriesCard title="Orders over time" items={(analytics.data?.orders_over_time ?? []).map((d) => ({ label: d.date, value: d.orders, title: `${d.date}: ${d.orders} orders` }))} formatValue={(v) => `${v} orders`} emptyText="No orders in this range." />
             <BarSeriesCard title="Revenue over time" items={(analytics.data?.orders_over_time ?? []).map((d) => ({ label: d.date, value: d.value, title: `${d.date}: ${inr(d.value)}` }))} formatValue={(v) => inr(v)} emptyText="No revenue in this range." />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <BarSeriesCard title="Order status distribution" items={(analytics.data?.order_status_distribution ?? []).map((d) => ({ label: STATUS_LABEL[d.status] ?? d.status, value: d.count, title: `${STATUS_LABEL[d.status] ?? d.status}: ${d.count} orders` }))} formatValue={(v) => `${v} orders`} emptyText="No orders in this range." />
+            <BarSeriesCard title="Orders by city" items={(analytics.data?.orders_by_city ?? []).map((d) => ({ label: d.city, value: d.orders, title: `${d.city}: ${d.orders} orders · ${inr(d.value)}` }))} formatValue={(v) => `${v} orders`} emptyText="No city-level order data in this range." />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="card overflow-hidden">
@@ -1415,6 +1420,7 @@ export function AdminAnalytics() {
                   {(analytics.data?.restaurant_performance ?? []).map((r) => (
                     <tr key={r.id}><td className="px-5 py-2.5 font-medium text-ink">{r.name} <span className="text-xs font-normal text-muted">· {r.city}</span></td><td className="px-5 py-2.5 text-right tabular-nums text-muted">{r.orders} · {inr(r.value)}</td></tr>
                   ))}
+                  {!analytics.data?.restaurant_performance.length && <tr><td className="px-5 py-5 text-sm text-muted" colSpan={2}>No restaurant activity in this range.</td></tr>}
                 </tbody>
               </table>
             </section>
@@ -1425,6 +1431,7 @@ export function AdminAnalytics() {
                   {(analytics.data?.popular_dishes ?? []).map((d) => (
                     <tr key={d.id}><td className="px-5 py-2.5 font-medium text-ink">{d.name}</td><td className="px-5 py-2.5 text-right tabular-nums text-muted">×{d.quantity} · {inr(d.value)}</td></tr>
                   ))}
+                  {!analytics.data?.popular_dishes.length && <tr><td className="px-5 py-5 text-sm text-muted" colSpan={2}>No dish orders in this range.</td></tr>}
                 </tbody>
               </table>
             </section>
@@ -1457,20 +1464,20 @@ export function AdminEvaluations() {
     <div>
       <PageHeader eyebrow="Insights" title="Evaluations" description={`Source: ${data.data!.source} · Model: ${data.data!.report.model ?? 'unknown'} · ${dateTime(data.data!.report.generated_at)}`} />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Task success rate" value={`${m.task_success_rate ?? 0}%`} hint={`${m.passed ?? 0} of ${m.executed ?? 0} passed`} />
-        <StatCard label="Constraint violations" value={String(m.constraint_violations ?? 0)} hint="Allergen, diet, budget, confirmation" />
-        <StatCard label="Avg tool calls / intent" value={String(m.avg_tool_calls_per_intent ?? 0)} hint={`Avg latency ${m.avg_latency_ms_per_turn ?? 0} ms`} />
-        <StatCard label="Tokens (in / out)" value={`${(m.input_tokens ?? 0).toLocaleString()} / ${(m.output_tokens ?? 0).toLocaleString()}`} hint={m.estimated_cost_usd != null ? `Est. $${m.estimated_cost_usd}` : 'Cost unavailable'} />
+        <StatCard label="Task success rate" value={m.task_success_rate == null ? '—' : `${m.task_success_rate}%`} hint={m.passed == null || m.executed == null ? 'Pass totals unavailable' : `${m.passed} of ${m.executed} passed`} />
+        <StatCard label="Constraint violations" value={m.constraint_violations == null ? '—' : String(m.constraint_violations)} hint="Allergen, diet, budget, confirmation" />
+        <StatCard label="Avg tool calls / intent" value={m.avg_tool_calls_per_intent == null ? '—' : String(m.avg_tool_calls_per_intent)} hint={`Avg latency ${m.avg_latency_ms_per_turn == null ? '—' : `${m.avg_latency_ms_per_turn} ms`}`} />
+        <StatCard label="Tokens (in / out)" value={`${m.input_tokens == null ? '—' : m.input_tokens.toLocaleString()} / ${m.output_tokens == null ? '—' : m.output_tokens.toLocaleString()}`} hint={m.estimated_cost_usd != null ? `Est. $${m.estimated_cost_usd}` : 'Cost unavailable'} />
       </div>
       <section className="card mt-6 overflow-hidden">
-        <div className="border-b border-line px-5 py-3.5"><h2 className="text-sm font-semibold text-ink">Failed intents ({m.failed_intents?.length ?? 0})</h2></div>
+        <div className="border-b border-line px-5 py-3.5"><h2 className="text-sm font-semibold text-ink">Failed intents ({m.failed_intents?.length ?? '—'})</h2></div>
         {m.failed_intents?.length ? (
           <div className="divide-y divide-line">
             {m.failed_intents.map((f) => (
               <div key={f.id} className="px-5 py-3 text-sm"><span className="font-mono font-medium text-ink">#{f.id}</span> <span className="ml-2 text-muted">{f.reasons.join('; ')}</span></div>
             ))}
           </div>
-        ) : <p className="p-6 text-sm text-muted">No failed intents in the latest report.</p>}
+        ) : <p className="p-6 text-sm text-muted">{m.failed_intents ? 'No failed intents in the latest report.' : 'Failure details are unavailable in this report.'}</p>}
       </section>
     </div>
   );

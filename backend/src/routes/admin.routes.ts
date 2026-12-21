@@ -243,7 +243,7 @@ export function adminRouter(): Router {
       libsql.execute({ sql: `SELECT oi.dish_id, oi.name_snapshot AS name, sum(oi.quantity) AS quantity,
         sum(oi.line_total) AS value FROM order_items oi JOIN orders o ON o.id=oi.order_id
         WHERE o.created_at>=? AND o.status<>'CANCELLED' GROUP BY oi.dish_id,oi.name_snapshot ORDER BY quantity DESC LIMIT 10`, args: [start] }),
-      libsql.execute({ sql: `SELECT coalesce(avg(total),0) AS value FROM orders WHERE created_at>=? AND status<>'CANCELLED'`, args: [start] }),
+      libsql.execute({ sql: `SELECT avg(total) AS value FROM orders WHERE created_at>=? AND status<>'CANCELLED'`, args: [start] }),
     ]);
     res.json({
       orders_over_time: daily.rows.map((d) => ({ date: String(d.day), orders: Number(d.orders), value: Number(d.value) })),
@@ -251,7 +251,7 @@ export function adminRouter(): Router {
       orders_by_city: cities.rows.map((c) => ({ city: String(c.city), orders: Number(c.count), value: Number(c.value) })),
       restaurant_performance: restaurants.rows.map((r) => ({ id: String(r.id), name: String(r.name), city: String(r.city), orders: Number(r.orders), value: Number(r.value) })),
       popular_dishes: dishes.rows.map((d) => ({ id: String(d.dish_id), name: String(d.name), quantity: Number(d.quantity), value: Number(d.value) })),
-      average_order_value: Number(average.rows[0]?.value ?? 0),
+      average_order_value: average.rows[0]?.value == null ? null : Number(average.rows[0].value),
       days: q.days,
     });
   });

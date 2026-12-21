@@ -207,9 +207,7 @@ export function Landing() {
       <main id="main">
         {/* 1 · Cinematic hero */}
         <section className="relative isolate flex min-h-[100svh] items-end overflow-hidden bg-ink md:items-center" aria-labelledby="hero-title">
-          <div data-hero-media className="absolute inset-0 -z-20">
-            <HeroVideo />
-          </div>
+          <HeroVideo />
           {/* Shade only where the type sits; the food on the right stays bright. */}
           <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#18221b]/85 via-[#18221b]/35 to-[#18221b]/10 md:bg-gradient-to-r md:from-[#18221b]/75 md:via-[#18221b]/30 md:to-transparent" />
           <div className="mx-auto w-full max-w-7xl px-5 pb-24 pt-28 md:px-8 md:py-32">

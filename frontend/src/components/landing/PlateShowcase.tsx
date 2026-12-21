@@ -4,7 +4,7 @@ import { prefersReducedMotion } from '../../animations/gsap/presets';
 const PlateScene = lazy(() => import('./PlateScene'));
 
 const STILL = '/media/plate-still.jpg';
-const ALT = 'A sage-glazed stoneware bowl of curry on an ivory plate, with curry leaves and green cardamom';
+const ALT = 'A sage-glazed stoneware bowl of curry on an ivory plate, with a few curry leaves';
 
 function webglAvailable() {
   try {

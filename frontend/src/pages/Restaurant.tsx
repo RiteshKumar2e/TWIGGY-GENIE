@@ -112,9 +112,9 @@ export function RestaurantPage() {
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <h2 className="text-lg text-ink">Menu</h2>
-        <span className="text-sm text-muted">{menu.data.eligible_count} of {menu.data.dish_count} dishes fit your diet and allergies</span>
+        <span className="text-sm text-muted">{signedIn ? `${menu.data.eligible_count} of ${menu.data.dish_count} dishes fit your diet and allergies` : `${menu.data.dish_count} dishes`}</span>
         <div className="ml-auto flex items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-ink-soft"><input type="checkbox" checked={onlyEligible} onChange={(e) => setOnlyEligible(e.target.checked)} className="accent-brand" />Only dishes for me</label>
+          {signedIn && <label className="flex items-center gap-2 text-sm text-ink-soft"><input type="checkbox" checked={onlyEligible} onChange={(e) => setOnlyEligible(e.target.checked)} className="accent-brand" />Only dishes for me</label>}
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
             <input className="input w-48 py-1.5 pl-8 text-sm" placeholder="Filter menu" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter menu" />

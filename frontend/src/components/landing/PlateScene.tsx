@@ -31,7 +31,7 @@ function curryLeaf() {
 }
 
 /**
- * A glazed stoneware bowl of curry on a plate, lit like a studio food shot. Turns slowly and
+ * A glazed stoneware bowl of curry on a plate with a few curry leaves, lit like a studio food shot. Turns slowly and
  * leans a little toward the pointer. Renders only while on screen; one still frame for reduced motion.
  */
 export default function PlateScene({ still = false, onReady }: { still?: boolean; onReady?: () => void }) {
@@ -46,7 +46,7 @@ export default function PlateScene({ still = false, onReady }: { still?: boolean
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.94;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -82,7 +82,7 @@ export default function PlateScene({ still = false, onReady }: { still?: boolean
 
     const plate = new THREE.Mesh(
       lathe(PLATE),
-      new THREE.MeshPhysicalMaterial({ color: '#F2EFE6', roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.28, side: THREE.DoubleSide }),
+      new THREE.MeshPhysicalMaterial({ color: '#ECE8DC', roughness: 0.36, clearcoat: 0.55, clearcoatRoughness: 0.28, side: THREE.DoubleSide }),
     );
     plate.castShadow = plate.receiveShadow = true;
     group.add(plate);
@@ -127,16 +127,6 @@ export default function PlateScene({ still = false, onReady }: { still?: boolean
       leaf.rotation.set(0.12, r, 0);
       leaf.castShadow = true;
       group.add(leaf);
-    }
-    const podGeo = new THREE.SphereGeometry(1, 20, 14);
-    const podMat = new THREE.MeshStandardMaterial({ color: '#8C9A5E', roughness: 0.75 });
-    for (const [x, z, r] of [[-1.5, 0.45, 0.3], [-1.38, 0.72, 1.4], [1.2, -1.2, 2.2]] as const) {
-      const pod = new THREE.Mesh(podGeo, podMat);
-      pod.scale.set(0.085, 0.05, 0.05);
-      pod.position.set(x, 0.12 + Math.hypot(x, z) * 0.035, z);
-      pod.rotation.y = r;
-      pod.castShadow = true;
-      group.add(pod);
     }
     group.rotation.y = -0.5;
 

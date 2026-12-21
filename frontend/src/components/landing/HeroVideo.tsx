@@ -51,15 +51,18 @@ export function HeroVideo() {
 
   if (mode === 'still') {
     return (
-      <picture>
-        <source media="(max-width: 767px) and (orientation: portrait)" srcSet={SOURCES.portrait.poster} />
-        <img src={SOURCES.landscape.poster} alt={ALT} fetchPriority="high" className="absolute inset-0 size-full object-cover" />
-      </picture>
+      <div data-hero-media className="absolute inset-0 -z-20">
+        <picture>
+          <source media="(max-width: 767px) and (orientation: portrait)" srcSet={SOURCES.portrait.poster} />
+          <img src={SOURCES.landscape.poster} alt={ALT} fetchPriority="high" className="absolute inset-0 size-full object-cover" />
+        </picture>
+      </div>
     );
   }
   const s = SOURCES[mode];
   return (
     <>
+      <div data-hero-media className="absolute inset-0 -z-20">
       <video
         key={mode}
         ref={video}
@@ -76,6 +79,7 @@ export function HeroVideo() {
         <source src={s.webm} type="video/webm" />
         <source src={s.mp4} type="video/mp4" />
       </video>
+      </div>
       <button
         type="button"
         onClick={() => setPaused((p) => !p)}

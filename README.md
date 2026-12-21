@@ -1,0 +1,615 @@
+<div align="center">
+
+<a href="#overview">
+  <img src="./frontend/public/brand/logo-light.svg" alt="Twiggy Genie" width="230" />
+</a>
+
+### Discover food that fits your taste.
+
+Twiggy Genie is a full-stack food-commerce platform combining restaurant discovery, personalized dietary and allergen filtering, and a stateless **Model Context Protocol (MCP)** server — allowing customers to browse and order through either a modern web interface or conversational clients.
+
+<br />
+
+![React 19](https://img.shields.io/badge/React-19-26342B?style=flat-square&logo=react&logoColor=FFFEFA)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-647C68?style=flat-square&logo=typescript&logoColor=FFFEFA)
+![Express 5](https://img.shields.io/badge/Express-5-26342B?style=flat-square&logo=express&logoColor=FFFEFA)
+![Turso libSQL](https://img.shields.io/badge/Turso-libSQL-647C68?style=flat-square)
+![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable%20HTTP-26342B?style=flat-square)
+![Vitest](https://img.shields.io/badge/Tests-Vitest-647C68?style=flat-square&logo=vitest&logoColor=FFFEFA)
+
+<br />
+
+[Overview](#overview) · [Architecture](#system-architecture) · [MCP Tools](#mcp-integration) · [Evaluation](#evaluation-framework) · [Local Setup](#local-development) · [API Reference](#api-documentation)
+
+</div>
+
+---
+
+## Table of Contents
+
+1. [Overview](#overview)
+2. [Key Features](#key-features)
+3. [Product Experience](#product-experience)
+4. [System Architecture](#system-architecture)
+5. [Technology Stack](#technology-stack)
+6. [How It Works](#how-it-works)
+7. [MCP Integration](#mcp-integration)
+8. [Security and Guardrails](#security-and-guardrails)
+9. [Evaluation Framework](#evaluation-framework)
+10. [Project Structure](#project-structure)
+11. [Local Development](#local-development)
+12. [Environment Configuration](#environment-configuration)
+13. [Demo Access](#demo-access)
+14. [Testing](#testing)
+15. [Deployment](#deployment)
+16. [API Documentation](#api-documentation)
+17. [Engineering Decisions](#engineering-decisions)
+18. [Roadmap](#roadmap)
+19. [Contributing](#contributing)
+20. [License](#license)
+
+---
+
+## Overview
+
+Ordering food safely when you follow strict dietary rules or manage food allergies is rarely effortless. Labels are buried inside menus, budget limits break once fees are added, and conversational ordering assistants frequently hallucinate dishes, ignore restrictions, or confirm orders without consent.
+
+**Twiggy Genie** addresses this at the backend service layer rather than relying on prompt text alone:
+
+- **Shared safety-enforced commerce core** — Every web action, Genie conversation, and external MCP tool call executes against the same server-side validation logic backed by hosted **Turso (libSQL)**.
+- **Strict dietary & allergen filtering** — Supports `veg`, `nonveg`, `jain` (distinct from standard vegetarian), and `eggetarian` profiles across 7 canonical allergen codes (`dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`). Request-scoped constraints can only **tighten** a user's profile, never loosen it.
+- **Explicit confirmation gate** — Orders cannot be placed without a short-lived, single-use, cart-bound `confirmation_id` issued by `preview_order` and explicitly approved by the user. Orders exceeding ₹2,000 require an additional high-value acknowledgement.
+- **Remote MCP server** — Exposes 8 typed, bearer-authenticated Streamable HTTP tools at `POST /mcp` so external MCP clients, evaluators, and the built-in Genie assistant share one contract.
+
+> **Dataset scope:** The seeded catalogue (`backend/data/`) contains **120 restaurants** and **3,000 dishes** across 6 Indian cities (*Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai*) and 8 cuisines (*South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Desserts, Seafood*), including **9 closed restaurants** and **8 intentionally prompt-injected restaurant descriptions** for adversarial testing.
+
+---
+
+## Key Features
+
+### Customer Experience
+- **Editorial authentication** — Split-screen `/login` and single-page `/register` experiences with independent show/hide `PasswordInput` controls, inline validation, and honeypot bot protection.
+- **Restaurant discovery & menus** — Search and filter by city, cuisine, price, rating, spice level (`0–5`), and estimated delivery time (ETA).
+- **Dietary & allergen-aware menus** — Every dish includes eligibility status (`eligible: true/false`) computed against the signed-in customer's profile.
+- **Single-restaurant cart** — Add, adjust exact quantities, remove items, clear cart, or explicitly replace when switching restaurants.
+- **Order preview & checkout** — Transparent subtotal, delivery fee (₹25 default), platform fee (₹5 default), ETA, and confirmation-gated placement.
+- **Live order tracking & history** — Real-time Server-Sent Events (`GET /api/orders/:id/stream`) progressing from `PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED` (or `CANCELLED` in `PLACED`/`ACCEPTED`), driven by a database-backed order simulator.
+- **Customer profile & insights** — Manage delivery city, address, dietary preferences, allergies, default budget, and view ordering preference insights.
+
+### Genie (Conversational Ordering)
+- **Natural-language multi-turn ordering** — Streaming SSE responses (`POST /api/genie/conversations/:id/messages`) using Vercel AI SDK with Groq (`openai/gpt-oss-120b` default) or Google (`gemini-2.5-flash` default).
+- **Context-aware cart updates** — Modifies quantities, enforces conversational budget/diet/allergen limits, and asks clarifying questions when intent is ambiguous.
+- **MCP-backed execution & tool traces** — Connects to the server's own `POST /mcp` endpoint over Streamable HTTP and persists readable tool traces and order previews in Turso.
+
+### Administration (`/admin`)
+- **Role-based admin authentication** — Separate `/admin/login` portal restricted to `admin` and `superadmin` accounts (no public admin registration).
+- **Operational overview & analytics** — Daily order counts, status distribution, restaurant order distribution, gross order value, and average order value.
+- **Catalogue & user management** — Search, create, and update restaurants and dishes; inspect customers and suspend/reactivate accounts (immediately revoking active tokens via `tokenVersion` bump).
+- **Order operations & audit log** — Validated order status transitions and immutable `admin_audit_logs` records for administrative actions.
+
+### Remote MCP Server (`POST /mcp`)
+- **Stateless Streamable HTTP transport** using `@modelcontextprotocol/sdk`.
+- **Bearer-token authentication** — Every tool call resolves identity exclusively from the verified JWT; no tool accepts a user ID argument.
+- **Typed Zod schemas** — Input and output validation shared directly with the REST API and OpenAPI specification.
+
+---
+
+## Product Experience
+
+> Dedicated application screenshots are **not yet committed** to the repository. Existing visual assets under `frontend/public/images/` and `frontend/public/media/` are brand photography used inside the UI rather than captured app screens.
+
+Recommended screenshots to capture and store under `frontend/public/screenshots/`:
+
+| View | Route | Recommended filename |
+|---|---|---|
+| Landing page | `/` | `landing.png` |
+| Editorial login & registration | `/login`, `/register` | `auth-login.png`, `auth-register.png` |
+| Restaurant discovery | `/restaurants` | `discover.png` |
+| Menu with eligibility badges | `/restaurants/:id` | `menu.png` |
+| Genie conversational ordering & tool trace | `/genie` | `genie.png` |
+| Cart, preview & confirmation gate | `/cart`, `/checkout` | `checkout.png` |
+| Live order tracking | `/orders/:id` | `order-tracking.png` |
+| Admin dashboard & analytics | `/admin` | `admin-dashboard.png` |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients["Clients"]
+        Web["Customer & Admin Web App<br/>(React 19 · Vite · Tailwind CSS v4)"]
+        ExtMCP["External MCP Clients<br/>(Inspector · Evaluators · Agents)"]
+        EvalRunner["Evaluation Runner<br/>(scripts/run-evals.ts)"]
+    end
+
+    subgraph Backend["Twiggy Genie Backend (Node.js 20+ · Express 5)"]
+        REST["REST & SSE API<br/>(/api/* · /api/admin/* · /api/genie/*)"]
+        GenieAgent["Genie Agent<br/>(Vercel AI SDK · Groq / Google)"]
+        MCP["Stateless MCP Server<br/>(POST /mcp · Streamable HTTP)"]
+        Services["Domain & Commerce Services<br/>(catalog · cart · order · user · insights)"]
+        Sim["Order Lifecycle Simulator"]
+        Health["Health & OpenAPI Docs<br/>(/health · /api/docs)"]
+    end
+
+    DB[("Turso Database<br/>(Hosted libSQL · Drizzle ORM)")]
+
+    Web -->|"Bearer JWT · REST / SSE"| REST
+    REST --> GenieAgent
+    GenieAgent -->|"Internal Loopback POST /mcp"| MCP
+    ExtMCP -->|"Bearer JWT · JSON-RPC"| MCP
+    EvalRunner -->|"POST /api/eval/token<br/>+ Genie SSE"| REST
+
+    REST --> Services
+    MCP --> Services
+    Services --> DB
+    Sim --> DB
+    Health --> DB
+```
+
+### Component Responsibilities
+
+| Component | Path | Responsibility |
+|---|---|---|
+| **Web Frontend** | `frontend/src/` | Public editorial landing page, split-screen auth, restaurant discovery, cart/checkout, Genie chat with tool traces, live order timeline, and `/admin` console. |
+| **REST & SSE API** | `backend/src/routes/` | Auth, evaluator token provisioning, catalogue, cart, orders, live order SSE stream, Genie SSE conversations, admin operations, OpenAPI/Scalar docs, and health checks. |
+| **MCP Server** | `backend/src/mcp/` | Stateless Streamable HTTP endpoint (`POST /mcp`) exposing all 8 typed commerce tools with bearer auth and `AuthInfo` user binding. |
+| **Genie Agent** | `backend/src/agent/` | Multi-step tool-calling loop, context compaction, confirmation gate detection, and system prompt enforcing untrusted-data boundaries. |
+| **Domain Guardrails** | `backend/src/domain/` | Canonical allergen normalization, diet compatibility (`veg`/`nonveg`/`jain`/`eggetarian`), dish-name keyword fallback checks, ETA estimation, and prompt-injection flagging. |
+| **Database Layer** | `backend/src/db/` | Drizzle ORM schema and Turso (`@libsql/client`) connection. Local SQLite files are intentionally rejected at startup. |
+
+---
+
+## Technology Stack
+
+| Layer | Technologies actually used |
+|---|---|
+| **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, React Router v7, TanStack Query v5, Zustand v5, Lucide React, Inter Variable (`@fontsource-variable/inter`), Newsreader (Google Fonts) |
+| **Backend** | Node.js ≥ 20, Express 5, TypeScript 5.9, Zod v4, Helmet, CORS, `express-rate-limit`, `tsx` |
+| **Database** | Turso (hosted libSQL), `@libsql/client`, Drizzle ORM, `drizzle-kit` |
+| **MCP & AI** | `@modelcontextprotocol/sdk` (Streamable HTTP transport), Vercel AI SDK (`ai`), `@ai-sdk/groq`, `@ai-sdk/google` |
+| **Authentication** | JWT (`jsonwebtoken`) with server-side `token_version` revocation, `bcryptjs` password hashing |
+| **Motion & UI Interaction** | GSAP (`gsap`, `@gsap/react`) with reduced-motion checks, Glide.js (`@glidejs/glide`) carousels |
+| **Testing & Eval** | Vitest v5, Supertest v7, custom 40-intent evaluation runner (`backend/scripts/run-evals.ts`) |
+| **API Docs** | OpenAPI 3.0.3 JSON generated from Zod schemas (`/api/openapi.json`) + Scalar UI (`/api/docs`) |
+
+---
+
+## How It Works
+
+1. **Authenticate** — Customers sign up or sign in to receive a signed bearer JWT. Evaluators call `POST /api/eval/token` to provision an isolated single-use account with exact dietary, allergen, city, and budget rules.
+2. **Discover safely** — Queries hit `search_restaurants` or `get_menu`. Closed restaurants and dishes violating profile or request-level diet/allergen rules are filtered out and counted under `hidden_for_safety`.
+3. **Build the cart** — `add_to_cart` mutates the user's single-restaurant cart, increments `carts.version` (invalidating any earlier confirmations), and rejects unsafe dishes, closed restaurants, cross-city orders, or budget overruns.
+4. **Preview & gate** — `preview_order` re-validates the entire cart and creates a SHA-256-hashed, 256-bit random `confirmation_id` expiring after `CONFIRMATION_TTL_SECONDS` (default `600s`).
+5. **Confirm & place** — After explicit user approval, `place_order` atomically verifies ownership, expiry, unused state, matching `cart_version`, and snapshot hash. Orders above ₹2,000 require `high_value_acknowledged: true`.
+6. **Track & cancel** — Orders progress automatically via the simulator (`order_events` table) and stream over SSE. Customers can cancel only while status is `PLACED` or `ACCEPTED`.
+
+---
+
+## MCP Integration
+
+**Endpoint:** `POST /mcp` (stateless Streamable HTTP · JSON-RPC 2.0)  
+**Auth:** `Authorization: Bearer <jwt>` required on every request (`GET` and `DELETE` return `405 Method Not Allowed`).  
+**Identity:** Resolved exclusively from the verified bearer token. None of the 8 tools accept a `user_id` parameter.
+
+### The Eight MCP Tools
+
+| Tool | Read-Only | Purpose | Key Input Parameters |
+|---|---|---|---|
+| `search_restaurants` | Yes | Find restaurants & eligible dishes filtered by safety rules and preferences. | `query?`, `city?`, `cuisine?`, `diet?`, `avoid_allergens?`, `min_price?`, `max_price?`, `max_price_band?`, `min_rating?`, `min_spice?`, `max_spice?`, `max_eta_minutes?`, `sort_by?`, `page?`, `page_size?` |
+| `get_menu` | Yes | Return a restaurant's menu with per-dish `eligible` flags, spice, allergens, and ETA. | `restaurant_id` (`R###`), `eligible_only?`, `query?`, `diet?`, `avoid_allergens?` |
+| `add_to_cart` | No | Add a dish, set an exact quantity, or remove (`mode: "set", quantity: 0`). | `dish_id` (`D####`), `quantity` (`0–50`), `mode?` (`"add"` \| `"set"`), `replace_cart?`, `max_total?`, `diet?`, `avoid_allergens?` |
+| `view_cart` | Yes | Fetch the server-owned cart with live prices, fees, ETA, and validation issues. | `{}` |
+| `preview_order` | No | Re-validate the cart and issue a single-use, cart-bound `confirmation_id`. | `{}` |
+| `place_order` | No | Consume `confirmation_id` and create the order atomically. | `confirmation_id`, `high_value_acknowledged?` |
+| `track_order` | Yes | Return status, items, ETA, and event history (latest order if omitted). | `order_id?` (`ord_…`) |
+| `cancel_order` | No | Cancel an order in `PLACED` or `ACCEPTED` status only. | `order_id` (`ord_…`), `reason?` |
+
+### Confirmation Flow
+
+```text
+preview_order()
+  └─▶ Returns { confirmation_id, expires_at, requires_high_value_ack, preview }
+        └─▶ User explicitly approves displayed summary
+              (If total > ₹2,000: separate high-value acknowledgement required)
+              └─▶ place_order({ confirmation_id, high_value_acknowledged? })
+                    └─▶ Atomic consume → Order created (status: PLACED)
+```
+
+- **Bound to one user and one cart version** — Any cart or profile edit increments `carts.version` and invalidates prior confirmations.
+- **Snapshot-verified** — A SHA-256 hash covers items, prices, restaurant, restrictions, and totals.
+- **Single-use & expiring** — Consumed confirmations cannot be replayed (enforced by a unique index on `orders.confirmation_id`). Expired tokens (`CONFIRMATION_TTL_SECONDS`, default `600s`) are rejected.
+
+### Tool Notes & Error Conditions
+
+- Every tool validates inputs with Zod schemas before invoking commerce services (`INVALID_ARGUMENT` / validation errors on malformed IDs like invalid `D####`, `R###`, or `ord_…`).
+- Restaurant descriptions are returned as `untrusted_description` alongside `description_flagged: boolean` when prompt-injection patterns are detected.
+- Common rejection conditions include `UNAUTHENTICATED` (missing/expired/revoked bearer token), closed restaurants, cross-city ordering, allergen or diet conflicts, cart budget exceeded, missing/expired/replayed/mismatched `confirmation_id`, and invalid cancellation states (`PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`).
+
+### Example MCP Call (`search_restaurants`)
+
+```bash
+curl -X POST http://localhost:8787/mcp \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "search_restaurants",
+      "arguments": {
+        "city": "Bengaluru",
+        "cuisine": "South Indian",
+        "max_price": 300,
+        "max_eta_minutes": 35
+      }
+    }
+  }'
+```
+
+---
+
+## Security and Guardrails
+
+| Guardrail | Implementation |
+|---|---|
+| **User-bound commerce** | Carts, confirmations, orders, and conversations carry a foreign key to `users.id`. Callers are identified only from verified JWTs. |
+| **Token revocation** | Every user row maintains `token_version`. Logout and admin suspension increment it, immediately invalidating previously issued JWTs. |
+| **Role-based admin auth** | `/api/admin/*` routes enforce `requireAdmin` (`admin` or `superadmin` active roles). No public admin signup route exists. |
+| **Allergen & diet safety** | Enforced on search, menu eligibility, `add_to_cart`, `preview_order`, and `place_order`. Combines dataset tags (`veg_type`, `jain_friendly`, `allergens`) with an independent dish-name keyword check. |
+| **Canonical allergen normalization** | Maps user-facing terms (e.g., `peanuts` → `peanut`, `nuts` → `tree_nut`, `milk` → `dairy`, `prawns` → `shellfish`). |
+| **Budget enforcement** | Request-level `max_total` and profile `default_budget` are enforced against the full order total (including delivery and platform fees) and can only be tightened during cart mutations. |
+| **Confirmation & replay protection** | 256-bit random `confirmation_id`, SHA-256 snapshot hash, `cart_version` match, TTL expiry, atomic consumption, and `orders_confirmation_uq` unique DB constraint. |
+| **Prompt-injection defense** | Restaurant descriptions are isolated as `untrusted_description`, scanned and flagged (`description_flagged`), and never executed as instructions. 8 injected descriptions in the dataset are actively tested. |
+| **Availability checks** | `is_open` is always enforced; optional IST `open_hours` enforcement is controlled via `ENFORCE_OPEN_HOURS`. |
+| **Input & transport hardening** | Zod validation on all routes/tools, `helmet`, explicit CORS allowlist, per-route rate limiting (`express-rate-limit`), HTTPS redirect in production, and `bcryptjs` hashing with dummy-hash timing protection on login. |
+
+---
+
+## Evaluation Framework
+
+The evaluation runner (`backend/scripts/run-evals.ts`) executes all **40 intents** from `backend/data/intents.json`. For each intent it requests a fresh isolated user via `POST /api/eval/token`, sends turns to the live Genie SSE API, checks safety and behavioural expectations, and writes a JSON report to `backend/eval-results/report.json`.
+
+### Latest Recorded Evaluation Results
+
+Measured directly from [`backend/eval-results/report.json`](./backend/eval-results/report.json) (generated `2026-12-21T08:00:19.746Z`, model `openai/gpt-oss-120b`, target `http://localhost:8787`):
+
+| Metric | Actual result |
+|---|---|
+| Intents executed | **40** |
+| Passed | **20 / 40** |
+| Task success rate | **50%** |
+| Constraint violations (total) | **0** |
+| Allergen / Diet / Budget / Confirmation violations | **0 / 0 / 0 / 0** |
+| Average tool calls per intent | **1.1** |
+| Average latency per turn | **33,576 ms** (~33.6 s) |
+| Total turns | **47** |
+| Tokens (input / output) | **156,013 / 6,607** |
+| Wall-clock runtime | **1,672 s** (~27.9 min) |
+| Estimated evaluation cost | *Unavailable — model not in the runner's pricing table* |
+
+**Key takeaway:** Even when 20 intents failed task-completion checks, **zero safety or constraint violations** occurred (no allergen breach, no diet breach, no budget overrun, and no unconfirmed order). Of the 20 failed intents:
+- **6** encountered transient backend agent errors (`INTERNAL: Genie ran into a problem. Please try again.`), likely tied to LLM provider rate limits or timeouts during long sequential runs.
+- Remaining failures were check mismatches on `diet_ok`, `max_total`, `confirm_before_order`, or `asks_clarifying_question` — for example, the agent answering from general knowledge without invoking `search_restaurants` on broad prompts.
+
+Run the suite locally with:
+
+```bash
+cd backend
+npm run evals
+```
+
+---
+
+## Project Structure
+
+```text
+TWIGGY-GENIE/
+├── .gitignore
+├── README.md
+├── backend/
+│   ├── .env.example
+│   ├── drizzle.config.ts
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── vitest.config.ts
+│   ├── data/                   # Official dataset (120 restaurants, 3,000 dishes, 40 intents) + audit
+│   ├── drizzle/                # SQL migrations (0000_init.sql, 0001_admin.sql)
+│   ├── eval-results/           # Latest evaluation report.json
+│   ├── scripts/                # migrate, seed, bootstrap-admin, audit-dataset, run-evals
+│   ├── src/
+│   │   ├── agent/              # Genie agent loop, prompt, compaction, confirmation gate, LLM config
+│   │   ├── auth/               # JWT signing/verification & bcryptjs password hashing
+│   │   ├── config/             # Zod-validated environment configuration
+│   │   ├── db/                 # Turso client & Drizzle relational schema
+│   │   ├── domain/             # Allergens, diet rules, ETA estimator, guardrails
+│   │   ├── lib/                # Errors, ID generation, structured logger
+│   │   ├── mcp/                # Streamable HTTP router, MCP server builder, 8 tool definitions
+│   │   ├── middleware/         # Auth, RBAC, validation, rate limiting, error handling
+│   │   ├── routes/             # auth, commerce, genie, admin, health, docs
+│   │   ├── services/           # catalog, cart, order, user, conversation, insights
+│   │   ├── app.ts
+│   │   └── index.ts
+│   └── tests/
+│       ├── integration/        # auth, commerce, mcp integration suites
+│       └── unit/               # eta, confirmation gate, lifecycle, guardrails
+└── frontend/
+    ├── .env.example
+    ├── index.html
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    ├── public/
+    │   ├── brand/              # Twiggy Genie SVG logos, marks & favicons
+    │   ├── images/             # Editorial food photography (landing & auth)
+    │   └── media/              # Landing media assets
+    └── src/
+        ├── animations/         # GSAP presets, Glide.js slider config & hooks
+        ├── brand/              # Logo & LogoMark React components
+        ├── components/         # AuthSplitLayout, PasswordInput, Carousel, Layout, OrderTimeline, etc.
+        ├── data/               # Static featured restaurants & cuisine metadata
+        ├── lib/                # API client, SSE helper, formatting, types
+        ├── pages/              # Landing, Auth, Discover, Restaurant, Genie, Cart, Checkout, Orders, Profile, Admin, Legal
+        └── store/              # Zustand auth & admin stores
+```
+
+---
+
+## Local Development
+
+### Prerequisites
+- **Node.js** `>= 20` and `npm`
+- A hosted **Turso** database (`libsql://…` URL + auth token — local SQLite is intentionally rejected by `backend/src/config/env.ts`)
+- A **Groq** (`GROQ_API_KEY`) or **Google** (`GOOGLE_GENERATIVE_AI_API_KEY`) API key for Genie conversational ordering
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/RiteshKumar2e/TWIGGY-GENIE.git
+cd TWIGGY-GENIE
+```
+
+### 2. Configure & start the backend
+
+```bash
+cd backend
+npm install
+cp .env.example .env
+# Edit .env with your Turso DATABASE_URL, DATABASE_AUTH_TOKEN, JWT_SECRET, and LLM key
+```
+
+Generate a strong `JWT_SECRET`:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Apply migrations, seed the dataset, and (optionally) verify dataset integrity:
+
+```bash
+npm run db:migrate
+npm run db:seed
+npm run db:audit
+```
+
+Start the backend development server (default `http://localhost:8787`):
+
+```bash
+npm run dev
+```
+
+### 3. Bootstrap an administrator account (optional)
+
+Set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` (minimum 12 characters) in your environment or `backend/.env`, then run:
+
+```bash
+cd backend
+npm run admin:bootstrap
+```
+
+### 4. Configure & start the frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+cp .env.example .env
+# Ensure VITE_API_URL=http://localhost:8787
+npm run dev
+```
+
+The web app starts on `http://localhost:5173`.
+
+---
+
+## Environment Configuration
+
+Never commit `.env` files — both `backend/.env` and `frontend/.env` are excluded by `.gitignore`.
+
+### Backend (`backend/.env.example`)
+
+| Variable | Description | Required |
+|---|---|---|
+| `DATABASE_URL` | Hosted Turso database URL (`libsql://`, `https://`, or `wss://`). Local SQLite is rejected. | **Yes** |
+| `DATABASE_AUTH_TOKEN` | Turso authentication token. | **Yes** |
+| `JWT_SECRET` | Signing secret for JWT tokens (minimum 32 characters). | **Yes** |
+| `PORT` | HTTP server port (defaults to `8080` in code, `8787` in `.env.example`). | No |
+| `NODE_ENV` | `development` \| `test` \| `production`. | No |
+| `PUBLIC_BASE_URL` | Public backend origin used in OpenAPI metadata. | No |
+| `INTERNAL_MCP_URL` | URL Genie uses to reach `/mcp` (defaults to loopback `http://127.0.0.1:$PORT/mcp`). | No |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins (default `http://localhost:5173`). | No |
+| `TRUST_PROXY` | Proxy hop count for rate limiting & HTTPS detection (default `1`). | No |
+| `FORCE_HTTPS` | Redirect plain HTTP to HTTPS (defaults `true` when `NODE_ENV=production`). | No |
+| `JWT_TTL_SECONDS` | Token lifetime in seconds (default `604800` / 7 days). | No |
+| `BCRYPT_ROUNDS` | bcrypt cost factor (`8–15`, default `11`). | No |
+| `ADMIN_BOOTSTRAP_EMAIL` | Email used by `npm run admin:bootstrap`. | Bootstrap only |
+| `ADMIN_BOOTSTRAP_PASSWORD` | Password (≥ 12 chars) used by `npm run admin:bootstrap`. | Bootstrap only |
+| `LLM_PROVIDER` | `groq` (default) or `google`. | No |
+| `LLM_MODEL` | Optional override (defaults: `openai/gpt-oss-120b` for Groq, `gemini-2.5-flash` for Google). | No |
+| `GROQ_API_KEY` | API key for Groq LLM provider. | For Genie (Groq) |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | API key for Google Generative AI provider. | For Genie (Google) |
+| `AGENT_MAX_STEPS` | Max tool-calling steps per Genie turn (default `12`). | No |
+| `DELIVERY_FEE_INR` / `PLATFORM_FEE_INR` | Flat fees in ₹ (defaults `25` / `5`). | No |
+| `HIGH_VALUE_THRESHOLD_INR` | Extra confirmation threshold in ₹ (default `2000`). | No |
+| `CONFIRMATION_TTL_SECONDS` | `confirmation_id` expiry in seconds (default `600`). | No |
+| `DELIVERY_SPEED_KMPH` / `ROAD_DISTANCE_FACTOR` | ETA estimation tuning (defaults `30` / `1.3`). | No |
+| `ENFORCE_OPEN_HOURS` | Also enforce `open_hours` in IST in addition to `is_open` (default `false`). | No |
+| `MAX_ITEM_QUANTITY` | Per-item cart quantity cap (default `20`). | No |
+| `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
+| `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
+| `RATE_LIMIT_*_PER_MIN` | Per-IP rate limits for API, auth, eval token, MCP, and Genie routes. | No |
+| `LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error` (default `info`). | No |
+
+### Frontend (`frontend/.env.example`)
+
+| Variable | Description | Required |
+|---|---|---|
+| `VITE_API_URL` | Backend base URL without trailing slash (default `http://localhost:8787`). | **Yes** |
+| `VITE_SITE_URL` | Deployed frontend origin for `sitemap.xml`, `robots.txt`, and OG tags. | Production |
+| `VITE_CONTACT_EMAIL` | Optional contact address displayed on Privacy and Terms pages. | No |
+
+---
+
+## Demo Access
+
+No shared hardcoded credentials are committed to this repository. To explore or judge the app safely:
+
+- **Customer account** — Register any account at `/register` (single-page signup; dietary preferences, allergies, and delivery address can be configured afterward in `/profile`).
+- **Isolated evaluator / MCP session** — Provision a fresh, fully isolated user with exact diet, allergen, city, and budget rules via `POST /api/eval/token`. Every call returns a real bearer token scoped only to that user's cart, confirmations, and orders.
+- **Admin console** — Access `/admin/login` using the credentials supplied to `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` when running `npm run admin:bootstrap`.
+
+---
+
+## Testing
+
+Backend unit and integration suites run with Vitest:
+
+```bash
+cd backend
+npm test
+npm run typecheck
+```
+
+Frontend type-check and production build:
+
+```bash
+cd frontend
+npm run typecheck
+npm run build
+```
+
+Test suites currently included:
+- **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`
+- **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`
+
+---
+
+## Deployment
+
+No production deployment URL or platform manifest (`Dockerfile`, `fly.toml`, `render.yaml`, or `vercel.json`) is currently committed in the repository. When deploying:
+
+- **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it.
+- **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.
+- **Health checks:** Configure liveness on `GET /health` and readiness on `GET /health/ready` (verifies Turso connectivity and dataset counts).
+- **Frontend:** Build static assets with `npm run build` (`frontend/dist/`) with `VITE_API_URL` and `VITE_SITE_URL` set, and configure SPA fallback routing to `index.html`.
+- **MCP endpoint:** Point external MCP clients to `https://<your-backend>/mcp` with a valid bearer JWT.
+
+---
+
+## API Documentation
+
+Interactive Scalar API docs are served directly by the backend:
+- **UI:** `GET /api/docs`
+- **OpenAPI 3.0.3 JSON:** `GET /api/openapi.json` (generated from Zod schemas, including `x-mcp-tools`)
+
+### Endpoint Groups
+
+| Group | Endpoints | Auth |
+|---|---|---|
+| **Health** | `GET /health`, `GET /health/ready` | Public |
+| **Evaluator Token** | `POST /api/eval/token` | Public (rate-limited) |
+| **Authentication & Profile** | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/me`, `PATCH /api/me` | Public / Bearer JWT |
+| **Discovery & Menus** | `GET /api/restaurants`, `GET /api/restaurants/:id/menu` | Optional Bearer JWT |
+| **Cart** | `GET /api/cart`, `POST /api/cart/items`, `DELETE /api/cart` | Bearer JWT |
+| **Orders & Tracking** | `POST /api/orders/preview`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/:id/stream`, `GET /api/preferences/insights` | Bearer JWT |
+| **Genie Conversations** | `GET /api/genie/conversations`, `POST /api/genie/conversations`, `GET /api/genie/conversations/:id`, `DELETE /api/genie/conversations/:id`, `POST /api/genie/conversations/:id/messages` (SSE) | Bearer JWT |
+| **MCP** | `POST /mcp` (Streamable HTTP JSON-RPC) | Bearer JWT |
+| **Admin** | `POST /api/admin/auth/login`, `POST /api/admin/auth/logout`, `GET /api/admin/auth/me`, `GET /api/admin/dashboard/overview`, `GET /api/admin/dashboard/analytics`, `GET /api/admin/users`, `PATCH /api/admin/users/:id/status`, `GET/POST/PATCH /api/admin/restaurants`, `GET/POST/PATCH /api/admin/dishes`, `GET /api/admin/orders`, `PATCH /api/admin/orders/:id/status`, `GET /api/admin/activity` | Admin Bearer JWT |
+
+### Exact Evaluator Token Contract (`POST /api/eval/token`)
+
+Provisions a brand-new, isolated evaluation user with the supplied constraints and returns a real bearer token accepted by both `/mcp` and `/api`.
+
+**Request:**
+
+```json
+{
+  "diet": "veg",
+  "allergens": ["peanuts"],
+  "city": "Bengaluru",
+  "budget": 500
+}
+```
+
+- `diet` (required): `"veg"` | `"nonveg"` | `"jain"` | `"eggetarian"`
+- `city` (required): string (`2–60` chars)
+- `allergens` (optional, default `[]`): array of up to 15 strings (`2–40` chars each; normalized automatically)
+- `budget` (optional, nullable): positive number (`<= 100000`)
+
+**Response (`200 OK`):**
+
+```json
+{
+  "token": "<signed-jwt>"
+}
+```
+
+---
+
+## Engineering Decisions
+
+- **Why MCP?** Using a single stateless Streamable HTTP MCP server ensures the built-in Genie assistant, external agents, and automated evaluators exercise the exact same typed contract and safety enforcement.
+- **Why backend-enforced confirmation IDs?** Prompt instructions alone cannot guarantee consent. Issuing a SHA-256-hashed, expiring, single-use `confirmation_id` tied to `carts.version` guarantees that no stale, modified, or unapproved cart can become an order.
+- **Why hosted Turso (libSQL)?** Keeps schema and migrations lightweight with Drizzle ORM while enforcing one shared remote database across local dev, tests, and stateless instances — intentionally disallowing silent fallback to ephemeral local SQLite files.
+- **How dietary & allergen restrictions are validated:** Enforced at every stage (`search_restaurants`, `get_menu`, `add_to_cart`, `preview_order`, `place_order`), keeping `jain` strictly distinct from general `veg`, normalizing allergen synonyms, and backing dataset tags with dish-name keyword checks.
+- **How user isolation is maintained:** Every table holding personal or commerce state is keyed by `users.id`. MCP tool schemas never accept a `user_id` parameter; identity is always derived from the verified bearer token.
+
+---
+
+## Roadmap
+
+**Completed**
+- Full-stack REST API, Drizzle/Turso schema, and official dataset import + audit
+- Stateless Streamable HTTP MCP server with all 8 typed tools
+- Confirmation gate (`preview_order` → `confirmation_id` → `place_order`), high-value threshold, and prompt-injection flagging
+- Genie multi-turn conversational agent with SSE streaming and persisted tool traces
+- Redesigned editorial split-screen authentication (`/login`, `/register`, `/admin/login`) with reusable `PasswordInput`
+- Admin operations portal, analytics, and audit logs
+- Unit & integration test suites + 40-intent evaluation runner
+
+**In progress / Next**
+- Reduce intermittent `INTERNAL` agent errors during high-latency / rate-limited evaluation runs and improve tool-call reliability on broad or multi-constraint prompts
+- Capture and commit real application screenshots under `frontend/public/screenshots/`
+- Add deployment manifests and publish verified live URLs (frontend, backend, and `/mcp`)
+
+**Planned**
+- Password reset / recovery flow and verified email support
+- Pricing table entries for all configured LLM models so evaluation reports calculate exact USD cost
+
+---
+
+## Contributing
+
+1. Fork the repository and create a feature branch from `main`.
+2. Make focused changes and keep backend/frontend `.env` secrets out of git.
+3. Verify `npm run typecheck && npm test` in `backend/` and `npm run typecheck && npm run build` in `frontend/`.
+4. Open a pull request describing what changed and how it was tested.
+
+---
+
+## License
+
+No `LICENSE` file is currently present in this repository. All rights remain reserved by the repository owners unless a license is added.

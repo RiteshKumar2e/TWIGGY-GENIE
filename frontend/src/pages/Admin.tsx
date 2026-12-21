@@ -1,10 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, LayoutDashboard, LogOut, Package, Receipt, Store, UsersRound, Eye, EyeOff, Menu as MenuIcon, X } from 'lucide-react';
+import { Activity, LayoutDashboard, LogOut, Package, Receipt, Store, UsersRound, Menu as MenuIcon, X } from 'lucide-react';
 import { adminApi, errorMessage } from '../lib/api';
 import { useAdminAuth } from '../store/admin';
 import { Logo } from '../brand/Logo';
+import { AuthSplitLayout } from '../components/AuthSplitLayout';
+import { PasswordInput } from '../components/PasswordInput';
 import { Badge, Button, ErrorNote, Spinner } from '../components/ui';
 import { inr, dateTime } from '../lib/format';
 
@@ -21,17 +23,23 @@ export function AdminLogin() {
   const nav = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   if (token) return <Navigate to="/admin" replace />;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!email.trim() || !password) {
+      setError('Please enter your administrator email and password.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      const out = await adminApi<{ token: string }>('/api/admin/auth/login', { method: 'POST', json: { email, password } });
+      const out = await adminApi<{ token: string }>('/api/admin/auth/login', {
+        method: 'POST',
+        json: { email: email.trim(), password },
+      });
       setToken(out.token);
       nav('/admin', { replace: true });
     } catch (e) {
@@ -42,30 +50,75 @@ export function AdminLogin() {
   };
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-pale-sage p-4">
-      <div className="w-full max-w-md">
-        <div className="mb-8 flex justify-center"><Logo height={36} /></div>
-        <form onSubmit={submit} className="card p-6 md:p-8">
-          <p className="eyebrow">Restricted area</p>
-          <h1 className="mt-1 mb-6 text-2xl text-ink">Administration</h1>
-          {error && <div className="mb-4"><ErrorNote>{error}</ErrorNote></div>}
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-ink-soft">Email</span>
-            <input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+    <AuthSplitLayout
+      imageSrc="/images/auth-admin.jpg"
+      imageAlt="Stoneware plates, whole spices, and brass utensils on a dark olive plaster counter"
+      visualEyebrow="Restricted access"
+      visualHeadline="Quiet precision behind every order."
+      visualCopy="Authorized Twiggy Genie operations and platform administration."
+      formEyebrow="Internal portal"
+      title="Administration"
+      subtitle="Sign in with your administrator credentials to continue."
+      metaNote={<span>Authorized personnel only</span>}
+    >
+      <form onSubmit={submit} className="space-y-5" noValidate>
+        <div className="space-y-1.5">
+          <label htmlFor="admin-email" className="block text-[13px] font-medium text-ink-soft">
+            Email address
+            <span className="ml-0.5 text-brand" aria-hidden="true">
+              *
+            </span>
           </label>
-          <label className="mt-4 block space-y-1.5">
-            <span className="text-sm font-medium text-ink-soft">Password</span>
-            <div className="relative">
-              <input className="input pr-10" type={show ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-              <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'}>
-                {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-              </button>
-            </div>
+          <input
+            id="admin-email"
+            name="email"
+            className="input h-11"
+            type="email"
+            autoComplete="username"
+            inputMode="email"
+            placeholder="admin@twiggygenie.com"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError('');
+            }}
+            required
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="admin-password" className="block text-[13px] font-medium text-ink-soft">
+            Password
+            <span className="ml-0.5 text-brand" aria-hidden="true">
+              *
+            </span>
           </label>
-          <Button className="mt-6 w-full" size="lg" loading={loading}>Sign in to administration</Button>
-        </form>
-      </div>
-    </main>
+          <PasswordInput
+            id="admin-password"
+            name="password"
+            className="h-11"
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (error) setError('');
+            }}
+            required
+          />
+        </div>
+
+        {error && <ErrorNote>{error}</ErrorNote>}
+
+        <Button
+          type="submit"
+          loading={loading}
+          className="mt-1 h-11 w-full rounded-[6px] text-[0.9375rem] font-medium tracking-[0.005em]"
+        >
+          Sign in to administration
+        </Button>
+      </form>
+    </AuthSplitLayout>
   );
 }
 

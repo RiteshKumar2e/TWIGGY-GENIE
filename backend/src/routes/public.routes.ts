@@ -5,13 +5,13 @@ import { searchPublicCatalog } from '../services/catalog.service.js';
 import { searchInput } from '../mcp/tools.js';
 
 // Signed-out browsing: the landing page's search and featured restaurants. Read-only, no user data.
-const PublicSearch = searchInput.pick({ query: true, city: true, cuisine: true, diet: true, min_rating: true, sort_by: true, page_size: true });
+const PublicSearch = searchInput.pick({ query: true, city: true, cuisine: true, diet: true, max_price: true, max_spice: true, min_rating: true, sort_by: true, page_size: true });
 
 export function publicRouter(): Router {
   const r = Router();
   r.get('/public/restaurants', async (req, res) => {
     const a = parse(PublicSearch.strict(), coerceQuery(req.query));
-    const out = await searchPublicCatalog({ query: a.query, city: a.city, cuisine: a.cuisine, diet: a.diet, minRating: a.min_rating, sortBy: a.sort_by, pageSize: a.page_size ?? 8 });
+    const out = await searchPublicCatalog({ query: a.query, city: a.city, cuisine: a.cuisine, diet: a.diet, maxPrice: a.max_price, maxSpice: a.max_spice, minRating: a.min_rating, sortBy: a.sort_by, pageSize: a.page_size ?? 8 });
     res.set('Cache-Control', 'public, max-age=60');
     res.json({
       city: out.city,

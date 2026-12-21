@@ -7,8 +7,10 @@ type Meta = { title: string; description?: string; noindex?: boolean };
 // First match wins. Signed-in pages are noindex: they're private and need an account to render.
 const ROUTES: [RegExp, Meta][] = [
   [/^\/(welcome)?$/, { title: `${SITE_NAME}: food that fits your diet, allergies and budget` }],
-  [/^\/login$/, { title: 'Log in', description: 'Log in to Twiggy Genie to continue ordering.' }],
-  [/^\/signup$/, { title: 'Create an account', description: 'Create a Twiggy Genie account. Your diet, allergies and budget then apply to every order.' }],
+  [/^\/login$/, { title: 'Sign in', description: 'Sign in to Twiggy Genie to discover and order food your way.' }],
+  [/^\/(signup|register)$/, { title: 'Create your account', description: 'Create a Twiggy Genie account to discover food that fits your taste, preferences and budget.' }],
+  [/^\/admin\/login$/, { title: 'Administration sign in', noindex: true }],
+  [/^\/admin/, { title: 'Administration', noindex: true }],
   [/^\/privacy$/, { title: 'Privacy policy', description: 'What Twiggy Genie collects, why, who it is shared with and how to have it deleted.' }],
   [/^\/terms$/, { title: 'Terms of use', description: 'The terms for using Twiggy Genie, including how ordering and allergen information work.' }],
   [/^\/genie/, { title: 'Genie', noindex: true }],

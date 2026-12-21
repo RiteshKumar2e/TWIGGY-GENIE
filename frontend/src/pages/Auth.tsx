@@ -1,86 +1,15 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
-import { api, errorMessage } from '../lib/api';
+import { ArrowRight, Check } from 'lucide-react';
+import { ApiError, api, errorMessage } from '../lib/api';
 import { useAuth } from '../store/auth';
-import { Logo } from '../brand/Logo';
+import { AuthSplitLayout } from '../components/AuthSplitLayout';
 import { PasswordInput } from '../components/PasswordInput';
-import { Button, ErrorNote, Field } from '../components/ui';
-import { ALL_ALLERGENS, allergenLabel, CITIES, DIET_LABEL } from '../lib/format';
-import type { Diet, Profile } from '../lib/types';
+import { Button, ErrorNote } from '../components/ui';
+import type { Profile } from '../lib/types';
 
-function AuthShell({
-  title,
-  subtitle,
-  step,
-  totalSteps,
-  stepLabel,
-  footer,
-  children,
-}: {
-  title: string;
-  subtitle: string;
-  step?: number;
-  totalSteps?: number;
-  stepLabel?: string;
-  footer?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="auth-grid-bg flex min-h-dvh flex-col">
-      {/* Top-left brand logo */}
-      <header className="w-full px-6 pt-6 sm:px-8 sm:pt-7">
-        <Link to="/" aria-label="Twiggy Genie home" className="inline-flex items-center">
-          <Logo height={30} />
-        </Link>
-      </header>
-
-      {/* Centered auth container */}
-      <main className="flex flex-1 flex-col items-center justify-center px-4 py-10 sm:px-6 sm:py-12">
-        <div className="w-full max-w-[440px] rounded-lg border border-line bg-surface p-7 shadow-[0_1px_2px_rgb(38_52_43/0.03)] sm:p-8">
-          {step != null && totalSteps != null && (
-            <div className="mb-6">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span className="font-medium text-ink-soft">
-                  Step {step} of {totalSteps}
-                  {stepLabel ? ` · ${stepLabel}` : ''}
-                </span>
-                <span className="tabular-nums">{Math.round((step / totalSteps) * 100)}%</span>
-              </div>
-              <div
-                className="mt-2 h-1 w-full overflow-hidden rounded-full bg-subtle"
-                role="progressbar"
-                aria-valuenow={step}
-                aria-valuemin={1}
-                aria-valuemax={totalSteps}
-              >
-                <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-300 ease-out"
-                  style={{ width: `${(step / totalSteps) * 100}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="mb-6">
-            <h1 className="text-[1.45rem] font-semibold tracking-[-0.015em] text-ink">
-              {title}
-            </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-muted">{subtitle}</p>
-          </div>
-
-          {children}
-        </div>
-
-        <div className="mt-6 w-full max-w-[440px] space-y-2 text-center text-xs text-muted">
-          {footer}
-          <p>© {new Date().getFullYear()} Twiggy Genie</p>
-        </div>
-      </main>
-    </div>
-  );
-}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function useFinish() {
   const setToken = useAuth((s) => s.setToken);
@@ -95,21 +24,55 @@ function useFinish() {
   };
 }
 
+function FormLabel({
+  htmlFor,
+  label,
+  required,
+}: {
+  htmlFor: string;
+  label: string;
+  required?: boolean;
+}) {
+  return (
+    <label htmlFor={htmlFor} className="block text-[13px] font-medium text-ink-soft">
+      {label}
+      {required && (
+        <span className="ml-0.5 text-brand" aria-hidden="true">
+          *
+        </span>
+      )}
+    </label>
+  );
+}
+
 export function Login() {
   const finish = useFinish();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [touched, setTouched] = useState({ email: false, password: false });
+  const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const showEmailError =
+    (touched.email || submitted) &&
+    (!email.trim() || !EMAIL_RE.test(email.trim()));
+  const emailError = !email.trim()
+    ? 'Please enter your email address.'
+    : 'Please enter a valid email address.';
+
+  const showPasswordError = (touched.password || submitted) && !password;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !password) {
-      setError('Please enter your email address and password.');
+    setSubmitted(true);
+    setError(null);
+
+    if (!email.trim() || !EMAIL_RE.test(email.trim()) || !password) {
       return;
     }
+
     setBusy(true);
-    setError(null);
     try {
       const r = await api<{ token: string; profile: Profile }>('/api/auth/login', {
         method: 'POST',
@@ -124,364 +87,366 @@ export function Login() {
   };
 
   return (
-    <AuthShell
-      title="Welcome back"
-      subtitle="Sign in to discover and order food your way."
+    <AuthSplitLayout
+      imageSrc="/images/auth-login.jpg"
+      imageAlt="Warmly lit Indian cuisine served in handmade stoneware bowls on a linen table"
+      visualHeadline="Good food brings us closer."
+      visualCopy="Discover restaurants and dishes that fit the way you eat."
+      title="Welcome back."
+      subtitle="Your next favourite meal is just around the corner."
       footer={
-        <p className="text-sm text-muted">
+        <p>
           New to Twiggy Genie?{' '}
           <Link
             to="/register"
-            className="font-medium text-brand underline-offset-2 hover:text-brand-deep hover:underline"
+            className="font-medium text-brand underline decoration-brand/40 underline-offset-4 transition-colors hover:text-brand-deep hover:decoration-brand-deep"
           >
             Create an account
           </Link>
         </p>
       }
     >
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        <Field label="Email address">
+      <form onSubmit={submit} className="space-y-5" noValidate>
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="login-email" label="Email address" required />
           <input
-            className="input h-10"
+            id="login-email"
+            name="email"
             type="email"
             autoComplete="email"
+            inputMode="email"
             placeholder="you@example.com"
             required
+            aria-invalid={showEmailError || undefined}
+            aria-describedby={showEmailError ? 'login-email-error' : undefined}
+            className={`input h-11 ${
+              showEmailError
+                ? 'border-danger focus:border-danger focus:shadow-[0_0_0_3px_rgb(164_80_74/0.14)]'
+                : ''
+            }`}
             value={email}
+            onBlur={() => setTouched((t) => ({ ...t, email: true }))}
             onChange={(e) => {
               setEmail(e.target.value);
               if (error) setError(null);
             }}
           />
-        </Field>
+          {showEmailError && (
+            <p id="login-email-error" className="text-xs text-danger">
+              {emailError}
+            </p>
+          )}
+        </div>
 
-        <Field label="Password">
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="login-password" label="Password" required />
           <PasswordInput
-            className="h-10"
+            id="login-password"
+            name="password"
+            className="h-11"
             autoComplete="current-password"
             placeholder="Enter your password"
             required
+            invalid={showPasswordError}
+            aria-describedby={showPasswordError ? 'login-password-error' : undefined}
             value={password}
+            onBlur={() => setTouched((t) => ({ ...t, password: true }))}
             onChange={(e) => {
               setPassword(e.target.value);
               if (error) setError(null);
             }}
           />
-        </Field>
+          {showPasswordError && (
+            <p id="login-password-error" className="text-xs text-danger">
+              Please enter your password.
+            </p>
+          )}
+        </div>
 
         {error && <ErrorNote>{error}</ErrorNote>}
 
-        <Button type="submit" loading={busy} className="mt-1 h-10 w-full">
-          Sign in
+        <Button
+          type="submit"
+          loading={busy}
+          className="mt-1 h-11 w-full rounded-[6px] text-[0.9375rem] font-medium tracking-[0.005em]"
+        >
+          <span>Sign in</span>
+          {!busy && <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />}
         </Button>
       </form>
-    </AuthShell>
+    </AuthSplitLayout>
   );
 }
 
 export function Signup() {
   const finish = useFinish();
-  const [step, setStep] = useState<1 | 2>(1);
   const [form, setForm] = useState({
     name: '',
     email: '',
     password: '',
     confirmPassword: '',
-    city: 'Bengaluru',
-    diet: 'veg' as Diet,
-    allergens: [] as string[],
-    budget: '',
-    address: '',
-    website: '',
+    website: '', // honeypot for bot protection
   });
-  const [stepError, setStepError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [touched, setTouched] = useState({
+    name: false,
+    email: false,
+    password: false,
+    confirmPassword: false,
+  });
+  const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState<{ message: string; isDuplicate?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
-    if (stepError) setStepError(null);
     if (error) setError(null);
   };
 
-  const passwordTooShort = form.password.length > 0 && form.password.length < 8;
-  const passwordsMismatch =
-    form.confirmPassword.length > 0 && form.password !== form.confirmPassword;
+  const nameInvalid = (touched.name || submitted) && !form.name.trim();
+  const emailInvalid =
+    (touched.email || submitted) &&
+    (!form.email.trim() || !EMAIL_RE.test(form.email.trim()));
+  const emailError = !form.email.trim()
+    ? 'Please enter your email address.'
+    : 'Please enter a valid email address.';
 
-  const handleNext = (e: FormEvent) => {
-    e.preventDefault();
-    if (!form.name.trim()) {
-      setStepError('Please enter your full name.');
-      return;
-    }
-    if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      setStepError('Please enter a valid email address.');
-      return;
-    }
-    if (form.password.length < 8) {
-      setStepError('Password must be at least 8 characters long.');
-      return;
-    }
-    if (form.password !== form.confirmPassword) {
-      setStepError('Passwords do not match.');
-      return;
-    }
-    setStepError(null);
-    setStep(2);
-  };
+  const passwordLongEnough = form.password.length >= 8;
+  const passwordInvalid = (touched.password || submitted) && !passwordLongEnough;
+
+  const confirmInvalid =
+    (touched.confirmPassword || submitted) &&
+    (!form.confirmPassword || form.password !== form.confirmPassword);
+  const confirmError = !form.confirmPassword
+    ? 'Please confirm your password.'
+    : 'Passwords do not match.';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    setSubmitted(true);
     setError(null);
+
+    if (
+      !form.name.trim() ||
+      !form.email.trim() ||
+      !EMAIL_RE.test(form.email.trim()) ||
+      !passwordLongEnough ||
+      form.password !== form.confirmPassword
+    ) {
+      return;
+    }
+
+    setBusy(true);
     try {
       const r = await api<{ token: string; profile: Profile }>('/api/auth/signup', {
         method: 'POST',
         json: {
           email: form.email.trim(),
           password: form.password,
-          name: form.name.trim() || undefined,
-          city: form.city,
-          diet: form.diet,
-          allergens: form.allergens,
-          budget: form.budget ? Number(form.budget) : undefined,
-          delivery_address: form.address.trim() || undefined,
+          name: form.name.trim(),
           website: form.website || undefined,
         },
       });
       finish(r.token, r.profile);
     } catch (err) {
-      setError(errorMessage(err));
+      const isDuplicate =
+        err instanceof ApiError &&
+        (err.code === 'EMAIL_TAKEN' || err.status === 409);
+      setError({ message: errorMessage(err), isDuplicate });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <AuthShell
-      title="Create your account"
-      subtitle={
-        step === 1
-          ? 'Enter your details to start discovering and ordering food.'
-          : 'Set your city, diet and allergies so menus are filtered for you.'
-      }
-      step={step}
-      totalSteps={2}
-      stepLabel={step === 1 ? 'Account details' : 'Preferences'}
+    <AuthSplitLayout
+      imageSrc="/images/auth-register.jpg"
+      imageAlt="Freshly prepared artisanal Indian meal with chutneys and warm flatbread on pale stone"
+      visualHeadline="Thoughtfully chosen, effortlessly ordered."
+      visualCopy="Save your preferences once and enjoy menus tailored to your table."
+      title="Create your Twiggy Genie account."
+      subtitle="Discover food that fits your taste, preferences and budget."
       footer={
-        <p className="text-sm text-muted">
+        <p>
           Already have an account?{' '}
           <Link
             to="/login"
-            className="font-medium text-brand underline-offset-2 hover:text-brand-deep hover:underline"
+            className="font-medium text-brand underline decoration-brand/40 underline-offset-4 transition-colors hover:text-brand-deep hover:decoration-brand-deep"
           >
             Sign in
           </Link>
         </p>
       }
     >
-      {step === 1 ? (
-        <form onSubmit={handleNext} className="space-y-4" noValidate>
-          <Field label="Full name *">
-            <input
-              className="input h-10"
-              autoComplete="name"
-              placeholder="Your full name"
-              required
-              value={form.name}
-              onChange={(e) => set('name', e.target.value)}
-            />
-          </Field>
+      <form onSubmit={submit} className="relative space-y-4" noValidate>
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="register-name" label="Full name" required />
+          <input
+            id="register-name"
+            name="name"
+            type="text"
+            autoComplete="name"
+            placeholder="Your full name"
+            required
+            aria-invalid={nameInvalid || undefined}
+            aria-describedby={nameInvalid ? 'register-name-error' : undefined}
+            className={`input h-11 ${
+              nameInvalid
+                ? 'border-danger focus:border-danger focus:shadow-[0_0_0_3px_rgb(164_80_74/0.14)]'
+                : ''
+            }`}
+            value={form.name}
+            onBlur={() => setTouched((t) => ({ ...t, name: true }))}
+            onChange={(e) => set('name', e.target.value)}
+          />
+          {nameInvalid && (
+            <p id="register-name-error" className="text-xs text-danger">
+              Please enter your full name.
+            </p>
+          )}
+        </div>
 
-          <Field label="Email address *">
-            <input
-              className="input h-10"
-              type="email"
-              autoComplete="email"
-              placeholder="you@example.com"
-              required
-              value={form.email}
-              onChange={(e) => set('email', e.target.value)}
-            />
-          </Field>
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="register-email" label="Email address" required />
+          <input
+            id="register-email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            placeholder="you@example.com"
+            required
+            aria-invalid={emailInvalid || undefined}
+            aria-describedby={emailInvalid ? 'register-email-error' : undefined}
+            className={`input h-11 ${
+              emailInvalid
+                ? 'border-danger focus:border-danger focus:shadow-[0_0_0_3px_rgb(164_80_74/0.14)]'
+                : ''
+            }`}
+            value={form.email}
+            onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+            onChange={(e) => set('email', e.target.value)}
+          />
+          {emailInvalid && (
+            <p id="register-email-error" className="text-xs text-danger">
+              {emailError}
+            </p>
+          )}
+        </div>
 
-          <Field
-            label="Password *"
-            hint="Use at least 8 characters."
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="register-password" label="Password" required />
+          <PasswordInput
+            id="register-password"
+            name="new-password"
+            className="h-11"
+            autoComplete="new-password"
+            placeholder="At least 8 characters"
+            required
+            minLength={8}
+            invalid={passwordInvalid}
+            aria-describedby="register-password-hint"
+            value={form.password}
+            onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+            onChange={(e) => set('password', e.target.value)}
+          />
+          <p
+            id="register-password-hint"
+            className={`flex items-center gap-1.5 text-xs transition-colors ${
+              passwordInvalid
+                ? 'text-danger'
+                : passwordLongEnough
+                  ? 'text-success'
+                  : 'text-muted'
+            }`}
           >
-            <PasswordInput
-              className="h-10"
-              autoComplete="new-password"
-              placeholder="Create a password"
-              required
-              minLength={8}
-              invalid={passwordTooShort}
-              value={form.password}
-              onChange={(e) => set('password', e.target.value)}
-            />
-            {passwordTooShort && (
-              <p className="mt-1 text-xs text-danger">At least 8 characters required.</p>
+            {passwordLongEnough && (
+              <Check className="size-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
             )}
-          </Field>
-
-          <Field label="Confirm password *">
-            <PasswordInput
-              className="h-10"
-              autoComplete="new-password"
-              placeholder="Re-enter your password"
-              required
-              minLength={8}
-              invalid={passwordsMismatch}
-              value={form.confirmPassword}
-              onChange={(e) => set('confirmPassword', e.target.value)}
-            />
-            {passwordsMismatch && (
-              <p className="mt-1 text-xs text-danger">Passwords do not match.</p>
-            )}
-          </Field>
-
-          {stepError && <ErrorNote>{stepError}</ErrorNote>}
-
-          <Button type="submit" className="mt-1 h-10 w-full">
-            Continue
-            <ArrowRight className="size-4" strokeWidth={1.75} />
-          </Button>
-        </form>
-      ) : (
-        <form onSubmit={submit} className="relative space-y-4">
-          <Field label="Delivery city">
-            <select
-              className="input h-10"
-              value={form.city}
-              onChange={(e) => set('city', e.target.value)}
-            >
-              {CITIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field label="Dietary preference">
-            <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(DIET_LABEL) as Diet[]).map((d) => {
-                const active = form.diet === d;
-                return (
-                  <button
-                    type="button"
-                    key={d}
-                    aria-pressed={active}
-                    onClick={() => set('diet', d)}
-                    className={`flex items-center justify-between rounded-md border px-3 py-2 text-sm transition-colors ${
-                      active
-                        ? 'border-brand bg-brand-soft font-medium text-brand-deep'
-                        : 'border-line bg-surface text-ink-soft hover:bg-subtle'
-                    }`}
-                  >
-                    <span>{DIET_LABEL[d]}</span>
-                    {active && <Check className="size-3.5 text-brand" strokeWidth={2.2} />}
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-
-          <Field label="Allergies" hint="Optional — select any you want filtered out.">
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_ALLERGENS.map((a) => {
-                const on = form.allergens.includes(a);
-                return (
-                  <button
-                    type="button"
-                    key={a}
-                    aria-pressed={on}
-                    onClick={() =>
-                      set(
-                        'allergens',
-                        on ? form.allergens.filter((x) => x !== a) : [...form.allergens, a],
-                      )
-                    }
-                    className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                      on
-                        ? 'border-brand bg-brand-soft font-medium text-brand-deep'
-                        : 'border-line bg-surface text-ink-soft hover:bg-subtle'
-                    }`}
-                  >
-                    {allergenLabel(a)}
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Budget per order (₹)" hint="Optional">
-              <input
-                className="input h-10"
-                type="number"
-                min={1}
-                inputMode="numeric"
-                placeholder="e.g. 500"
-                value={form.budget}
-                onChange={(e) => set('budget', e.target.value)}
-              />
-            </Field>
-            <Field label="Delivery address" hint="Optional">
-              <input
-                className="input h-10"
-                autoComplete="street-address"
-                placeholder="Street, area"
-                value={form.address}
-                onChange={(e) => set('address', e.target.value)}
-              />
-            </Field>
-          </div>
-
-          {/* Honeypot: off-screen and skipped by keyboard and screen readers. */}
-          <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
-            <label>
-              Website
-              <input
-                tabIndex={-1}
-                autoComplete="off"
-                value={form.website}
-                onChange={(e) => set('website', e.target.value)}
-              />
-            </label>
-          </div>
-
-          {error && <ErrorNote>{error}</ErrorNote>}
-
-          <div className="flex gap-2.5 pt-1">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setStep(1)}
-              className="h-10 shrink-0 px-3.5"
-              disabled={busy}
-            >
-              <ArrowLeft className="size-4" strokeWidth={1.75} />
-              Back
-            </Button>
-            <Button type="submit" loading={busy} className="h-10 flex-1">
-              Create account
-            </Button>
-          </div>
-
-          <p className="text-center text-xs text-muted">
-            By creating an account you agree to the{' '}
-            <Link className="underline underline-offset-2 hover:text-ink" to="/terms">
-              terms of use
-            </Link>{' '}
-            and{' '}
-            <Link className="underline underline-offset-2 hover:text-ink" to="/privacy">
-              privacy policy
-            </Link>
-            .
+            <span>Must be at least 8 characters.</span>
           </p>
-        </form>
-      )}
-    </AuthShell>
+        </div>
+
+        <div className="space-y-1.5">
+          <FormLabel htmlFor="register-confirm" label="Confirm password" required />
+          <PasswordInput
+            id="register-confirm"
+            name="confirm-password"
+            className="h-11"
+            autoComplete="new-password"
+            placeholder="Re-enter your password"
+            required
+            minLength={8}
+            invalid={confirmInvalid}
+            aria-describedby={confirmInvalid ? 'register-confirm-error' : undefined}
+            value={form.confirmPassword}
+            onBlur={() => setTouched((t) => ({ ...t, confirmPassword: true }))}
+            onChange={(e) => set('confirmPassword', e.target.value)}
+          />
+          {confirmInvalid && (
+            <p id="register-confirm-error" className="text-xs text-danger">
+              {confirmError}
+            </p>
+          )}
+        </div>
+
+        {/* Honeypot: off-screen and skipped by keyboard and screen readers. */}
+        <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+          <label>
+            Website
+            <input
+              tabIndex={-1}
+              autoComplete="off"
+              value={form.website}
+              onChange={(e) => set('website', e.target.value)}
+            />
+          </label>
+        </div>
+
+        {error && (
+          <ErrorNote>
+            <span>{error.message}</span>
+            {error.isDuplicate && (
+              <>
+                {' '}
+                <Link
+                  to="/login"
+                  className="font-medium underline underline-offset-2 hover:text-ink"
+                >
+                  Sign in instead
+                </Link>
+              </>
+            )}
+          </ErrorNote>
+        )}
+
+        <Button
+          type="submit"
+          loading={busy}
+          className="mt-2 h-11 w-full rounded-[6px] text-[0.9375rem] font-medium tracking-[0.005em]"
+        >
+          <span>Create account</span>
+          {!busy && <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+        </Button>
+
+        <p className="pt-1 text-xs leading-relaxed text-muted">
+          You can set dietary preferences, allergies and delivery addresses anytime in your
+          profile. By continuing, you agree to the{' '}
+          <Link
+            className="underline decoration-line underline-offset-2 transition-colors hover:text-ink"
+            to="/terms"
+          >
+            terms of use
+          </Link>{' '}
+          and{' '}
+          <Link
+            className="underline decoration-line underline-offset-2 transition-colors hover:text-ink"
+            to="/privacy"
+          >
+            privacy policy
+          </Link>
+          .
+        </p>
+      </form>
+    </AuthSplitLayout>
   );
 }

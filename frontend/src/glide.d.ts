@@ -9,3 +9,8 @@ declare module '@glidejs/glide' {
     on(event: string | string[], handler: () => void): this;
   }
 }
+
+declare module 'granim' {
+  const Granim: new (options: Record<string, unknown>) => { destroy: () => void; pause: () => void; play: () => void };
+  export default Granim;
+}

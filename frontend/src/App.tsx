@@ -13,7 +13,7 @@ import { OrderPage } from './pages/Order';
 import { OrdersPage } from './pages/Orders';
 import { ProfilePage } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
-import { DashboardPage, DashboardAlias } from './pages/Dashboard';
+import { DashboardPage } from './pages/Dashboard';
 import { AdminLogin, AdminLayout, RequireAdmin, AdminDashboard, AdminUsers, AdminRestaurants, AdminDishes, AdminOrders, AdminActivity } from './pages/Admin';
 import { PrivacyPage, TermsPage } from './pages/Legal';
 import { RouteMeta } from './components/RouteMeta';

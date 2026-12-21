@@ -245,7 +245,13 @@ export async function runGenieTurn(params: {
     }
 
     const profile = await getProfile(userId);
-    const favs = await preferenceInsights(userId).catch(() => null);
+    const favs = await preferenceInsights(userId).catch((error: unknown) => {
+      logger.warn('genie.preference_insights_failed', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
     let system = systemPrompt(profile, state, favs, env.HIGH_VALUE_THRESHOLD_INR);
     if (serverNote) system += `\n\nSERVER EVENT THIS TURN (trusted): ${serverNote}`;
 
@@ -329,7 +335,12 @@ export async function runGenieTurn(params: {
     await finish(full, finalMessages);
   } finally {
     void conv;
-    await client.close().catch(() => undefined);
+    await client.close().catch((error: unknown) => {
+      logger.warn('genie.mcp_close_failed', {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 }
 

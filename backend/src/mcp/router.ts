@@ -39,8 +39,12 @@ export function mcpRouter(): Router {
     const server = buildMcpServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
-      void transport.close();
-      void server.close();
+      void transport.close().catch((error: unknown) => {
+        logger.warn('mcp.transport_close_failed', { error: error instanceof Error ? error.message : String(error) });
+      });
+      void server.close().catch((error: unknown) => {
+        logger.warn('mcp.server_close_failed', { error: error instanceof Error ? error.message : String(error) });
+      });
     });
     try {
       await server.connect(transport);

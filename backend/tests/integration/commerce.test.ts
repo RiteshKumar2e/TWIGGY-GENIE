@@ -197,7 +197,9 @@ describe.skipIf(!hasDb)('confirmation engine', () => {
     const p = await preview(t);
     expect(p.body.requires_high_value_ack).toBe(true);
     expect((await place(t, p.body.confirmation_id)).body.error.code).toBe('HIGH_VALUE_CONFIRMATION_REQUIRED');
-    expect((await place(t, p.body.confirmation_id, { high_value_acknowledged: true })).status).toBe(201);
+    expect((await place(t, p.body.confirmation_id, { high_value_acknowledged: true })).body.error.code).toBe('VALIDATION_ERROR');
+    expect((await api().post(`/api/orders/confirmations/${p.body.confirmation_id}/high-value-ack`).set(bearer(t))).status).toBe(200);
+    expect((await place(t, p.body.confirmation_id)).status).toBe(201);
   });
 
   it('a profile change after preview invalidates the confirmation', async () => {

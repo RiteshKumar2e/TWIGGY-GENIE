@@ -22,6 +22,13 @@
       "when": 1797850413297,
       "tag": "0002_yellow_inertia",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797852117676,
+      "tag": "0003_cheerful_tarot",
+      "breakpoints": true
     }
   ]
 }

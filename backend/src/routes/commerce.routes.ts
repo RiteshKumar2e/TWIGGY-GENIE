@@ -64,7 +64,7 @@ export function commerceRouter(): Router {
   r.post('/orders/confirmations/:confirmationId/high-value-ack', async (req, res) => {
     const params = parse(z.object({ confirmationId: z.string().min(10).max(100) }), req.params);
     await acknowledgeHighValueOrder(currentUser(req).id, params.confirmationId);
-    res.status(204).end();
+    res.json({ acknowledged: true });
   });
 
   r.post('/orders', async (req, res) => {

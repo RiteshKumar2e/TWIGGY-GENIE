@@ -1,0 +1,1 @@
+ALTER TABLE `order_confirmations` ADD `high_value_ack_at` integer;

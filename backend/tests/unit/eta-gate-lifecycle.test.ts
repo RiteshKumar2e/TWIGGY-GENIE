@@ -60,17 +60,17 @@ describe('Genie confirmation gate', () => {
     expect(decide({ pending: pending() }, 'yes', 2).action).toBe('none');
   });
   it('places after an explicit approval in a later turn', () => {
-    expect(decide({ pending: pending() }, 'yes', 3)).toEqual({ action: 'place', confirmationId: 'cnf_x', highValueAcknowledged: false });
+    expect(decide({ pending: pending() }, 'yes', 3)).toEqual({ action: 'place', confirmationId: 'cnf_x' });
   });
   it('expired previews are not placed', () => {
     expect(decide({ pending: pending({ expiresAt: new Date(Date.now() - 1000).toISOString() }) }, 'yes', 3).action).toBe('expired');
   });
   it('high-value orders need two separate approvals', () => {
     const s: GenieState = { pending: pending({ highValue: true, total: 2500 }) };
-    expect(decide(s, 'yes', 3).action).toBe('need_second_ack');
+    expect(decide(s, 'yes', 3)).toEqual({ action: 'need_second_ack', confirmationId: 'cnf_x', total: 2500 });
     s.highValueFirstAckTurn = 3;
     expect(decide(s, 'yes', 3).action).toBe('need_second_ack');
-    expect(decide(s, 'yes', 4)).toEqual({ action: 'place', confirmationId: 'cnf_x', highValueAcknowledged: true });
+    expect(decide(s, 'yes', 4)).toEqual({ action: 'place', confirmationId: 'cnf_x' });
   });
 });
 

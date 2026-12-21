@@ -16,7 +16,13 @@ export function CheckoutPage() {
   const [ack, setAck] = useState(false);
   const preview = useMutation({ mutationFn: () => api<PreviewResponse>('/api/orders/preview', { method: 'POST' }) });
   const place = useMutation({
-    mutationFn: (p: PreviewResponse) => api<Order>('/api/orders', { method: 'POST', json: { confirmation_id: p.confirmation_id, high_value_acknowledged: p.requires_high_value_ack ? ack : undefined } }),
+    mutationFn: async ({ preview: p, acknowledgeHighValue }: { preview: PreviewResponse; acknowledgeHighValue: boolean }) => {
+      if (p.requires_high_value_ack) {
+        if (!acknowledgeHighValue) throw new Error('Confirm the high-value order amount before placing it.');
+        await api<{ acknowledged: boolean }>(`/api/orders/confirmations/${encodeURIComponent(p.confirmation_id)}/high-value-ack`, { method: 'POST' });
+      }
+      return api<Order>('/api/orders', { method: 'POST', json: { confirmation_id: p.confirmation_id } });
+    },
     onSuccess: (o) => {
       void qc.invalidateQueries({ queryKey: qk.cart });
       void qc.invalidateQueries({ queryKey: qk.orders });
@@ -44,8 +50,8 @@ export function CheckoutPage() {
               <span><AlertTriangle className="mr-1 inline size-4 text-warning" />This order is <strong>{inr(preview.data.preview.total)}</strong>, above {inr(preview.data.high_value_threshold)}. I confirm I want to spend this amount.</span>
             </label>
           )}
-          {place.error && <ErrorNote>{errorMessage(place.error)} <button className="underline" onClick={() => { place.reset(); preview.mutate(); }}>Refresh preview</button></ErrorNote>}
-          <Button size="lg" className="w-full" loading={place.isPending} disabled={preview.data.requires_high_value_ack && !ack} onClick={() => place.mutate(preview.data!)}>
+          {place.error && <ErrorNote>{errorMessage(place.error)} <button className="underline" onClick={() => { setAck(false); place.reset(); preview.mutate(); }}>Refresh preview</button></ErrorNote>}
+          <Button size="lg" className="w-full" loading={place.isPending} disabled={preview.data.requires_high_value_ack && !ack} onClick={() => place.mutate({ preview: preview.data!, acknowledgeHighValue: ack })}>
             <LockKeyhole className="size-4" /> Place order · {inr(preview.data.preview.total)}
           </Button>
           <p className="text-center text-xs text-muted">This confirmation is valid for {Math.round(preview.data.expires_in_seconds / 60)} minutes and only for exactly this cart.</p>

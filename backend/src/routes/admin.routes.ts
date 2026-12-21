@@ -6,9 +6,10 @@ import { z } from 'zod';
 import { db, libsql, schema } from '../db/client.js';
 import { DIETS } from '../db/schema.js';
 import { normalizeAllergens } from '../domain/allergens.js';
-import { normalizeCity } from '../domain/eta.js';
+import { normalizeCity, SUPPORTED_CITIES } from '../domain/eta.js';
 import { AppError } from '../lib/errors.js';
 import { newId, parseJsonArray } from '../lib/ids.js';
+import { authLimiter } from '../middleware/rateLimit.js';
 import { requireAdmin, currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { hashPassword } from '../auth/password.js';
@@ -30,7 +31,7 @@ const UserCreateBody = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8).max(128),
   name: z.string().trim().min(1).max(80),
-  city: z.string().trim().min(2).max(60).optional(),
+  city: z.enum(SUPPORTED_CITIES).optional(),
   diet: z.enum(DIETS).default('nonveg'),
   allergens: z.array(z.string().trim().min(2).max(40)).max(15).default([]),
   budget: z.number().int().positive().max(100_000).nullable().default(null),
@@ -51,14 +52,14 @@ const StatusBody = z.object({
 
 const RestaurantFields = z.object({
   name: z.string().trim().min(2).max(120),
-  city: z.string().trim().min(2).max(60),
+  city: z.enum(SUPPORTED_CITIES),
   cuisine: z.string().trim().min(2).max(60),
   description: z.string().trim().max(1000).default(''),
   address: z.string().trim().max(300).nullable().optional(),
   lat: z.number().min(-90).max(90).nullable().optional(),
   lng: z.number().min(-180).max(180).nullable().optional(),
   rating: z.number().min(0).max(5).nullable().optional(),
-  open_hours: z.string().trim().max(200).nullable().optional(),
+  open_hours: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
   prep_minutes: z.number().int().min(1).max(300).nullable().optional(),
   is_open: z.boolean(),
   is_active: z.boolean().default(true),
@@ -82,7 +83,11 @@ const DishFields = z.object({
   prep_minutes: z.number().int().positive().max(300).nullable().optional(),
   rating: z.number().min(0).max(5).nullable().optional(),
 });
-const DishCreateBody = DishFields;
+const DishCreateBody = DishFields.superRefine((value, ctx) => {
+  if (value.jain_friendly && value.veg_type !== 'veg') {
+    ctx.addIssue({ code: 'custom', path: ['jain_friendly'], message: 'Only vegetarian dishes can be marked Jain-friendly.' });
+  }
+});
 const DishPatchBody = DishFields.partial().strict()
   .refine((value) => Object.keys(value).length > 0, 'At least one field is required.');
 
@@ -95,9 +100,14 @@ const OrderQuery = PageQuery.extend({
   status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']).optional(),
   city: z.string().trim().max(60).optional(),
   restaurant_id: z.string().trim().max(80).optional(),
-  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isDateOnly, 'Use a valid YYYY-MM-DD date.').optional(),
+  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isDateOnly, 'Use a valid YYYY-MM-DD date.').optional(),
 });
+
+function isDateOnly(value: string) {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 function auditValues(adminId: string, action: string, targetType: string, targetId: string | null, reason?: string, metadata: unknown = {}) {
   return {
@@ -143,7 +153,7 @@ async function assertDishUnique(restaurantId: string, name: string, exceptId?: s
 export function adminRouter(): Router {
   const r = Router();
 
-  r.post('/auth/login', async (req, res) => {
+  r.post('/auth/login', authLimiter, async (req, res) => {
     const b = parse(LoginBody, req.body);
     const out = await login(b.email, b.password, 'admin');
     const row = await db.select({ role: schema.users.role, accountStatus: schema.users.accountStatus })
@@ -186,7 +196,7 @@ export function adminRouter(): Router {
         (SELECT count(*) FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED')) AS active_orders,
         (SELECT coalesce(sum(total),0) FROM orders WHERE status<>'CANCELLED') AS gross_value,
         (SELECT coalesce(avg(total),0) FROM orders WHERE status<>'CANCELLED') AS average_value`,
-        args: [new Date().setHours(0, 0, 0, 0)],
+        args: [new Date().setUTCHours(0, 0, 0, 0)],
       }),
       libsql.execute('SELECT status, count(*) AS count FROM orders GROUP BY status ORDER BY status'),
       db.select().from(schema.adminAuditLogs).orderBy(desc(schema.adminAuditLogs.createdAt)).limit(8),
@@ -222,18 +232,18 @@ export function adminRouter(): Router {
       libsql.execute({ sql: `SELECT date(created_at/1000,'unixepoch') AS day, count(*) AS orders,
         coalesce(sum(CASE WHEN status<>'CANCELLED' THEN total ELSE 0 END),0) AS value
         FROM orders WHERE created_at >= ? GROUP BY day ORDER BY day`, args: [start] }),
-      libsql.execute(`SELECT status, count(*) AS count FROM orders GROUP BY status ORDER BY status`),
+      libsql.execute({ sql: `SELECT status, count(*) AS count FROM orders WHERE created_at>=? GROUP BY status ORDER BY status`, args: [start] }),
       libsql.execute({ sql: `SELECT coalesce(delivery_city,r.city,'Unknown') AS city, count(o.id) AS count,
         coalesce(sum(CASE WHEN o.status<>'CANCELLED' THEN o.total ELSE 0 END),0) AS value
-        FROM orders o JOIN restaurants r ON r.id=o.restaurant_id GROUP BY city ORDER BY count DESC`, args: [] }),
-      libsql.execute(`SELECT r.id, r.name, r.city, count(o.id) AS orders,
+        FROM orders o JOIN restaurants r ON r.id=o.restaurant_id WHERE o.created_at>=? GROUP BY city ORDER BY count DESC`, args: [start] }),
+      libsql.execute({ sql: `SELECT r.id, r.name, r.city, count(o.id) AS orders,
         coalesce(sum(CASE WHEN o.status<>'CANCELLED' THEN o.total ELSE 0 END),0) AS value
-        FROM restaurants r LEFT JOIN orders o ON o.restaurant_id=r.id
-        GROUP BY r.id,r.name,r.city ORDER BY orders DESC,r.name LIMIT 10`),
-      libsql.execute(`SELECT oi.dish_id, oi.name_snapshot AS name, sum(oi.quantity) AS quantity,
+        FROM restaurants r LEFT JOIN orders o ON o.restaurant_id=r.id AND o.created_at>=?
+        GROUP BY r.id,r.name,r.city ORDER BY orders DESC,r.name LIMIT 10`, args: [start] }),
+      libsql.execute({ sql: `SELECT oi.dish_id, oi.name_snapshot AS name, sum(oi.quantity) AS quantity,
         sum(oi.line_total) AS value FROM order_items oi JOIN orders o ON o.id=oi.order_id
-        WHERE o.status<>'CANCELLED' GROUP BY oi.dish_id,oi.name_snapshot ORDER BY quantity DESC LIMIT 10`),
-      libsql.execute(`SELECT coalesce(avg(total),0) AS value FROM orders WHERE status<>'CANCELLED'`),
+        WHERE o.created_at>=? AND o.status<>'CANCELLED' GROUP BY oi.dish_id,oi.name_snapshot ORDER BY quantity DESC LIMIT 10`, args: [start] }),
+      libsql.execute({ sql: `SELECT coalesce(avg(total),0) AS value FROM orders WHERE created_at>=? AND status<>'CANCELLED'`, args: [start] }),
     ]);
     res.json({
       orders_over_time: daily.rows.map((d) => ({ date: String(d.day), orders: Number(d.orders), value: Number(d.value) })),
@@ -433,17 +443,19 @@ export function adminRouter(): Router {
     const b = parse(RestaurantCreateBody, req.body);
     if ((b.lat == null) !== (b.lng == null)) throw new AppError('VALIDATION_ERROR', 'Latitude and longitude must be supplied together.');
     const city = normalizeCity(b.city) ?? b.city;
-    await assertRestaurantUnique(b.name, city);
     const id = newId('rest');
-    await db.batch([
-      db.insert(schema.restaurants).values({
+    await db.transaction(async (tx) => {
+      const duplicate = await tx.select({ id: schema.restaurants.id }).from(schema.restaurants)
+        .where(and(sql`lower(${schema.restaurants.name})=lower(${b.name})`, sql`lower(${schema.restaurants.city})=lower(${city})`)).get();
+      if (duplicate) throw new AppError('CONFLICT', 'A restaurant with this name already exists in this city.');
+      await tx.insert(schema.restaurants).values({
         id, name: b.name, city, cuisine: b.cuisine, description: b.description,
         address: b.address ?? null, lat: b.lat ?? null, lng: b.lng ?? null,
         rating: b.rating ?? null, openHours: b.open_hours ?? null, prepMinutes: b.prep_minutes ?? null,
         isOpen: b.is_open, isActive: b.is_active, priceBand: b.price_band ?? null,
-      }),
-      db.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'restaurant.created', 'restaurant', id)),
-    ]);
+      });
+      await tx.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'restaurant.created', 'restaurant', id));
+    });
     res.status(201).json({ id });
   });
 
@@ -458,9 +470,11 @@ export function adminRouter(): Router {
     if ((lat === null) !== (lng === null)) {
       throw new AppError('VALIDATION_ERROR', 'Latitude and longitude must be supplied together.');
     }
-    await assertRestaurantUnique(name, city, current.id);
-    await db.batch([
-      db.update(schema.restaurants).set({
+    if (name.toLowerCase() !== current.name.toLowerCase() || city.toLowerCase() !== current.city.toLowerCase()) {
+      await assertRestaurantUnique(name, city, current.id);
+    }
+    await db.transaction(async (tx) => {
+      await tx.update(schema.restaurants).set({
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.city !== undefined ? { city } : {}),
         ...(b.cuisine !== undefined ? { cuisine: b.cuisine } : {}),
@@ -474,9 +488,9 @@ export function adminRouter(): Router {
         ...(b.is_open !== undefined ? { isOpen: b.is_open } : {}),
         ...(b.is_active !== undefined ? { isActive: b.is_active } : {}),
         ...(b.price_band !== undefined ? { priceBand: b.price_band } : {}),
-      }).where(eq(schema.restaurants.id, current.id)),
-      db.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'restaurant.updated', 'restaurant', current.id)),
-    ]);
+      }).where(eq(schema.restaurants.id, current.id));
+      await tx.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'restaurant.updated', 'restaurant', current.id));
+    });
     res.json({ id: current.id });
   });
 
@@ -524,17 +538,19 @@ export function adminRouter(): Router {
   r.post('/dishes', async (req, res) => {
     const b = parse(DishCreateBody, req.body);
     await assertRestaurantExists(b.restaurant_id);
-    await assertDishUnique(b.restaurant_id, b.name);
     const id = newId('dish');
-    await db.batch([
-      db.insert(schema.dishes).values({
+    await db.transaction(async (tx) => {
+      const duplicate = await tx.select({ id: schema.dishes.id }).from(schema.dishes)
+        .where(and(eq(schema.dishes.restaurantId, b.restaurant_id), sql`lower(${schema.dishes.name})=lower(${b.name})`)).get();
+      if (duplicate) throw new AppError('CONFLICT', 'A dish with this name already exists at this restaurant.');
+      await tx.insert(schema.dishes).values({
         id, restaurantId: b.restaurant_id, name: b.name, description: b.description,
         category: b.category, vegType: b.veg_type, jainFriendly: b.jain_friendly,
         spiceLevel: b.spice_level ?? null, allergensJson: b.allergens === null ? null : JSON.stringify(normalizeAllergens(b.allergens)),
         price: b.price, isActive: b.is_active, prepMinutes: b.prep_minutes ?? null, rating: b.rating ?? null,
-      }),
-      db.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'dish.created', 'dish', id)),
-    ]);
+      });
+      await tx.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'dish.created', 'dish', id));
+    });
     res.status(201).json({ id });
   });
 
@@ -544,10 +560,17 @@ export function adminRouter(): Router {
     if (!current) throw new AppError('NOT_FOUND', 'Dish not found.');
     const restaurantId = b.restaurant_id ?? current.restaurantId;
     const name = b.name ?? current.name;
+    const vegType = b.veg_type ?? current.vegType;
+    const jainFriendly = b.jain_friendly ?? current.jainFriendly;
+    if (jainFriendly && vegType !== 'veg') {
+      throw new AppError('VALIDATION_ERROR', 'Only vegetarian dishes can be marked Jain-friendly.');
+    }
     if (b.restaurant_id !== undefined) await assertRestaurantExists(b.restaurant_id);
-    await assertDishUnique(restaurantId, name, current.id);
-    await db.batch([
-      db.update(schema.dishes).set({
+    if (restaurantId !== current.restaurantId || name.toLowerCase() !== current.name.toLowerCase()) {
+      await assertDishUnique(restaurantId, name, current.id);
+    }
+    await db.transaction(async (tx) => {
+      await tx.update(schema.dishes).set({
         ...(b.restaurant_id !== undefined ? { restaurantId: b.restaurant_id } : {}),
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.description !== undefined ? { description: b.description } : {}),
@@ -560,9 +583,9 @@ export function adminRouter(): Router {
         ...(b.is_active !== undefined ? { isActive: b.is_active } : {}),
         ...(b.prep_minutes !== undefined ? { prepMinutes: b.prep_minutes } : {}),
         ...(b.rating !== undefined ? { rating: b.rating } : {}),
-      }).where(eq(schema.dishes.id, current.id)),
-      db.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'dish.updated', 'dish', current.id)),
-    ]);
+      }).where(eq(schema.dishes.id, current.id));
+      await tx.insert(schema.adminAuditLogs).values(auditValues(currentUser(req).id, 'dish.updated', 'dish', current.id));
+    });
     res.json({ id: current.id });
   });
 
@@ -680,7 +703,7 @@ export function adminRouter(): Router {
     res.json({
       activity: rows.map((a) => ({
         id: a.id, admin_id: a.adminId, action: a.action, target_type: a.targetType,
-        target_id: a.targetId, reason: a.reason, metadata: JSON.parse(a.metadataJson),
+        target_id: a.targetId, reason: a.reason,
         created_at: new Date(a.createdAt).toISOString(),
       })),
       ...pageResult(q.page, q.page_size, Number(count?.value ?? 0)),

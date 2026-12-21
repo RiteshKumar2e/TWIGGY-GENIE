@@ -29,7 +29,10 @@ function useFinish() {
     setAdminToken(null);
     setToken(token);
     qc.setQueryData(['profile'], profile);
-    const dest = loc.state?.from && !loc.state.from.startsWith('/admin') ? loc.state.from : fallback;
+    const from = loc.state?.from;
+    const dest = from?.startsWith('/') && !from.startsWith('//') && !from.startsWith('/admin')
+      ? from
+      : fallback;
     nav(dest, { replace: true });
   };
 }

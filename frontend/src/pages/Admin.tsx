@@ -141,7 +141,7 @@ type AdminOrderDetail = {
 const NEXT_ORDER_STATUS: Record<OrderStatus, OrderStatus[]> = {
   PLACED: ['ACCEPTED', 'CANCELLED'],
   ACCEPTED: ['PREPARING', 'CANCELLED'],
-  PREPARING: ['OUT_FOR_DELIVERY', 'CANCELLED'],
+  PREPARING: ['OUT_FOR_DELIVERY'],
   OUT_FOR_DELIVERY: ['DELIVERED'],
   DELIVERED: [],
   CANCELLED: [],
@@ -149,6 +149,17 @@ const NEXT_ORDER_STATUS: Record<OrderStatus, OrderStatus[]> = {
 
 const statusTone = (status: string): 'success' | 'danger' | 'warning' =>
   status === 'DELIVERED' ? 'success' : status === 'CANCELLED' ? 'danger' : 'warning';
+
+async function loadAdminRestaurants(): Promise<AdminRestaurant[]> {
+  const pageSize = 100;
+  const first = await adminApi<{ restaurants: AdminRestaurant[]; total_pages: number }>(`/api/admin/restaurants?page=1&page_size=${pageSize}`);
+  const remaining = await Promise.all(
+    Array.from({ length: Math.max(0, first.total_pages - 1) }, (_, index) =>
+      adminApi<{ restaurants: AdminRestaurant[] }>(`/api/admin/restaurants?page=${index + 2}&page_size=${pageSize}`),
+    ),
+  );
+  return [first, ...remaining].flatMap((page) => page.restaurants);
+}
 
 export function AdminLogin() {
   const token = useAdminAuth((s) => s.token);
@@ -444,9 +455,10 @@ export function AdminDashboard() {
         <StatCard label="Gross order value" value={inr(o.gross_order_value)} hint={`Avg order ${inr(o.average_order_value)}`} />
         <StatCard label="Total orders" value={o.total_orders.toLocaleString()} hint={`${o.orders_today.toLocaleString()} today · ${o.active_orders.toLocaleString()} active`} />
         <StatCard label="Customers" value={o.total_users.toLocaleString()} hint={`${o.active_users.toLocaleString()} active accounts`} />
-        <StatCard label="Catalogue" value={`${o.total_restaurants.toLocaleString()} restaurants`} hint={`${o.open_restaurants} open · ${o.total_dishes.toLocaleString()} dishes (${o.active_dishes} active)`} />
+        <StatCard label="Catalogue" value={`${o.total_restaurants.toLocaleString()} restaurants`} hint={`${o.active_restaurants} active · ${o.closed_restaurants} closed · ${o.open_restaurants} open · ${o.total_dishes.toLocaleString()} dishes (${o.active_dishes} active)`} />
       </div>
 
+      {analytics.error && <div className="mt-4"><ErrorNote>{errorMessage(analytics.error)}</ErrorNote></div>}
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <BarSeriesCard
           title="Order trends (30 days)"
@@ -524,15 +536,18 @@ export function AdminUsers() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [dietFilter, setDietFilter] = useState('');
   const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg' as Diet, budget: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg' as Diet, allergens: [] as string[], budget: '' });
   const [formErr, setFormErr] = useState('');
+  const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
+  const [editErr, setEditErr] = useState('');
 
   const users = useQuery({
-    queryKey: ['admin-users', search, statusFilter, page],
-    queryFn: () => adminApi<{ users: AdminUser[]; total_pages: number; total: number }>(`/api/admin/users?page=${page}&page_size=25&search=${encodeURIComponent(search)}${statusFilter ? `&status=${statusFilter}` : ''}`),
+    queryKey: ['admin-users', search, statusFilter, dietFilter, page],
+    queryFn: () => adminApi<{ users: AdminUser[]; total_pages: number; total: number }>(`/api/admin/users?page=${page}&page_size=25&search=${encodeURIComponent(search)}${statusFilter ? `&status=${statusFilter}` : ''}${dietFilter ? `&diet=${dietFilter}` : ''}`),
   });
 
   const detail = useQuery({
@@ -548,12 +563,32 @@ export function AdminUsers() {
     }),
     onSuccess: () => {
       setShowCreate(false);
-      setForm({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg', budget: '' });
+      setForm({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg', allergens: [], budget: '' });
       setFormErr('');
       void qc.invalidateQueries({ queryKey: ['admin-users'] });
       void qc.invalidateQueries({ queryKey: ['admin-overview'] });
     },
     onError: (e) => setFormErr(errorMessage(e)),
+  });
+
+  const updateUser = useMutation({
+    mutationFn: (user: AdminUser) => adminApi(`/api/admin/users/${user.id}`, {
+      method: 'PATCH',
+      json: {
+        name: user.name,
+        city: user.city,
+        diet: user.diet,
+        allergens: user.allergens,
+        budget: user.budget,
+      },
+    }),
+    onSuccess: () => {
+      setEditingUser(null);
+      setEditErr('');
+      void qc.invalidateQueries({ queryKey: ['admin-users'] });
+      void qc.invalidateQueries({ queryKey: ['admin-user-detail', selectedId] });
+    },
+    onError: (e) => setEditErr(errorMessage(e)),
   });
 
   const toggleStatus = useMutation({
@@ -591,6 +626,13 @@ export function AdminUsers() {
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
         </select>
+        <select className="input h-9 w-auto text-sm" value={dietFilter} onChange={(e) => { setDietFilter(e.target.value); setPage(1); }} aria-label="Filter users by diet">
+          <option value="">All diets</option>
+          <option value="veg">Vegetarian</option>
+          <option value="nonveg">Non-vegetarian</option>
+          <option value="jain">Jain</option>
+          <option value="eggetarian">Eggetarian</option>
+        </select>
       </div>
 
       {users.isLoading ? <Spinner /> : users.error ? <ErrorNote>{errorMessage(users.error)}</ErrorNote> : rows.length === 0 ? (
@@ -621,7 +663,7 @@ export function AdminUsers() {
                     <td className="px-4 py-3"><Badge tone={u.status === 'active' ? 'success' : 'danger'}>{u.status}</Badge></td>
                     <td className="px-4 py-3 text-xs text-muted">{dateTime(u.created_at)}</td>
                     <td className="px-5 py-3 text-right space-x-2">
-                      <Button size="sm" variant="ghost" onClick={() => setSelectedId(u.id)}>Details</Button>
+                      <Button size="sm" variant="ghost" onClick={() => { setSelectedId(u.id); setEditingUser(null); }}>Details</Button>
                       <Button
                         size="sm"
                         variant={u.status === 'active' ? 'danger' : 'secondary'}
@@ -646,12 +688,21 @@ export function AdminUsers() {
             <input className="input" type="email" required placeholder="Email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             <PasswordInput required minLength={8} placeholder="Password (min 8 chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
             <div className="grid grid-cols-2 gap-2">
-              <select className="input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
+              <select className="input" aria-label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
                 {CITIES.map((c) => <option key={c}>{c}</option>)}
               </select>
-              <select className="input" value={form.diet} onChange={(e) => setForm({ ...form, diet: e.target.value as Diet })}>
+              <select className="input" aria-label="Diet" value={form.diet} onChange={(e) => setForm({ ...form, diet: e.target.value as Diet })}>
                 <option value="veg">Veg</option><option value="nonveg">Non-veg</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
               </select>
+            </div>
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-muted">Allergens to avoid</div>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_ALLERGENS.map((a) => {
+                  const selected = form.allergens.includes(a);
+                  return <button type="button" key={a} aria-pressed={selected} onClick={() => setForm({ ...form, allergens: selected ? form.allergens.filter((x) => x !== a) : [...form.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
+                })}
+              </div>
             </div>
             <input className="input" type="number" min={1} placeholder="Default budget ₹ (optional)" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
             {formErr && <ErrorNote>{formErr}</ErrorNote>}
@@ -667,12 +718,46 @@ export function AdminUsers() {
         <Modal title="Customer details" onClose={() => setSelectedId(null)}>
           {detail.isLoading ? <Spinner /> : detail.error ? <ErrorNote>{errorMessage(detail.error)}</ErrorNote> : (
             <div className="space-y-4 text-sm">
-              <dl className="divide-y divide-line">
-                <div className="flex justify-between py-2"><dt className="text-muted">Name</dt><dd className="font-medium">{detail.data?.user.name || '—'}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-muted">Email</dt><dd>{detail.data?.user.email || '—'}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-muted">City / Diet</dt><dd className="capitalize">{detail.data?.user.city || '—'} · {detail.data?.user.diet}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-muted">Allergens</dt><dd>{detail.data?.user.allergens.length ? detail.data.user.allergens.join(', ') : 'None'}</dd></div>
-              </dl>
+              {editingUser ? (
+                <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); updateUser.mutate(editingUser); }}>
+                  <input className="input" aria-label="Customer name" value={editingUser.name ?? ''} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select className="input" aria-label="Customer city" value={editingUser.city ?? ''} onChange={(e) => setEditingUser({ ...editingUser, city: e.target.value || null })}>
+                      <option value="">No city</option>
+                      {CITIES.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                    <select className="input" aria-label="Customer diet" value={editingUser.diet} onChange={(e) => setEditingUser({ ...editingUser, diet: e.target.value as Diet })}>
+                      <option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
+                    </select>
+                  </div>
+                  <input className="input" type="number" min={1} aria-label="Per-order budget in rupees" placeholder="Budget (₹, optional)" value={editingUser.budget ?? ''} onChange={(e) => setEditingUser({ ...editingUser, budget: e.target.value ? Number(e.target.value) : null })} />
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-muted">Allergens to avoid</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALL_ALLERGENS.map((a) => {
+                        const selected = editingUser.allergens.includes(a);
+                        return <button type="button" key={a} aria-pressed={selected} onClick={() => setEditingUser({ ...editingUser, allergens: selected ? editingUser.allergens.filter((x) => x !== a) : [...editingUser.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
+                      })}
+                    </div>
+                  </div>
+                  {editErr && <ErrorNote>{editErr}</ErrorNote>}
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" onClick={() => { setEditingUser(null); setEditErr(''); }}>Cancel</Button>
+                    <Button type="submit" loading={updateUser.isPending}>Save profile</Button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <dl className="divide-y divide-line">
+                    <div className="flex justify-between py-2"><dt className="text-muted">Name</dt><dd className="font-medium">{detail.data?.user.name || '—'}</dd></div>
+                    <div className="flex justify-between py-2"><dt className="text-muted">Email</dt><dd>{detail.data?.user.email || '—'}</dd></div>
+                    <div className="flex justify-between py-2"><dt className="text-muted">City / Diet</dt><dd className="capitalize">{detail.data?.user.city || '—'} · {detail.data?.user.diet}</dd></div>
+                    <div className="flex justify-between py-2"><dt className="text-muted">Budget</dt><dd>{detail.data?.user.budget == null ? 'No limit' : inr(detail.data.user.budget)}</dd></div>
+                    <div className="flex justify-between py-2"><dt className="text-muted">Allergens</dt><dd>{detail.data?.user.allergens.length ? detail.data.user.allergens.join(', ') : 'None'}</dd></div>
+                  </dl>
+                  <Button size="sm" variant="secondary" onClick={() => { setEditingUser(detail.data!.user); setEditErr(''); }}>Edit permitted details</Button>
+                </>
+              )}
               <div>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Order history ({detail.data?.orders.length ?? 0})</h3>
                 {detail.data?.orders.length ? (
@@ -703,13 +788,14 @@ export function AdminRestaurants() {
   const [search, setSearch] = useState('');
   const [city, setCity] = useState('');
   const [cuisine, setCuisine] = useState('');
+  const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Partial<AdminRestaurant> | null>(null);
   const [err, setErr] = useState('');
 
   const data = useQuery({
-    queryKey: ['admin-restaurants', search, city, cuisine, page],
-    queryFn: () => adminApi<{ restaurants: AdminRestaurant[]; total: number; total_pages: number }>(`/api/admin/restaurants?page=${page}&page_size=25&search=${encodeURIComponent(search)}${city ? `&city=${encodeURIComponent(city)}` : ''}${cuisine ? `&cuisine=${encodeURIComponent(cuisine)}` : ''}`),
+    queryKey: ['admin-restaurants', search, city, cuisine, status, page],
+    queryFn: () => adminApi<{ restaurants: AdminRestaurant[]; total: number; total_pages: number }>(`/api/admin/restaurants?page=${page}&page_size=25&search=${encodeURIComponent(search)}${city ? `&city=${encodeURIComponent(city)}` : ''}${cuisine ? `&cuisine=${encodeURIComponent(cuisine)}` : ''}${status ? `&status=${status}` : ''}`),
   });
 
   const save = useMutation({
@@ -719,7 +805,12 @@ export function AdminRestaurants() {
         city: r.city ?? 'Bengaluru',
         cuisine: r.cuisine ?? 'South Indian',
         description: r.description ?? '',
-        open_hours: r.open_hours || '10:00-23:00',
+        address: r.address ?? null,
+        lat: r.lat ?? null,
+        lng: r.lng ?? null,
+        prep_minutes: r.prep_minutes ?? null,
+        rating: r.rating ?? null,
+        open_hours: r.open_hours || null,
         is_open: r.is_open ?? true,
         is_active: r.is_active ?? true,
         price_band: r.price_band ?? 2,
@@ -772,6 +863,11 @@ export function AdminRestaurants() {
         <select className="input h-9 w-auto text-sm" value={cuisine} onChange={(e) => { setCuisine(e.target.value); setPage(1); }}>
           <option value="">All cuisines</option>
           {CUISINES.map((c) => <option key={c}>{c}</option>)}
+        </select>
+        <select className="input h-9 w-auto text-sm" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label="Filter restaurants by status">
+          <option value="">All statuses</option>
+          <option value="active">Active</option><option value="inactive">Inactive</option>
+          <option value="open">Open</option><option value="closed">Closed</option>
         </select>
       </div>
 
@@ -831,10 +927,19 @@ export function AdminRestaurants() {
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input className="input" placeholder="Hours (e.g. 10:00-23:00)" value={editing.open_hours ?? ''} onChange={(e) => setEditing({ ...editing, open_hours: e.target.value })} />
+              <input className="input" pattern="([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="Hours (e.g. 10:00-23:00)" aria-label="Operating hours" value={editing.open_hours ?? ''} onChange={(e) => setEditing({ ...editing, open_hours: e.target.value })} />
               <select className="input" value={editing.price_band ?? 2} onChange={(e) => setEditing({ ...editing, price_band: Number(e.target.value) })}>
                 <option value={1}>Band 1 (Budget)</option><option value={2}>Band 2 (Mid)</option><option value={3}>Band 3 (Premium)</option><option value={4}>Band 4 (Fine)</option>
               </select>
+            </div>
+            <input className="input" placeholder="Street address" aria-label="Restaurant address" value={editing.address ?? ''} onChange={(e) => setEditing({ ...editing, address: e.target.value || null })} />
+            <div className="grid grid-cols-2 gap-2">
+              <input className="input" type="number" step="any" min={-90} max={90} placeholder="Latitude" aria-label="Restaurant latitude" value={editing.lat ?? ''} onChange={(e) => setEditing({ ...editing, lat: e.target.value ? Number(e.target.value) : null })} />
+              <input className="input" type="number" step="any" min={-180} max={180} placeholder="Longitude" aria-label="Restaurant longitude" value={editing.lng ?? ''} onChange={(e) => setEditing({ ...editing, lng: e.target.value ? Number(e.target.value) : null })} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input className="input" type="number" min={1} max={300} placeholder="Prep time (minutes)" aria-label="Preparation time in minutes" value={editing.prep_minutes ?? ''} onChange={(e) => setEditing({ ...editing, prep_minutes: e.target.value ? Number(e.target.value) : null })} />
+              <input className="input" type="number" step="0.1" min={0} max={5} placeholder="Rating (optional)" aria-label="Restaurant rating" value={editing.rating ?? ''} onChange={(e) => setEditing({ ...editing, rating: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <textarea className="input" rows={3} placeholder="Description" value={editing.description ?? ''} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
             <div className="flex gap-4 text-sm">
@@ -861,19 +966,22 @@ export function AdminDishes() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [vegType, setVegType] = useState('');
+  const [restaurantFilter, setRestaurantFilter] = useState('');
+  const [cityFilter, setCityFilter] = useState('');
+  const [dishStatus, setDishStatus] = useState('');
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Partial<AdminDish> | null>(null);
   const [err, setErr] = useState('');
 
   const restaurants = useQuery({
     queryKey: ['admin-restaurants-lookup'],
-    queryFn: () => adminApi<{ restaurants: AdminRestaurant[] }>('/api/admin/restaurants?page_size=100'),
+    queryFn: loadAdminRestaurants,
     staleTime: 60_000,
   });
 
   const data = useQuery({
-    queryKey: ['admin-dishes', search, vegType, page],
-    queryFn: () => adminApi<{ dishes: AdminDish[]; total: number; total_pages: number }>(`/api/admin/dishes?page=${page}&page_size=25&search=${encodeURIComponent(search)}${vegType ? `&veg_type=${vegType}` : ''}`),
+    queryKey: ['admin-dishes', search, vegType, restaurantFilter, cityFilter, dishStatus, page],
+    queryFn: () => adminApi<{ dishes: AdminDish[]; total: number; total_pages: number }>(`/api/admin/dishes?page=${page}&page_size=25&search=${encodeURIComponent(search)}${vegType ? `&veg_type=${vegType}` : ''}${restaurantFilter ? `&restaurant_id=${encodeURIComponent(restaurantFilter)}` : ''}${cityFilter ? `&city=${encodeURIComponent(cityFilter)}` : ''}${dishStatus ? `&status=${dishStatus}` : ''}`),
   });
 
   const save = useMutation({
@@ -881,11 +989,13 @@ export function AdminDishes() {
       const payload = {
         restaurant_id: d.restaurant_id ?? restaurants.data?.restaurants[0]?.id ?? '',
         name: (d.name ?? '').trim(),
+        description: d.description ?? '',
         category: d.category || 'Main Course',
         veg_type: d.veg_type ?? 'veg',
         jain_friendly: d.jain_friendly ?? false,
-        spice_level: d.spice_level ?? 2,
-        allergens: d.allergens ?? [],
+        spice_level: d.spice_level ?? null,
+        allergens: d.allergens === undefined ? null : d.allergens,
+        prep_minutes: d.prep_minutes ?? null,
         price: Number(d.price ?? 100),
         is_active: d.is_active ?? true,
       };
@@ -916,7 +1026,7 @@ export function AdminDishes() {
         title="Dishes & Menus"
         description={`${data.data?.total ?? 0} menu items persisted in Turso.`}
         actions={
-          <Button size="sm" onClick={() => { setErr(''); setEditing({ restaurant_id: restaurants.data?.restaurants[0]?.id ?? '', category: 'Main Course', veg_type: 'veg', jain_friendly: false, spice_level: 2, allergens: [], price: 180, is_active: true }); }}>
+          <Button size="sm" onClick={() => { setErr(''); setEditing({ restaurant_id: restaurants.data?.restaurants[0]?.id ?? '', category: 'Main Course', veg_type: 'veg', jain_friendly: false, spice_level: 2, allergens: null, price: 180, is_active: true }); }}>
             <Plus className="size-4" /> Add dish
           </Button>
         }
@@ -930,6 +1040,17 @@ export function AdminDishes() {
         <select className="input h-9 w-auto text-sm" value={vegType} onChange={(e) => { setVegType(e.target.value); setPage(1); }}>
           <option value="">All diet types</option>
           <option value="veg">Veg</option><option value="egg">Egg</option><option value="nonveg">Non-veg</option>
+        </select>
+        <select className="input h-9 w-auto text-sm" value={cityFilter} onChange={(e) => { setCityFilter(e.target.value); setPage(1); }} aria-label="Filter dishes by city">
+          <option value="">All cities</option>
+          {CITIES.map((c) => <option key={c}>{c}</option>)}
+        </select>
+        <select className="input h-9 w-auto text-sm" value={restaurantFilter} onChange={(e) => { setRestaurantFilter(e.target.value); setPage(1); }} aria-label="Filter dishes by restaurant">
+          <option value="">All restaurants</option>
+          {restaurants.data?.restaurants.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <select className="input h-9 w-auto text-sm" value={dishStatus} onChange={(e) => { setDishStatus(e.target.value); setPage(1); }} aria-label="Filter dishes by status">
+          <option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
         </select>
       </div>
 
@@ -957,7 +1078,7 @@ export function AdminDishes() {
                       <div className="text-xs text-muted">{d.restaurant} · {d.category}</div>
                     </td>
                     <td className="px-4 py-3 text-xs capitalize text-ink-soft">{d.veg_type}{d.jain_friendly ? ' · Jain' : ''}</td>
-                    <td className="px-4 py-3 text-xs text-muted">{d.allergens?.length ? d.allergens.join(', ') : 'None'}</td>
+                    <td className="px-4 py-3 text-xs text-muted">{d.allergens === null ? 'Unknown' : d.allergens.length ? d.allergens.join(', ') : 'None'}</td>
                     <td className="px-4 py-3 font-medium tabular-nums text-ink">{inr(d.price)}</td>
                     <td className="px-4 py-3"><Badge tone={d.is_active ? 'success' : 'neutral'}>{d.is_active ? 'Active' : 'Inactive'}</Badge></td>
                     <td className="px-5 py-3 text-right space-x-2">
@@ -982,36 +1103,43 @@ export function AdminDishes() {
               {restaurants.data?.restaurants.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.city})</option>)}
             </select>
             <input className="input" required placeholder="Dish name" value={editing.name ?? ''} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+            <textarea className="input" rows={3} placeholder="Description (optional)" aria-label="Dish description" value={editing.description ?? ''} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
             <div className="grid grid-cols-2 gap-2">
               <input className="input" type="number" min={1} required placeholder="Price (₹)" value={editing.price ?? ''} onChange={(e) => setEditing({ ...editing, price: Number(e.target.value) })} />
-              <select className="input" value={editing.veg_type ?? 'veg'} onChange={(e) => setEditing({ ...editing, veg_type: e.target.value as AdminDish['veg_type'] })}>
+              <select className="input" value={editing.veg_type ?? 'veg'} onChange={(e) => { const veg_type = e.target.value as AdminDish['veg_type']; setEditing({ ...editing, veg_type, jain_friendly: veg_type === 'veg' && (editing.jain_friendly ?? false) }); }}>
                 <option value="veg">Veg</option><option value="egg">Egg</option><option value="nonveg">Non-veg</option>
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <input className="input" placeholder="Category (e.g. Main Course)" value={editing.category ?? ''} onChange={(e) => setEditing({ ...editing, category: e.target.value })} />
-              <input className="input" type="number" min={0} max={5} placeholder="Spice (0–5)" value={editing.spice_level ?? 0} onChange={(e) => setEditing({ ...editing, spice_level: Number(e.target.value) })} />
+              <input className="input" type="number" min={0} max={5} placeholder="Spice (0–5)" aria-label="Spice level" value={editing.spice_level ?? ''} onChange={(e) => setEditing({ ...editing, spice_level: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div>
               <div className="mb-1.5 text-xs font-medium text-muted">Allergens</div>
+              <label className="mb-2 flex items-center gap-2 text-xs text-muted">
+                <input type="checkbox" checked={editing.allergens === null} onChange={(e) => setEditing({ ...editing, allergens: e.target.checked ? null : [] })} />
+                Allergen information is unknown
+              </label>
               <div className="flex flex-wrap gap-1.5">
                 {ALL_ALLERGENS.map((a) => {
-                  const active = (editing.allergens ?? []).includes(a);
+                  const active = editing.allergens?.includes(a) ?? false;
                   return (
                     <button
                       type="button"
                       key={a}
+                      disabled={editing.allergens === null}
                       onClick={() => setEditing({ ...editing, allergens: active ? (editing.allergens ?? []).filter((x) => x !== a) : [...(editing.allergens ?? []), a] })}
-                      className={`rounded-full border px-2.5 py-1 text-xs ${active ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}
+                      className={`rounded-full border px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${active ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}
                     >
                       {allergenLabel(a)}
                     </button>
                   );
                 })}
               </div>
+              <input className="input" type="number" min={1} max={300} placeholder="Preparation time (minutes)" aria-label="Preparation time in minutes" value={editing.prep_minutes ?? ''} onChange={(e) => setEditing({ ...editing, prep_minutes: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div className="flex gap-4 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={editing.jain_friendly ?? false} onChange={(e) => setEditing({ ...editing, jain_friendly: e.target.checked })} /> Jain-friendly</label>
+              <label className="flex items-center gap-2"><input type="checkbox" disabled={editing.veg_type !== 'veg'} checked={editing.jain_friendly ?? false} onChange={(e) => setEditing({ ...editing, jain_friendly: e.target.checked })} /> Jain-friendly</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={editing.is_active ?? true} onChange={(e) => setEditing({ ...editing, is_active: e.target.checked })} /> Active</label>
             </div>
             {err && <ErrorNote>{err}</ErrorNote>}
@@ -1034,14 +1162,25 @@ export function AdminOrders() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [city, setCity] = useState('');
+  const [restaurantId, setRestaurantId] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
 
+  const restaurants = useQuery({
+    queryKey: ['admin-restaurants-lookup'],
+    queryFn: loadAdminRestaurants,
+    staleTime: 60_000,
+  });
+
   const data = useQuery({
-    queryKey: ['admin-orders', search, status, page],
-    queryFn: () => adminApi<{ orders: AdminOrderSummary[]; total: number; total_pages: number }>(`/api/admin/orders?page=${page}&page_size=25&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}`),
+    queryKey: ['admin-orders', search, status, city, restaurantId, dateFrom, dateTo, page],
+    queryFn: () => adminApi<{ orders: AdminOrderSummary[]; total: number; total_pages: number }>(`/api/admin/orders?page=${page}&page_size=25&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}${city ? `&city=${encodeURIComponent(city)}` : ''}${restaurantId ? `&restaurant_id=${encodeURIComponent(restaurantId)}` : ''}${dateFrom ? `&date_from=${dateFrom}` : ''}${dateTo ? `&date_to=${dateTo}` : ''}`),
+    enabled: !dateFrom || !dateTo || dateFrom <= dateTo,
   });
 
   const detail = useQuery({
@@ -1052,7 +1191,7 @@ export function AdminOrders() {
 
   const transition = useMutation({
     mutationFn: ({ id, nextStatus }: { id: string; nextStatus: OrderStatus }) =>
-      adminApi(`/api/admin/orders/${id}/status`, { method: 'PATCH', json: { status: nextStatus, reason: nextStatus === 'CANCELLED' ? reason || 'Cancelled by administrator' : undefined } }),
+      adminApi(`/api/admin/orders/${id}/status`, { method: 'PATCH', json: { status: nextStatus, reason: nextStatus === 'CANCELLED' ? reason.trim() : undefined } }),
     onSuccess: () => {
       setErr('');
       setReason('');
@@ -1080,8 +1219,19 @@ export function AdminOrders() {
             <option key={s} value={s}>{STATUS_LABEL[s] ?? s}</option>
           ))}
         </select>
+        <select className="input h-9 w-auto text-sm" value={city} onChange={(e) => { setCity(e.target.value); setPage(1); }} aria-label="Filter orders by city">
+          <option value="">All cities</option>
+          {CITIES.map((c) => <option key={c}>{c}</option>)}
+        </select>
+        <select className="input h-9 max-w-56 text-sm" value={restaurantId} onChange={(e) => { setRestaurantId(e.target.value); setPage(1); }} aria-label="Filter orders by restaurant">
+          <option value="">All restaurants</option>
+          {restaurants.data?.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.city}</option>)}
+        </select>
+        <label className="flex items-center gap-2 text-xs text-muted">From <input className="input h-9 text-sm" type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} /></label>
+        <label className="flex items-center gap-2 text-xs text-muted">To <input className="input h-9 text-sm" type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} /></label>
       </div>
 
+      {dateFrom && dateTo && dateFrom > dateTo ? <ErrorNote>The start date must be on or before the end date.</ErrorNote> : null}
       {data.isLoading ? <Spinner /> : data.error ? <ErrorNote>{errorMessage(data.error)}</ErrorNote> : rows.length === 0 ? (
         <div className="card"><EmptyState title="No orders found" /></div>
       ) : (
@@ -1104,7 +1254,7 @@ export function AdminOrders() {
                     <td className="px-5 py-3 font-mono text-xs text-muted">{o.id.slice(-10)}</td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-ink">{o.restaurant}</div>
-                      <div className="text-xs text-muted">{o.customer_email ?? 'Evaluation customer'}</div>
+                      <div className="text-xs text-muted">{o.customer_email ?? '—'} · {o.city}</div>
                     </td>
                     <td className="px-4 py-3 text-xs text-muted">{dateTime(o.created_at)}</td>
                     <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">{inr(o.total)}</td>
@@ -1128,9 +1278,15 @@ export function AdminOrders() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-semibold text-ink">{detail.data.order.restaurant.name}</div>
-                  <div className="text-xs text-muted">{detail.data.order.customer.email ?? 'Evaluation customer'} · {detail.data.order.city}</div>
+                  <div className="text-xs text-muted">{detail.data.order.customer.email ?? '—'} · {detail.data.order.city}</div>
                 </div>
                 <Badge tone={statusTone(detail.data.order.status)}>{STATUS_LABEL[detail.data.order.status]}</Badge>
+              </div>
+              <div className="grid gap-2 rounded-[6px] border border-line bg-bg p-3 text-xs sm:grid-cols-2">
+                <div><span className="text-muted">Order ID </span><span className="font-mono">{detail.data.order.id}</span></div>
+                <div><span className="text-muted">Placed </span>{dateTime(detail.data.order.created_at)}</div>
+                <div><span className="text-muted">Delivery address </span>{detail.data.order.delivery_address ?? '—'}</div>
+                <div><span className="text-muted">ETA at order </span>{detail.data.order.eta_minutes == null ? '—' : `${detail.data.order.eta_minutes} minutes`}</div>
               </div>
               <div className="divide-y divide-line rounded-[6px] border border-line">
                 {detail.data.order.items.map((i) => (
@@ -1139,18 +1295,20 @@ export function AdminOrders() {
                     <span className="tabular-nums font-medium">{inr(i.line_total)}</span>
                   </div>
                 ))}
-                <div className="flex justify-between bg-bg px-3 py-2 text-xs font-semibold">
-                  <span>Total (incl. fees)</span>
-                  <span className="tabular-nums">{inr(detail.data.order.total)}</span>
+                <div className="space-y-1 bg-bg px-3 py-2 text-xs">
+                  <div className="flex justify-between"><span>Subtotal</span><span className="tabular-nums">{inr(detail.data.order.subtotal)}</span></div>
+                  <div className="flex justify-between"><span>Delivery fee</span><span className="tabular-nums">{inr(detail.data.order.delivery_fee)}</span></div>
+                  <div className="flex justify-between"><span>Platform fee</span><span className="tabular-nums">{inr(detail.data.order.platform_fee)}</span></div>
+                  <div className="flex justify-between border-t border-line pt-1 font-semibold"><span>Total</span><span className="tabular-nums">{inr(detail.data.order.total)}</span></div>
                 </div>
               </div>
               {NEXT_ORDER_STATUS[detail.data.order.status].length > 0 && (
                 <div className="space-y-2 border-t border-line pt-3">
                   <div className="text-xs font-semibold uppercase tracking-wider text-muted">Update status</div>
-                  <input className="input h-9 text-xs" placeholder="Cancellation reason (required if cancelling)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                  {NEXT_ORDER_STATUS[detail.data.order.status].includes('CANCELLED') && <input className="input h-9 text-xs" required minLength={3} maxLength={300} placeholder="Cancellation reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />}
                   <div className="flex flex-wrap gap-2">
                     {NEXT_ORDER_STATUS[detail.data.order.status].map((next) => (
-                      <Button key={next} size="sm" variant={next === 'CANCELLED' ? 'danger' : 'primary'} loading={transition.isPending} onClick={() => transition.mutate({ id: detail.data!.order.id, nextStatus: next })}>
+                      <Button key={next} size="sm" variant={next === 'CANCELLED' ? 'danger' : 'primary'} loading={transition.isPending} disabled={next === 'CANCELLED' && reason.trim().length < 3} onClick={() => transition.mutate({ id: detail.data!.order.id, nextStatus: next })}>
                         Mark {STATUS_LABEL[next] ?? next}
                       </Button>
                     ))}

@@ -31,6 +31,11 @@ const CUISINE_IMAGE = {
   Seafood: { src: '/media/cuisines/seafood.jpg', alt: 'A fish steak simmering in red curry' },
 } satisfies Record<string, Photo>;
 const cuisineImage = (name: string): Photo | undefined => (CUISINE_IMAGE as Record<string, Photo>)[name];
+/** Two stills per cuisine, alternated by restaurant, so neighbouring cards don't repeat a photo. */
+const restaurantImage = (cuisine: string, id: string): string | undefined => {
+  const base = cuisineImage(cuisine)?.src;
+  return base && Number(id.replace(/D/g, '')) % 2 === 1 ? base.replace('.jpg', '-b.jpg') : base;
+};
 const CUISINES = (cuisinesData as CuisineCategory[]).filter((c) => cuisineImage(c.name));
 
 const COLLECTIONS: { title: string; body: string; params: PublicSearchParams; discover: string; image: string; alt: string }[] = [
@@ -59,11 +64,11 @@ function EditorialHeading({ eyebrow, children, light }: { eyebrow: string; child
 }
 
 function RestaurantCard({ r, to }: { r: PublicRestaurant; to: { to: string; state?: unknown } }) {
-  const img = cuisineImage(r.cuisine);
+  const img = restaurantImage(r.cuisine, r.restaurant_id);
   return (
     <Link {...to} className="group block h-full overflow-hidden rounded-xl border border-line bg-surface transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-[0_16px_32px_-20px_rgba(38,52,43,0.35)]">
       <div className="relative aspect-[4/3] overflow-hidden bg-subtle">
-        {img && <img src={img.src} alt="" loading="lazy" className="size-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]" />}
+        {img && <img src={img} alt="" loading="lazy" className="size-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]" />}
         <span className="absolute left-3 top-3 rounded-full bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-ink">{r.cuisine}</span>
       </div>
       <div className="space-y-1.5 p-4">
@@ -107,7 +112,7 @@ export function Landing() {
   const [cuisine, setCuisine] = useState<string | null>(null);
   const restaurants = usePublicSearch({ city, cuisine: cuisine ?? undefined, sort_by: 'rating', page_size: 12 });
 
-  /** Signed-in visitors go straight to the app; others are asked to sign up and then land there. */
+  /** Ordering pages need an account: guests sign up first and are then taken where they were going. */
   const go = (path: string) => (signedIn ? { to: path } : { to: '/signup', state: { from: path } });
 
   useGSAP(
@@ -123,7 +128,7 @@ export function Landing() {
         .from('[data-hero-search]', { autoAlpha: 0, y: 18, duration: 0.7 }, 0.7)
         .from('[data-hero-cta]', { autoAlpha: 0, y: 10, duration: 0.5, stagger: 0.08 }, 0.85)
         .from('[data-hero-scroll]', { autoAlpha: 0, duration: 0.6 }, 1.2);
-      if (page.current) revealOnScroll(page.current);
+      return page.current ? revealOnScroll(page.current) : undefined;
     },
     { scope: page },
   );
@@ -221,11 +226,7 @@ export function Landing() {
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
                 <span data-hero-cta>
-                  {signedIn ? (
-                    <Link to="/restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink transition-colors hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></Link>
-                  ) : (
-                    <a href="#restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink transition-colors hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></a>
-                  )}
+                  <Link to="/restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink transition-colors hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></Link>
                 </span>
                 <a data-hero-cta href="#how-it-works" className="text-sm font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">Discover how it works</a>
               </div>
@@ -306,7 +307,7 @@ export function Landing() {
                   items={restaurants.data.results}
                   options={RESTAURANT_SLIDER}
                   getKey={(r) => r.restaurant_id}
-                  render={(r) => <RestaurantCard r={r} to={go(`/restaurants/${r.restaurant_id}`)} />}
+                  render={(r) => <RestaurantCard r={r} to={{ to: `/restaurants/${r.restaurant_id}` }} />}
                 />
               )}
             </div>
@@ -347,7 +348,7 @@ export function Landing() {
           <div className="mx-auto max-w-7xl px-5 py-20 md:px-8 md:py-24">
             <EditorialHeading eyebrow="Featured collections">Start with how you'd like to eat.</EditorialHeading>
             <div data-scroll="stagger" className="mt-10 grid gap-4 sm:grid-cols-2">
-              {COLLECTIONS.map((c) => <CollectionCard key={c.title} c={c} href={go(`/restaurants?${c.discover}`)} />)}
+              {COLLECTIONS.map((c) => <CollectionCard key={c.title} c={c} href={{ to: `/restaurants?${c.discover}` }} />)}
             </div>
           </div>
         </section>
@@ -425,11 +426,7 @@ export function Landing() {
               <EditorialHeading eyebrow="Hungry yet?" light>Dinner is one search away.</EditorialHeading>
               <p data-scroll className="mt-4 text-[15px] text-white/85">120 restaurants across six cities, filtered to the way you eat.</p>
               <div data-scroll className="mt-7">
-                {signedIn ? (
-                  <Link to="/restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></Link>
-                ) : (
-                  <a href="#top-search" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: motionAllowed() ? 'smooth' : 'auto' }); }} className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></a>
-                )}
+                <Link to="/restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></Link>
               </div>
             </div>
           </div>

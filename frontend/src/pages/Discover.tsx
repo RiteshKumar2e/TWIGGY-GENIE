@@ -45,7 +45,7 @@ export function Discover() {
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="eyebrow">Discover</p>
-          <h1 className="text-2xl text-ink">Restaurants in {search.data?.city ?? params.get('city') ?? 'your city'}</h1>
+          <h1 className="text-2xl text-ink">{search.data?.city ?? params.get('city') ? `Restaurants in ${search.data?.city ?? params.get('city')}` : 'Restaurants in every city'}</h1>
         </div>
         <form onSubmit={(e) => { e.preventDefault(); set('query', q.trim() || null); }} className="relative w-full md:w-96">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
@@ -99,7 +99,7 @@ export function Discover() {
       {!filtered && featured.data && (
         <Carousel
           title="Top rated near you"
-          subtitle={`Highest-rated restaurants delivering in ${featured.data.city ?? 'your city'}`}
+          subtitle={`Highest-rated restaurants ${featured.data.city ? `delivering in ${featured.data.city}` : 'across all six cities'}`}
           items={featured.data.results}
           options={RESTAURANT_SLIDER}
           getKey={(r) => r.restaurant_id}

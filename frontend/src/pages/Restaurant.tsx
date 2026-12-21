@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Clock, Info, MapPin, Plus, Search, Star } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../lib/api';
@@ -9,6 +9,8 @@ import { allergenLabel, inr } from '../lib/format';
 import { RestaurantCover } from '../components/RestaurantCover';
 import { Badge, Button, ErrorNote, SpiceMeter, Spinner, VegMark } from '../components/ui';
 import { useReveal } from '../animations/hooks/useReveal';
+import { useAuth } from '../store/auth';
+import { usePageTitle } from '../components/RouteMeta';
 
 export function RestaurantPage() {
   const { id = '' } = useParams();
@@ -18,6 +20,14 @@ export function RestaurantPage() {
   const [filter, setFilter] = useState('');
   const [onlyEligible, setOnlyEligible] = useState(true);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string; conflict?: string } | null>(null);
+  const signedIn = Boolean(useAuth((s) => s.token));
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  // A guest who tapped "Add" comes back here after logging in with ?add=<dish>. We ask before adding:
+  // their profile's diet and allergens now apply, so the dish may no longer be right for them.
+  const pendingId = signedIn ? params.get('add') : null;
+  const clearPending = () => setParams((p) => { p.delete('add'); return p; }, { replace: true });
+  usePageTitle(menu.data?.restaurant.name);
 
   const dishes = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -27,6 +37,10 @@ export function RestaurantPage() {
   const listRef = useReveal<HTMLUListElement>([id, dishes.length, onlyEligible, filter]);
 
   const addDish = async (d: MenuDish, replace = false) => {
+    if (!signedIn) {
+      navigate('/login', { state: { from: `/restaurants/${id}?add=${encodeURIComponent(d.dish_id)}`, reason: 'cart' } });
+      return;
+    }
     setNotice(null);
     try {
       await add.mutateAsync({ dish_id: d.dish_id, quantity: 1, replace_cart: replace || undefined });
@@ -41,10 +55,34 @@ export function RestaurantPage() {
   if (menu.error || !menu.data) return <div className="mx-auto max-w-3xl p-6"><ErrorNote>{errorMessage(menu.error)}</ErrorNote></div>;
   const { restaurant: r } = menu.data;
   const qtyInCart = new Map((cart.data?.items ?? []).map((i) => [i.dish_id, i.quantity]));
+  const pending = pendingId ? menu.data.dishes.find((d) => d.dish_id === pendingId) : undefined;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 md:px-6">
       <Link to="/restaurants" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />All restaurants</Link>
+      {!signedIn && (
+        <p className="mb-4 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-ink-soft">
+          You're browsing as a guest. <Link to="/login" state={{ from: `/restaurants/${id}` }} className="font-medium text-brand-deep underline underline-offset-2">Log in</Link> or <Link to="/signup" state={{ from: `/restaurants/${id}` }} className="font-medium text-brand-deep underline underline-offset-2">create an account</Link> to order. Your diet and allergy settings filter this menu once you're signed in.
+        </p>
+      )}
+      {pendingId && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand/30 bg-brand-soft px-4 py-3 text-sm" role="status">
+          {pending?.eligible && menu.data.accepting_orders ? (
+            <>
+              <span className="text-ink">Add <strong>{pending.name}</strong> ({inr(pending.price)}) to your cart?</span>
+              <span className="flex gap-2">
+                <Button size="sm" onClick={() => { clearPending(); void addDish(pending); }}>Add to cart</Button>
+                <Button size="sm" variant="ghost" onClick={clearPending}>Not now</Button>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-ink">{pending ? `${pending.name} doesn't fit your diet or allergy settings, or the restaurant isn't taking orders, so it wasn't added.` : "That dish isn't on this menu any more."}</span>
+              <Button size="sm" variant="ghost" onClick={clearPending}>Dismiss</Button>
+            </>
+          )}
+        </div>
+      )}
       <div className="card overflow-hidden">
         <RestaurantCover cuisine={r.cuisine} name={r.name} size="lg" closed={!r.is_open} />
         <div className="space-y-4 p-5 md:p-6">

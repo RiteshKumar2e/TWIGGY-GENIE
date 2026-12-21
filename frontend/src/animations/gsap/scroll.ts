@@ -8,9 +8,14 @@ gsap.registerPlugin(ScrollTrigger);
  * scroll position continuously, so reading is never fighting the page. Call inside useGSAP so the
  * triggers are reverted with the component.
  */
-export function revealOnScroll(scope: Element, selector = '[data-scroll]') {
+export function revealOnScroll(scope: Element, selector = '[data-scroll]'): (() => void) | undefined {
   const els = gsap.utils.toArray<HTMLElement>(selector, scope);
   if (!motionAllowed()) return;
+  // Carousels mount, images and live data arrive: trigger positions must follow the real layout,
+  // or a reveal could sit below where its content ended up and never fire.
+  let timer = 0;
+  const ro = new ResizeObserver(() => { clearTimeout(timer); timer = window.setTimeout(() => ScrollTrigger.refresh(), 120); });
+  ro.observe(scope);
   for (const el of els) {
     const kind = el.dataset.scroll;
     const from =
@@ -32,6 +37,7 @@ export function revealOnScroll(scope: Element, selector = '[data-scroll]') {
       scrollTrigger: { trigger: el, start: 'top 88%', once: true },
     });
   }
+  return () => { clearTimeout(timer); ro.disconnect(); };
 }
 
 export { ScrollTrigger };

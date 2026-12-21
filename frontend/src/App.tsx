@@ -21,7 +21,7 @@ import { RouteMeta } from './components/RouteMeta';
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
   const loc = useLocation();
-  return token ? <>{children}</> : <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+  return token ? <>{children}</> : <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
 }
 
 export function App() {
@@ -37,6 +37,12 @@ export function App() {
       <Route path="/register" element={<Signup />} />
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/terms" element={<TermsPage />} />
+      {/* Public catalogue: browse restaurants and menus without an account. */}
+      <Route element={<Layout />}>
+        <Route path="/restaurants" element={<Discover />} />
+        <Route path="/restaurants/:id" element={<RestaurantPage />} />
+      </Route>
+      {/* Cart, Genie, checkout, orders and profile: account required (and enforced again by the API). */}
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/dashboard/orders" element={<OrdersPage />} />
@@ -47,8 +53,6 @@ export function App() {
         <Route path="/dashboard/profile" element={<ProfilePage />} />
         <Route path="/genie" element={<GeniePage />} />
         <Route path="/genie/:conversationId" element={<GeniePage />} />
-        <Route path="/restaurants" element={<Discover />} />
-        <Route path="/restaurants/:id" element={<RestaurantPage />} />
         <Route path="/cart" element={<CartPage />} />
         <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/orders" element={<OrdersPage />} />

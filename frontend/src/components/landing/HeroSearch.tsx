@@ -3,16 +3,13 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, MapPin, Search, Star } from 'lucide-react';
 import { CITIES, inr } from '../../lib/format';
 import { usePublicSearch, type PublicSearchParams } from '../../lib/publicCatalog';
-import { useAuth } from '../../store/auth';
 import { Spinner } from '../ui';
 
 /**
- * Location + dish/cuisine/restaurant search wired to the live catalogue. Results show inline, so
- * visitors see real restaurants before being asked to sign in; opening one asks for an account
- * only when needed.
+ * Location + dish/cuisine/restaurant search wired to the live catalogue. Results show inline and
+ * open the public restaurant pages; an account is only needed to order.
  */
 export function HeroSearch() {
-  const signedIn = Boolean(useAuth((s) => s.token));
   const [city, setCity] = useState('Bengaluru');
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState<PublicSearchParams | null>(null);
@@ -23,7 +20,6 @@ export function HeroSearch() {
     setSubmitted({ city, query: query.trim() || undefined, page_size: 5 });
   };
   const discoverHref = `/restaurants?${new URLSearchParams({ city, ...(query.trim() ? { query: query.trim() } : {}) })}`;
-  const open = (path: string) => (signedIn ? { to: path } : { to: '/signup', state: { from: path } });
 
   return (
     <div className="w-full">
@@ -47,7 +43,7 @@ export function HeroSearch() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             maxLength={120}
-            placeholder="Biryani, dosa, Hakka noodles…"
+            placeholder="Dosa, paneer, Hakka noodles…"
             className="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-muted"
           />
         </label>
@@ -68,7 +64,7 @@ export function HeroSearch() {
               <ul className="max-h-[42vh] divide-y divide-line overflow-y-auto">
                 {search.data.results.map((r) => (
                   <li key={r.restaurant_id}>
-                    <Link {...open(`/restaurants/${r.restaurant_id}`)} className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle">
+                    <Link to={`/restaurants/${r.restaurant_id}`} className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle">
                       <div className="min-w-0">
                         <div className="truncate font-medium text-ink">{r.name}</div>
                         <div className="truncate text-xs text-muted">
@@ -85,8 +81,8 @@ export function HeroSearch() {
               </ul>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-bg px-4 py-2.5 text-xs text-muted">
                 <span>{search.data.total_results} restaurants · delivery times estimated from the {search.data.city ?? 'city'} centre</span>
-                <Link {...open(discoverHref)} className="inline-flex items-center gap-1 font-medium text-brand-deep hover:underline">
-                  {signedIn ? 'See all results' : 'Sign up to order'} <ArrowRight className="size-3.5" />
+                <Link to={discoverHref} className="inline-flex items-center gap-1 font-medium text-brand-deep hover:underline">
+                  See all results <ArrowRight className="size-3.5" />
                 </Link>
               </div>
             </>

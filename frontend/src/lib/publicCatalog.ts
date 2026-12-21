@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 
-/** Signed-out catalogue browsing (GET /api/public/restaurants). Same search engine as the app. */
+/**
+ * Catalogue search (GET /api/restaurants). Public: guests get the neutral catalogue, signed-in
+ * customers get results filtered by their own diet and allergies.
+ */
 export interface PublicRestaurant {
   restaurant_id: string;
   name: string;
@@ -26,7 +29,7 @@ export type PublicSearchParams = Partial<Record<'query' | 'city' | 'cuisine' | '
 export function publicSearchPath(p: PublicSearchParams) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '') qs.set(k, String(v));
-  return `/api/public/restaurants?${qs}`;
+  return `/api/restaurants?${qs}`;
 }
 
 export function usePublicSearch(p: PublicSearchParams | null) {

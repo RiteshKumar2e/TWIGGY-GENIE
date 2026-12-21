@@ -44,7 +44,10 @@ interface TraceEntry {
 
 const HISTORY_ROWS = 16;
 
-const mcpUrl = () => env.INTERNAL_MCP_URL ?? `http://127.0.0.1:${env.PORT}/mcp`;
+// On Vercel there is no loopback server, so Genie calls this deployment's public production domain.
+const mcpUrl = () =>
+  env.INTERNAL_MCP_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}/mcp` : `http://127.0.0.1:${env.PORT}/mcp`);
 
 /** Genie talks to Twiggy exclusively through the MCP server, with the user's own bearer token. */
 async function connectMcp(accessToken: string): Promise<Client> {

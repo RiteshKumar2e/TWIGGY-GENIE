@@ -4,7 +4,7 @@ import { parse } from '../middleware/validate.js';
 import { currentUser, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { searchRestaurants, getMenu } from '../services/catalog.service.js';
 import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
-import { acknowledgeHighValueOrder, cancelOrder, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
+import { acknowledgeHighValueOrder, advanceDueOrders, cancelOrder, lazySimulator, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
@@ -102,6 +102,7 @@ export function commerceRouter(): Router {
     const tick = async () => {
       if (closed) return;
       try {
+        if (lazySimulator) await advanceDueOrders(undefined, [orderId]);
         const events = await listEventsSince(userId, orderId, since);
         for (const e of events) {
           since = Math.max(since, e.createdAt);

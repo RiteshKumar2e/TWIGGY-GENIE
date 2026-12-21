@@ -223,7 +223,14 @@ export async function placeOrder(userId: string, input: { confirmationId: string
 // track_order / list / cancel
 // ---------------------------------------------------------------------------
 
+/**
+ * Serverless hosts (Vercel) have no long-running process for the interval simulator in index.ts,
+ * so orders are advanced on demand whenever they are read. transition() is compare-and-set, so this is race-safe.
+ */
+export const lazySimulator = env.SIMULATOR_ENABLED && Boolean(process.env.VERCEL);
+
 export async function getOrderForUser(userId: string, orderId?: string) {
+  if (lazySimulator && orderId) await advanceDueOrders(undefined, [orderId]);
   const order = orderId
     ? await db.select().from(schema.orders).where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get()
     : await db.select().from(schema.orders).where(eq(schema.orders.userId, userId)).orderBy(desc(schema.orders.createdAt), desc(schema.orders.id)).limit(1).get();

@@ -55,6 +55,7 @@ export const profileJson = (p: Awaited<ReturnType<typeof getProfile>>) => ({
   user_id: p.userId,
   email: p.email,
   kind: p.kind,
+  role: p.role,
   name: p.displayName,
   city: p.city,
   delivery_address: p.deliveryAddress,
@@ -79,7 +80,7 @@ export function authRouter(): Router {
 
   r.post('/auth/login', authLimiter, async (req, res) => {
     const b = parse(LoginBody, req.body);
-    const out = await login(b.email, b.password);
+    const out = await login(b.email, b.password, 'customer');
     res.json({ token: out.token, expires_at: out.expiresAt, profile: profileJson(await getProfile(out.userId)) });
   });
 

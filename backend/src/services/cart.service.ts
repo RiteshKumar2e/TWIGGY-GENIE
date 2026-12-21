@@ -22,7 +22,7 @@ import {
 import { restaurantCard } from './catalog.service.js';
 
 export interface CartIssue {
-  code: 'RESTAURANT_CLOSED' | 'RESTAURANT_NOT_DELIVERABLE' | 'ALLERGEN_VIOLATION' | 'ALLERGEN_INFO_MISSING' | 'DIET_VIOLATION' | 'BUDGET_EXCEEDED' | 'QUANTITY_LIMIT';
+  code: 'RESTAURANT_CLOSED' | 'DISH_UNAVAILABLE' | 'RESTAURANT_NOT_DELIVERABLE' | 'ALLERGEN_VIOLATION' | 'ALLERGEN_INFO_MISSING' | 'DIET_VIOLATION' | 'BUDGET_EXCEEDED' | 'QUANTITY_LIMIT';
   message: string;
   dish_id?: string;
 }
@@ -126,6 +126,9 @@ function buildView(
   const outLines: CartLine[] = lines.map(({ dish, quantity }) => {
     const v = checkDish(dishFacts(dish), policy);
     v.forEach((x) => issues.push({ code: x.code, message: x.message, dish_id: dish.id }));
+    if (!dish.isActive) {
+      issues.push({ code: 'DISH_UNAVAILABLE', message: `${dish.name} is no longer available.`, dish_id: dish.id });
+    }
     if (quantity > env.MAX_ITEM_QUANTITY) {
       issues.push({ code: 'QUANTITY_LIMIT', message: `Maximum ${env.MAX_ITEM_QUANTITY} of one dish per order.`, dish_id: dish.id });
     }
@@ -140,8 +143,8 @@ function buildView(
       spice_level: dish.spiceLevel,
       allergens: parseJsonArray(dish.allergensJson),
       prep_minutes: dish.prepMinutes,
-      ok: v.length === 0,
-      issues: v.map((x) => x.message),
+      ok: v.length === 0 && dish.isActive,
+      issues: [...v.map((x) => x.message), ...(!dish.isActive ? [`${dish.name} is no longer available.`] : [])],
     };
   });
   const subtotal = outLines.reduce((s, l) => s + l.line_total, 0);
@@ -231,6 +234,7 @@ export async function addToCart(userId: string, input: AddToCartInput) {
   const newQty = mode === 'add' ? baseQty + input.quantity : input.quantity;
 
   if (newQty > 0) {
+    if (!dish.isActive) throw new AppError('DISH_UNAVAILABLE', `${dish.name} is no longer available.`);
     const a = availability(restaurant);
     if (!a.open) throw new AppError('RESTAURANT_CLOSED', a.reason ?? 'Restaurant closed.');
     const d = deliverable(restaurant, ctx.profile);
@@ -256,23 +260,9 @@ export async function addToCart(userId: string, input: AddToCartInput) {
   }
 
   const now = Date.now();
-  const writes = [];
-  if (clearing) writes.push(db.delete(schema.cartItems).where(eq(schema.cartItems.cartId, cart.id)));
-  if (newQty > 0) {
-    writes.push(
-      db
-        .insert(schema.cartItems)
-        .values({ id: newId('ci'), cartId: cart.id, dishId: dish.id, quantity: newQty })
-        .onConflictDoUpdate({ target: [schema.cartItems.cartId, schema.cartItems.dishId], set: { quantity: newQty } }),
-    );
-  } else {
-    writes.push(db.delete(schema.cartItems).where(and(eq(schema.cartItems.cartId, cart.id), eq(schema.cartItems.dishId, dish.id))));
-  }
   const remainingAfter = clearing ? (newQty > 0 ? 1 : 0) : state.lines.filter((l) => l.dish.id !== dish.id).length + (newQty > 0 ? 1 : 0);
-  writes.push(
-    db
-      .update(schema.carts)
-      .set({
+  await db.transaction(async (tx) => {
+    const changed = await tx.update(schema.carts).set({
         version: sql`${schema.carts.version} + 1`,
         restaurantId: remainingAfter > 0 ? dish.restaurantId : null,
         dietOverride: nextCart.dietOverride,
@@ -280,10 +270,24 @@ export async function addToCart(userId: string, input: AddToCartInput) {
         maxTotal: nextCart.maxTotal,
         updatedAt: now,
       })
-      .where(and(eq(schema.carts.id, cart.id), eq(schema.carts.userId, userId))),
-  );
-  const [first, ...rest] = writes;
-  await db.batch([first!, ...rest]);
+      .where(and(
+        eq(schema.carts.id, cart.id),
+        eq(schema.carts.userId, userId),
+        eq(schema.carts.version, cart.version),
+      ));
+    if (changed.rowsAffected !== 1) {
+      throw new AppError('CART_CHANGED', 'Your cart changed during this update. Refresh it and try again.');
+    }
+    if (clearing) await tx.delete(schema.cartItems).where(eq(schema.cartItems.cartId, cart.id));
+    if (newQty > 0) {
+      await tx.insert(schema.cartItems)
+        .values({ id: newId('ci'), cartId: cart.id, dishId: dish.id, quantity: newQty })
+        .onConflictDoUpdate({ target: [schema.cartItems.cartId, schema.cartItems.dishId], set: { quantity: newQty } });
+    } else {
+      await tx.delete(schema.cartItems)
+        .where(and(eq(schema.cartItems.cartId, cart.id), eq(schema.cartItems.dishId, dish.id)));
+    }
+  });
 
   const view = await viewCart(userId);
   return {
@@ -299,12 +303,14 @@ export async function addToCart(userId: string, input: AddToCartInput) {
 /** Empties the cart and resets request-scoped restrictions. */
 export async function clearCart(userId: string): Promise<CartView> {
   const cart = await getOrCreateCart(userId);
-  await db.batch([
-    db.delete(schema.cartItems).where(eq(schema.cartItems.cartId, cart.id)),
-    db
-      .update(schema.carts)
+  await db.transaction(async (tx) => {
+    const changed = await tx.update(schema.carts)
       .set({ version: sql`${schema.carts.version} + 1`, restaurantId: null, maxTotal: null, dietOverride: null, extraAllergensJson: '[]', updatedAt: Date.now() })
-      .where(eq(schema.carts.id, cart.id)),
-  ]);
+      .where(and(eq(schema.carts.id, cart.id), eq(schema.carts.userId, userId), eq(schema.carts.version, cart.version)));
+    if (changed.rowsAffected !== 1) {
+      throw new AppError('CART_CHANGED', 'Your cart changed while clearing it. Refresh and try again.');
+    }
+    await tx.delete(schema.cartItems).where(eq(schema.cartItems.cartId, cart.id));
+  });
   return viewCart(userId);
 }

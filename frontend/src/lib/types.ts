@@ -5,6 +5,7 @@ export interface Profile {
   user_id: string;
   email: string | null;
   kind: 'standard' | 'eval' | 'demo';
+  role?: 'customer' | 'admin' | 'superadmin';
   name: string | null;
   city: string | null;
   delivery_address: string | null;

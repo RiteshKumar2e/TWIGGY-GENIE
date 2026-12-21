@@ -15,6 +15,13 @@
       "when": 1797836220883,
       "tag": "0001_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797850413297,
+      "tag": "0002_yellow_inertia",
+      "breakpoints": true
     }
   ]
 }

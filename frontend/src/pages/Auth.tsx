@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check } from 'lucide-react';
 import { ApiError, api, errorMessage } from '../lib/api';
 import { useAuth } from '../store/auth';
+import { useAdminAuth } from '../store/admin';
 import { AuthSplitLayout } from '../components/AuthSplitLayout';
 import { PasswordInput } from '../components/PasswordInput';
 import { Button, ErrorNote } from '../components/ui';
@@ -13,14 +14,23 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function useFinish() {
   const setToken = useAuth((s) => s.setToken);
+  const setAdminToken = useAdminAuth((s) => s.setToken);
   const qc = useQueryClient();
   const nav = useNavigate();
   const loc = useLocation() as { state?: { from?: string } };
-  return (token: string, profile: Profile, fallback = '/genie') => {
+  return (token: string, profile: Profile, fallback = '/dashboard') => {
     qc.clear();
+    if (profile.role === 'admin' || profile.role === 'superadmin') {
+      setToken(null);
+      setAdminToken(token);
+      nav('/admin', { replace: true });
+      return;
+    }
+    setAdminToken(null);
     setToken(token);
     qc.setQueryData(['profile'], profile);
-    nav(loc.state?.from ?? fallback, { replace: true });
+    const dest = loc.state?.from && !loc.state.from.startsWith('/admin') ? loc.state.from : fallback;
+    nav(dest, { replace: true });
   };
 }
 

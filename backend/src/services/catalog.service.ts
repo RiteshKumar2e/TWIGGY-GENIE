@@ -140,7 +140,7 @@ async function searchWithContext({ profile, deliveryPoint }: CatalogContext, f: 
   const tokens = queryTokens(f.query);
   const cuisine = f.cuisine?.trim().toLowerCase();
 
-  const conds = [];
+  const conds = [eq(schema.restaurants.isActive, true)];
   if (city) conds.push(eq(schema.restaurants.city, city));
   if (!f.includeClosed) conds.push(eq(schema.restaurants.isOpen, true));
   const rs = await db.select().from(schema.restaurants).where(conds.length ? and(...conds) : undefined).all();
@@ -153,7 +153,8 @@ async function searchWithContext({ profile, deliveryPoint }: CatalogContext, f: 
   );
   if (candidates.length === 0) return emptySearch(city, policy);
 
-  const ds = await db.select().from(schema.dishes).where(inArray(schema.dishes.restaurantId, candidates.map((r) => r.id))).all();
+  const ds = await db.select().from(schema.dishes)
+    .where(and(inArray(schema.dishes.restaurantId, candidates.map((r) => r.id)), eq(schema.dishes.isActive, true))).all();
   const byRestaurant = new Map<string, DishRow[]>();
   for (const d of ds) byRestaurant.set(d.restaurantId, [...(byRestaurant.get(d.restaurantId) ?? []), d]);
 
@@ -261,7 +262,8 @@ export async function getMenu(
   if (!r) throw new AppError('NOT_FOUND', `Restaurant ${restaurantId} not found.`);
   const { profile, deliveryPoint } = userId ? await loadUserContext(userId) : guestContext(r.city);
   const policy = policyFor(profile, null, { diet: opts.diet, avoidAllergens: opts.avoidAllergens });
-  const ds = await db.select().from(schema.dishes).where(eq(schema.dishes.restaurantId, r.id)).all();
+  const ds = await db.select().from(schema.dishes)
+    .where(and(eq(schema.dishes.restaurantId, r.id), eq(schema.dishes.isActive, true))).all();
   const tokens = queryTokens(opts.query);
   const dishes = ds
     .filter((d) => matchesTokens(d, r, tokens))

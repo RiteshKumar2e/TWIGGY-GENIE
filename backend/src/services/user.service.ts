@@ -12,12 +12,14 @@ import { env } from '../config/env.js';
 export interface AuthUser {
   id: string;
   kind: 'standard' | 'eval' | 'demo';
+  role: 'customer' | 'admin' | 'superadmin';
 }
 
 export interface ProfileView {
   userId: string;
   email: string | null;
   kind: 'standard' | 'eval' | 'demo';
+  role: 'customer' | 'admin' | 'superadmin';
   displayName: string | null;
   city: string | null;
   deliveryAddress: string | null;
@@ -40,15 +42,27 @@ export interface ProfileInput {
 }
 
 /** Resolves the caller from a bearer token. Identity never comes from request bodies. */
-export async function authenticate(token: string): Promise<AuthUser> {
+export async function authenticate(token: string, audience: 'customer' | 'admin' = 'customer'): Promise<AuthUser> {
   const claims = verifyAccessToken(token);
   const row = await db
-    .select({ id: schema.users.id, tokenVersion: schema.users.tokenVersion, kind: schema.users.kind })
+    .select({
+      id: schema.users.id,
+      tokenVersion: schema.users.tokenVersion,
+      kind: schema.users.kind,
+      role: schema.users.role,
+      accountStatus: schema.users.accountStatus,
+    })
     .from(schema.users)
     .where(eq(schema.users.id, claims.sub))
     .get();
   if (!row || row.tokenVersion !== claims.tv) throw new AppError('UNAUTHENTICATED', 'Session is no longer valid.');
-  return { id: row.id, kind: row.kind };
+  const isAudienceMatch = audience === 'admin'
+    ? row.role === 'admin' || row.role === 'superadmin'
+    : row.role === 'customer';
+  if (!isAudienceMatch || row.accountStatus !== 'active') {
+    throw new AppError('FORBIDDEN', audience === 'admin' ? 'Administrator access required.' : 'Customer access required.');
+  }
+  return { id: row.id, kind: row.kind, role: row.role };
 }
 
 async function createUserWithProfile(
@@ -92,12 +106,16 @@ export async function signup(input: { email: string; password: string } & Profil
   return { ...signAccessToken({ sub: id, tv: 0, kind: 'standard' }), userId: id };
 }
 
-export async function login(emailRaw: string, password: string) {
+export async function login(emailRaw: string, password: string, audience: 'customer' | 'admin' = 'customer') {
   const email = emailRaw.trim().toLowerCase();
   const row = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
   const ok = await verifyPassword(password, row?.passwordHash ?? DUMMY_HASH);
   if (!row || !row.passwordHash || !ok) throw new AppError('UNAUTHENTICATED', 'Invalid email or password.');
   if (row.accountStatus === 'suspended') throw new AppError('FORBIDDEN', 'This account has been suspended.');
+  const isAudienceMatch = audience === 'admin'
+    ? row.role === 'admin' || row.role === 'superadmin'
+    : row.role === 'customer';
+  if (!isAudienceMatch) throw new AppError('UNAUTHENTICATED', 'Invalid email or password.');
   return { ...signAccessToken({ sub: row.id, tv: row.tokenVersion, kind: row.kind }), userId: row.id };
 }
 
@@ -145,6 +163,7 @@ export async function getProfile(userId: string): Promise<ProfileView> {
       userId: schema.users.id,
       email: schema.users.email,
       kind: schema.users.kind,
+      role: schema.users.role,
       displayName: schema.userProfiles.displayName,
       city: schema.userProfiles.city,
       deliveryAddress: schema.userProfiles.deliveryAddress,

@@ -15,6 +15,7 @@ export const ERROR_STATUS = {
   RATE_LIMITED: 429,
   // Commerce / guardrail errors are 422: the request is well-formed but violates a rule.
   RESTAURANT_CLOSED: 422,
+  DISH_UNAVAILABLE: 422,
   RESTAURANT_NOT_DELIVERABLE: 422,
   CART_EMPTY: 422,
   CART_RESTAURANT_CONFLICT: 409,

@@ -54,7 +54,7 @@ function assertCartOrderable(view: CartView): void {
   if (view.items.length === 0) throw new AppError('CART_EMPTY', 'Your cart is empty.');
   if (view.valid) return;
   // Report the most important issue first: safety, then availability, then budget.
-  const order = ['ALLERGEN_VIOLATION', 'ALLERGEN_INFO_MISSING', 'DIET_VIOLATION', 'RESTAURANT_CLOSED', 'RESTAURANT_NOT_DELIVERABLE', 'BUDGET_EXCEEDED', 'QUANTITY_LIMIT'] as const;
+  const order = ['ALLERGEN_VIOLATION', 'ALLERGEN_INFO_MISSING', 'DIET_VIOLATION', 'DISH_UNAVAILABLE', 'RESTAURANT_CLOSED', 'RESTAURANT_NOT_DELIVERABLE', 'BUDGET_EXCEEDED', 'QUANTITY_LIMIT'] as const;
   const top = order.find((c) => view.issues.some((i) => i.code === c)) ?? 'VALIDATION_ERROR';
   throw new AppError(top, view.issues.map((i) => i.message).join(' '), { issues: view.issues });
 }

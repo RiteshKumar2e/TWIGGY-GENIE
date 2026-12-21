@@ -9,6 +9,8 @@ export const ERROR_STATUS = {
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
+  /** Admin tried an order status change the lifecycle doesn't allow. */
+  INVALID_TRANSITION: 409,
   EMAIL_TAKEN: 409,
   RATE_LIMITED: 429,
   // Commerce / guardrail errors are 422: the request is well-formed but violates a rule.

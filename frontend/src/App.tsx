@@ -14,7 +14,7 @@ import { OrdersPage } from './pages/Orders';
 import { ProfilePage } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
 import { DashboardPage } from './pages/Dashboard';
-import { AdminLogin, AdminLayout, RequireAdmin, AdminDashboard, AdminUsers, AdminRestaurants, AdminDishes, AdminOrders, AdminActivity } from './pages/Admin';
+import { AdminLogin, AdminLayout, RequireAdmin, AdminDashboard, AdminAnalytics, AdminUsers, AdminRestaurants, AdminDishes, AdminOrders, AdminActivity, AdminSettings } from './pages/Admin';
 import { PrivacyPage, TermsPage } from './pages/Legal';
 import { RouteMeta } from './components/RouteMeta';
 
@@ -67,8 +67,8 @@ export function App() {
         <Route path="dishes" element={<AdminDishes />} />
         <Route path="orders" element={<AdminOrders />} />
         <Route path="activity" element={<AdminActivity />} />
-        <Route path="analytics" element={<AdminDashboard />} />
-        <Route path="settings" element={<AdminActivity />} />
+        <Route path="analytics" element={<AdminAnalytics />} />
+        <Route path="settings" element={<AdminSettings />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

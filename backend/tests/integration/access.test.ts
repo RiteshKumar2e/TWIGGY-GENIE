@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { api, bearer, evalUser, hasDb } from './helpers.js';
+import { env } from '../../src/config/env.js';
 
 /**
  * Access policy: the catalogue (search, menus) is public; carts, previews, orders, profile and
@@ -66,5 +67,24 @@ describe.skipIf(!hasDb)('access policy', () => {
     expect((await api().post(`/api/orders/${id}/cancel`).set(bearer(b))).status).toBe(404);
     // B's confirmation cannot be replayed against A's preview either.
     expect((await api().post('/api/orders').set(bearer(b)).send({ confirmation_id: p.body.confirmation_id })).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe.skipIf(!hasDb)('demo login', () => {
+  it('only ever yields the demo customer, ignores the request body, and never admin access', async () => {
+    const r = await api().post('/api/auth/demo').send({ email: 'someone@example.com', role: 'admin' });
+    if (!env.DEMO_LOGIN_ENABLED) {
+      expect(r.status).toBe(404);
+      return;
+    }
+    if (r.status === 503) return; // enabled but not seeded on this database
+    expect(r.status).toBe(200);
+    expect(r.body.profile.kind).toBe('demo');
+    expect(r.body.profile.email).toBe(env.DEMO_CUSTOMER_EMAIL.toLowerCase());
+    expect((await api().get('/api/admin/users').set(bearer(r.body.token))).status).toBe(403);
+    // Shared account: one session logging out must not end another.
+    const other = await api().post('/api/auth/demo');
+    expect((await api().post('/api/auth/logout').set(bearer(r.body.token))).status).toBe(204);
+    expect((await api().get('/api/me').set(bearer(other.body.token))).status).toBe(200);
   });
 });

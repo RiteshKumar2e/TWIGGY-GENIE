@@ -481,6 +481,41 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 
 No shared hardcoded credentials are committed to this repository. To explore or judge the app safely:
 
+### Hackathon Demo Access
+
+On `/login`, press **Explore Demo Account**. You are signed in as a ready-made demo customer and land on the dashboard. Nothing to type, no registration.
+
+| | Demo customer |
+|---|---|
+| Account | `demo.customer@twiggy-genie.demo` (configurable via `DEMO_CUSTOMER_EMAIL`) |
+| Profile | Demo Customer · Bengaluru · vegetarian · avoids peanut · ₹600 budget · non-personal demo address |
+| History | Two real starter orders, placed through the normal preview → confirmation flow |
+| Can do | Browse, search, menus, cart, Genie, order preview, confirm and place orders, tracking, cancel |
+| Cannot do | Anything administrative (role is fixed to `customer`; admin APIs return 403) |
+
+How it stays secure:
+
+- The button sends **no credentials**. `POST /api/auth/demo` issues an ordinary signed session for the one seeded account of kind `demo` with role `customer`, and refuses anything else. Request bodies are ignored, so a browser cannot ask for another account or a role.
+- The demo session follows exactly the same rules as any customer: ownership checks, diet and allergen guardrails, single-use confirmation IDs bound to the reviewed cart, and the ₹2,000 second confirmation.
+- Demo login is **off unless `DEMO_LOGIN_ENABLED=true`** and shares the auth rate limit (20 attempts per minute per IP).
+- The account is shared, so logging out only ends your own session; it does not sign other judges out.
+- Every signed-in page shows a "Demo account" notice. Demo orders belong to a user of kind `demo`, so they are easy to tell apart from real customers' orders.
+
+Bootstrap (server side, once):
+
+```bash
+cd backend
+# in backend/.env
+#   DEMO_LOGIN_ENABLED=true
+#   DEMO_CUSTOMER_PASSWORD=<optional, 12+ chars, only if the account should also work in the login form>
+npm run db:seed-demo                  # creates or refreshes the account, profile and starter orders
+npm run db:seed-demo -- --reset-orders # resets its order history between judging rounds
+```
+
+If `DEMO_CUSTOMER_PASSWORD` is not set, the seed generates a random one, stores only its bcrypt hash, and prints it once in the setup output. The one-click button never needs it. Re-running the seed resets the profile to the reference values above, so changes made by earlier visitors don't carry over.
+
+### Other ways in
+
 - **Customer account** — Register any account at `/register` (single-page signup; dietary preferences, allergies, and delivery address can be configured afterward in `/profile`).
 - **Isolated evaluator / MCP session** — Provision a fresh, fully isolated user with exact diet, allergen, city, and budget rules via `POST /api/eval/token`. Every call returns a real bearer token scoped only to that user's cart, confirmations, and orders.
 - **Admin console** — Access `/admin/login` using the credentials supplied to `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` when running `npm run admin:bootstrap`.

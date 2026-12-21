@@ -1,7 +1,11 @@
 <div align="center">
 
 <a href="#overview">
-  <img src="./frontend/public/brand/logo-light.svg" alt="Twiggy Genie" width="230" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./frontend/public/brand/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./frontend/public/brand/logo-light.svg" />
+    <img src="./frontend/public/brand/logo-dark.svg" alt="Twiggy Genie" width="230" />
+  </picture>
 </a>
 
 ### Discover food that fits your taste.

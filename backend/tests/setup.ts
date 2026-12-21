@@ -12,3 +12,6 @@ process.env.JWT_SECRET ||= 'unit-test-secret-unit-test-secret-0123456789';
 process.env.SIMULATOR_ENABLED = 'false';
 process.env.LOG_LEVEL ??= 'warn';
 process.env.NODE_ENV = 'test';
+// Bootstrap credentials are only used by scripts/bootstrap-admin.ts, never by tests.
+delete process.env.ADMIN_BOOTSTRAP_PASSWORD;
+delete process.env.ADMIN_BOOTSTRAP_EMAIL;

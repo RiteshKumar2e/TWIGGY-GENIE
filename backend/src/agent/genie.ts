@@ -130,8 +130,9 @@ export async function runGenieTurn(params: {
   try {
     const finish = async (content: string, modelMessages?: unknown) => {
       usage.latency_ms = Date.now() - started;
-      const row = await appendMessage(conversationId, { role: 'assistant', content, modelMessages, toolTrace: trace, preview });
+      // State first: if the message insert fails, a preview the user already saw must still be approvable.
       await saveState(userId, conversationId, state, isFirstTurn ? titleFrom(text) : undefined);
+      const row = await appendMessage(conversationId, { role: 'assistant', content, modelMessages, toolTrace: trace, preview });
       emit({ type: 'done', message: messageJson(row), usage });
     };
 

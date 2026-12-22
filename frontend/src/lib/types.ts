@@ -110,13 +110,72 @@ export interface Cart {
   subtotal: number;
   delivery_fee: number;
   platform_fee: number;
+  /** Whole rupees; 0 unless the server is configured to charge tax. */
+  tax?: number;
+  tax_rate_percent?: number;
   total: number;
+  total_paise?: number;
+  /** Server-computed charges with plain explanations, in display order. */
+  price_lines?: PriceLine[];
   eta: { etaMinutes: number | null; prepMinutes: number | null; travelMinutes: number | null; distanceKm: number | null; basis: string; note?: string } | null;
   restrictions: { diet: Diet; allergens: string[]; budget_limit: number | null; budget_source: string | null };
   high_value: boolean;
   valid: boolean;
   issues: Array<{ code: string; message: string; dish_id?: string }>;
-  delivery: { city: string | null; address: string | null; point: string | null };
+  delivery: { city: string | null; address: string | null; point: string | null; address_id?: string | null };
+}
+
+export interface PriceLine {
+  code: 'ITEMS' | 'DELIVERY_FEE' | 'PLATFORM_FEE' | 'TAX';
+  label: string;
+  amount: number;
+  explanation: string;
+}
+
+export type PaymentMethod = 'upi_demo' | 'card_demo' | 'cod_demo';
+export type PaymentStatus = 'SIMULATED_SUCCESS' | 'PAYMENT_DUE' | 'REFUNDED_SIMULATION' | 'CANCELLED';
+
+export interface Payment {
+  payment_id: string;
+  method: PaymentMethod;
+  method_label: string;
+  status: PaymentStatus;
+  status_message: string;
+  amount_paise: number;
+  amount: number;
+  currency: string;
+  simulated: boolean;
+  channel: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AddressLabel = 'home' | 'work' | 'other';
+
+export interface SavedAddress {
+  address_id: string;
+  label: AddressLabel;
+  recipient_name: string;
+  phone: string | null;
+  address_line: string;
+  city: string;
+  lat: number | null;
+  lng: number | null;
+  pinned: boolean;
+  instructions: string | null;
+  selected: boolean;
+  updated_at: string;
+}
+
+export interface AddressBook {
+  addresses: SavedAddress[];
+  selected_address_id: string | null;
+  profile_address: { city: string | null; address_line: string | null; recipient_name: string | null } | null;
+}
+
+export interface CheckoutResult {
+  replayed: boolean;
+  order: Order;
 }
 
 export interface PreviewResponse {
@@ -143,11 +202,15 @@ export interface Order {
   subtotal: number;
   delivery_fee: number;
   platform_fee: number;
+  tax?: number;
   total: number;
   eta_minutes: number | null;
   estimated_delivery_at: string | null;
   delivery_city: string | null;
   delivery_address: string | null;
+  delivery_details?: { label: AddressLabel | null; recipient_name: string | null; phone: string | null; instructions: string | null } | null;
+  /** Demo payment record; null for orders placed before payments were recorded. */
+  payment?: Payment | null;
   diet_applied: Diet;
   allergens_applied: string[];
   cancellable: boolean;
@@ -162,6 +225,7 @@ export interface OrderSummary {
   placed_at: string;
   restaurant: { id: string; name: string };
   items?: Array<{ name: string; quantity: number }>;
+  payment?: { method: PaymentMethod; status: PaymentStatus } | null;
 }
 
 export interface ReorderResult {

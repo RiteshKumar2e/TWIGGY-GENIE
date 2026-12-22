@@ -6,6 +6,7 @@ import { api, errorMessage } from '../lib/api';
 import { qk } from '../lib/queries';
 import type { OrderSummary } from '../lib/types';
 import { dateTime, inr, STATUS_LABEL } from '../lib/format';
+import { METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE } from '../lib/payments';
 import { PageHeader } from '../components/DashboardShell';
 import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui';
 
@@ -165,6 +166,12 @@ export function OrdersPage() {
                   </div>
                   <Badge tone={tone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
                 </div>
+                {o.items && o.items.length > 0 && <div className="mt-1 truncate text-xs text-ink-soft">{itemLine(o.items)}</div>}
+                {o.payment && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                    {METHOD_LABEL[o.payment.method]}<Badge tone={PAYMENT_STATUS_TONE[o.payment.status]}>{PAYMENT_STATUS_LABEL[o.payment.status]}</Badge>
+                  </div>
+                )}
                 <div className="mt-2 flex items-center justify-between">
                   <span className="font-mono text-xs text-muted">{o.order_id.slice(-10)}</span>
                   <span className="text-sm font-medium tabular-nums text-ink">{inr(o.total)}</span>
@@ -186,13 +193,14 @@ export function OrdersPage() {
           </div>
           {/* Desktop table */}
           <div className="hidden overflow-x-auto sm:block">
-            <table className="w-full min-w-[680px] text-left text-sm">
+            <table className="w-full min-w-[820px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>
                   <th className="px-5 py-3">Order ID</th>
                   <th className="px-4 py-3">Restaurant</th>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3 text-right">Total</th>
+                  <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -203,10 +211,21 @@ export function OrdersPage() {
                     <td className="px-5 py-3.5 font-mono text-xs text-muted">
                       {o.order_id.slice(-10)}
                     </td>
-                    <td className="px-4 py-3.5 font-medium text-ink">{o.restaurant.name}</td>
+                    <td className="px-4 py-3.5">
+                      <div className="font-medium text-ink">{o.restaurant.name}</div>
+                      {o.items && o.items.length > 0 && <div className="max-w-[240px] truncate text-xs text-muted">{itemLine(o.items)}</div>}
+                    </td>
                     <td className="px-4 py-3.5 text-xs text-muted">{dateTime(o.placed_at)}</td>
                     <td className="px-4 py-3.5 text-right font-medium tabular-nums text-ink">
                       {inr(o.total)}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      {o.payment ? (
+                        <div className="space-y-1">
+                          <div className="text-ink-soft">{METHOD_LABEL[o.payment.method]}</div>
+                          <Badge tone={PAYMENT_STATUS_TONE[o.payment.status]}>{PAYMENT_STATUS_LABEL[o.payment.status]}</Badge>
+                        </div>
+                      ) : <span className="text-muted">Not recorded</span>}
                     </td>
                     <td className="px-4 py-3.5">
                       <Badge tone={tone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
@@ -250,3 +269,5 @@ export function OrdersPage() {
     </div>
   );
 }
+
+const itemLine = (items: Array<{ name: string; quantity: number }>) => items.map((i) => `${i.quantity} × ${i.name}`).join(', ');

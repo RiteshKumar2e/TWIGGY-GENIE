@@ -12,6 +12,7 @@ import { GeniePage } from './pages/Genie';
 import { CartPage } from './pages/Cart';
 import { CheckoutPage } from './pages/Checkout';
 import { OrderPage } from './pages/Order';
+import { OrderConfirmedPage } from './pages/OrderConfirmed';
 import { TrackOrderPage } from './pages/TrackOrder';
 import { TrackHubPage } from './pages/TrackHub';
 import { FavouritesPage } from './pages/Favourites';
@@ -126,6 +127,7 @@ export function App() {
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/orders/:id" element={<OrderPage />} />
           <Route path="/orders/:id/track" element={<TrackOrderPage />} />
+          <Route path="/orders/:id/confirmed" element={<OrderConfirmedPage />} />
           <Route path="/track" element={<TrackHubPage />} />
           <Route path="/favourites" element={<FavouritesPage />} />
           <Route path="/group-order" element={<GroupHubPage />} />

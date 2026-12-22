@@ -1,10 +1,11 @@
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Map as MapIcon, MapPin, Radio } from 'lucide-react';
-import { api, errorMessage } from '../lib/api';
+import { ArrowLeft, Clock, Map as MapIcon, MapPin, Radio, RotateCcw } from 'lucide-react';
+import { api, ApiError, errorMessage } from '../lib/api';
+import { ADDRESS_LABEL, METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE } from '../lib/payments';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import { qk } from '../lib/queries';
-import type { Order } from '../lib/types';
+import type { Order, ReorderResult } from '../lib/types';
 import { allergenLabel, dateTime, DIET_LABEL, inr, STATUS_LABEL, time } from '../lib/format';
 import { OrderTimeline } from '../components/OrderTimeline';
 import { Badge, Button, ErrorNote, Spinner, VegMark } from '../components/ui';
@@ -18,6 +19,25 @@ export function OrderPage() {
   const { id = '' } = useParams();
   const qc = useQueryClient();
   const { order, live } = useLiveOrder(id);
+
+  const nav = useNavigate();
+  // Reorder adds each dish back through add_to_cart, so today's prices, stock and safety rules apply.
+  const reorder = useMutation({
+    mutationFn: async () => {
+      try {
+        return await api<ReorderResult>(`/api/orders/${id}/reorder`, { method: 'POST', json: {} });
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'CART_RESTAURANT_CONFLICT' && window.confirm('Your cart has dishes from another restaurant. Replace them with this order?')) {
+          return api<ReorderResult>(`/api/orders/${id}/reorder`, { method: 'POST', json: { replace_cart: true } });
+        }
+        throw e;
+      }
+    },
+    onSuccess: (r) => {
+      qc.setQueryData(qk.cart, r.cart);
+      nav('/cart');
+    },
+  });
 
   const cancel = useMutation({
     mutationFn: () => api<Order>(`/api/orders/${id}/cancel`, { method: 'POST', json: {} }),
@@ -70,6 +90,12 @@ export function OrderPage() {
             </div>
           )}
           <OrderTimeline status={o.status} events={o.events} />
+          {(o.status === 'DELIVERED' || o.status === 'CANCELLED') && (
+            <div className="border-t border-line pt-4">
+              <Button variant="secondary" className="w-full" loading={reorder.isPending} onClick={() => reorder.mutate()}><RotateCcw className="size-4" />Reorder</Button>
+              {reorder.error && <div className="mt-2"><ErrorNote>{errorMessage(reorder.error)}</ErrorNote></div>}
+            </div>
+          )}
           {o.cancellable && (
             <div className="border-t border-line pt-4">
               <Button variant="danger" className="w-full" loading={cancel.isPending} onClick={() => { if (confirm('Cancel this order?')) cancel.mutate(); }}>Cancel order</Button>
@@ -92,10 +118,21 @@ export function OrderPage() {
             <div className="flex justify-between"><dt>Item total</dt><dd>{inr(o.subtotal)}</dd></div>
             <div className="flex justify-between"><dt>Delivery fee</dt><dd>{inr(o.delivery_fee)}</dd></div>
             <div className="flex justify-between"><dt>Platform fee</dt><dd>{inr(o.platform_fee)}</dd></div>
-            <div className="flex justify-between pt-1 text-base font-semibold text-ink"><dt>Paid</dt><dd>{inr(o.total)}</dd></div>
+            {(o.tax ?? 0) > 0 && <div className="flex justify-between"><dt>Taxes</dt><dd>{inr(o.tax)}</dd></div>}
+            <div className="flex justify-between pt-1 text-base font-semibold text-ink"><dt>Total</dt><dd>{inr(o.total)}</dd></div>
           </dl>
+          <div className="space-y-1 border-t border-line pt-3 text-sm">
+            <div className="text-xs font-medium text-muted">Payment</div>
+            {o.payment ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2"><span className="text-ink">{METHOD_LABEL[o.payment.method]}</span><Badge tone={PAYMENT_STATUS_TONE[o.payment.status]}>{PAYMENT_STATUS_LABEL[o.payment.status]}</Badge></div>
+                <p className="text-xs text-muted">{o.payment.status_message}</p>
+              </>
+            ) : <p className="text-xs text-muted">No payment was recorded for this order (placed before demo payments were added).</p>}
+          </div>
           <div className="space-y-2 border-t border-line pt-3 text-xs text-muted">
-            <div className="flex items-center gap-1.5"><MapPin className="size-3.5" />{o.delivery_address ?? o.delivery_city}</div>
+            <div className="flex items-start gap-1.5"><MapPin className="mt-0.5 size-3.5 shrink-0" /><span>{o.delivery_details?.label ? `${ADDRESS_LABEL[o.delivery_details.label]} · ` : ''}{o.delivery_address ? `${o.delivery_address}, ` : ''}{o.delivery_city}{o.delivery_details?.recipient_name ? ` · ${o.delivery_details.recipient_name}` : ''}{o.delivery_details?.phone ? ` · ${o.delivery_details.phone}` : ''}</span></div>
+            {o.delivery_details?.instructions && <div className="pl-5">Note: {o.delivery_details.instructions}</div>}
             <div className="flex flex-wrap gap-1.5"><Badge tone="success">{DIET_LABEL[o.diet_applied]}</Badge>{o.allergens_applied.map((a) => <Badge key={a} tone="danger">No {allergenLabel(a)}</Badge>)}</div>
           </div>
         </div>

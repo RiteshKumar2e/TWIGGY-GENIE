@@ -49,6 +49,16 @@ export function loadStyle(): Promise<StyleSpecification | string> {
   return stylePromise;
 }
 
+/**
+ * The style names road shields "road_<ref length>"; roads with no ref ask for "road_", which has
+ * no sprite and logs a warning on every tile. Supply a blank 1×1 image for any missing icon.
+ */
+export function quietMissingImages(m: MLMap) {
+  m.on('styleimagemissing', (e: { id: string }) => {
+    if (!m.hasImage(e.id)) m.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+  });
+}
+
 /** Remove the Three.js layer before the map goes, so its renderer releases the shared WebGL context cleanly. */
 function teardown(m: MLMap) {
   try {
@@ -226,6 +236,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         attributionControl: { compact: true },
         cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
       });
+      quietMissingImages(m);
     } catch {
       setWebglError(true);
       return;
@@ -426,6 +437,7 @@ export function LocationMap({ lat, lng, pinned }: { lat: number; lng: number; pi
         attributionControl: { compact: true },
         cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
       });
+      quietMissingImages(m);
     } catch {
       return;
     }

@@ -10,7 +10,7 @@ import { Bike, CheckCircle2, ShieldAlert, ShieldCheck, Store } from 'lucide-reac
 import { adminApi, errorMessage } from '../lib/api';
 import { PageHeader } from '../components/DashboardShell';
 import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui';
-import { loadStyle } from '../components/DeliveryMap';
+import { loadStyle, quietMissingImages } from '../components/DeliveryMap';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { dateTime, inr, STATUS_LABEL } from '../lib/format';
 import type { OrderStatus, Payment, PaymentMethod, PaymentStatus, TrackingState } from '../lib/types';
@@ -76,6 +76,7 @@ function LiveMap({ deliveries, focus, onSelect }: { deliveries: LiveDelivery[]; 
     void loadStyle().then((style) => {
       if (cancelled || !box.current) return;
       m = new maplibregl.Map({ container: box.current, style, center: [78.9, 21.5], zoom: 4, attributionControl: { compact: true } });
+      quietMissingImages(m);
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
       m.on('load', () => {
         m!.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });

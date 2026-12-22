@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, CheckCircle2, Clock, CloudRain, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Sun, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { LogoMark } from '../brand/Logo';
 import { useReveal } from '../animations/hooks/useReveal';
-import { api, errorMessage, streamSse } from '../lib/api';
+import { api, ApiError, errorMessage, streamSse } from '../lib/api';
 import { qk, useCart, useProfile } from '../lib/queries';
 import type { Cart, Conversation, GenieMessage, GenieSuggestions, Order, ToolTrace as Trace } from '../lib/types';
 import { allergenLabel, DIET_LABEL, inr, STATUS_FLOW, STATUS_LABEL, time } from '../lib/format';
@@ -185,10 +185,29 @@ export function GeniePage() {
     void send(input);
   };
 
+  // Delete removes the row at once (no second click on a row that is already going), treats
+  // "already deleted" as done, and puts the row back with a message only if the delete failed.
+  const removing = useRef(new Set<string>());
+  const [listError, setListError] = useState<string | null>(null);
   const remove = async (id: string) => {
-    await api(`/api/genie/conversations/${id}`, { method: 'DELETE' });
-    void qc.invalidateQueries({ queryKey: qk.conversations });
+    if (removing.current.has(id)) return;
+    removing.current.add(id);
+    setListError(null);
+    type List = { conversations: Conversation[] };
+    const before = qc.getQueryData<List>(qk.conversations);
+    qc.setQueryData<List>(qk.conversations, (d) => (d ? { ...d, conversations: d.conversations.filter((c) => c.id !== id) } : d));
     if (id === conversationId) nav('/genie');
+    try {
+      await api(`/api/genie/conversations/${id}`, { method: 'DELETE' });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) {
+        if (before) qc.setQueryData(qk.conversations, before);
+        setListError(`Could not delete the conversation: ${errorMessage(e)}`);
+      }
+    } finally {
+      removing.current.delete(id);
+      void qc.invalidateQueries({ queryKey: qk.conversations });
+    }
   };
 
   const listen = () => {
@@ -223,6 +242,7 @@ export function GeniePage() {
         ))}
         {conversations.data?.conversations.length === 0 && <li className="px-3 text-xs text-muted">No conversations yet.</li>}
       </ul>
+      {listError && <p role="alert" className="mx-3 mb-3 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{listError}</p>}
     </div>
   );
 

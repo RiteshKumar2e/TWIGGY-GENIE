@@ -314,6 +314,10 @@ export function ActiveOrder({ orderId }: { orderId: string | undefined }) {
         <div className="rounded-[6px] border border-dashed border-line bg-bg/60 px-4 py-8 text-center">
           <p className="text-sm font-medium text-ink">No active order right now</p>
           <p className="mt-1 text-xs text-muted">Browse local menus or ask Genie for dishes matching your preferences.</p>
+          <p className="mx-auto mt-2 flex max-w-sm items-center justify-center gap-1.5 text-[11px] text-muted">
+            <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            Once your order is out for delivery, you can follow the rider here on a live map (simulated, not GPS).
+          </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Link to="/restaurants"><Button size="sm" variant="secondary" className="rounded-[6px]">Explore restaurants</Button></Link>
             <Link to="/genie"><Button size="sm" className="rounded-[6px]">Start Genie chat</Button></Link>

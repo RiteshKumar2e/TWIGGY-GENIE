@@ -405,7 +405,7 @@ function LiveOrderCard({ id }: { id: string }) {
   const o = order.data;
   const t = tracking.data;
   // Chat-style updates, one per real status event (deduped by status), plus 'approaching' from the simulation.
-  const updates = (o?.events ?? []).filter((e, i, all) => all.findIndex((x) => x.status === e.status) === i && GENIE_UPDATE[e.status]).map((e) => ({ key: e.status, at: e.at, text: GENIE_UPDATE[e.status]! }));
+  const updates: Array<{ key: string; at: string; text: string }> = (o?.events ?? []).filter((e, i, all) => all.findIndex((x) => x.status === e.status) === i && GENIE_UPDATE[e.status]).map((e) => ({ key: e.status, at: e.at, text: GENIE_UPDATE[e.status]! }));
   if (t?.state === 'arriving' || (t?.state === 'in_transit' && t.remaining_distance_km != null && t.remaining_distance_km < 0.5)) {
     const dIdx = updates.findIndex((u) => u.key === 'DELIVERED');
     const msg = { key: 'APPROACHING', at: t.computed_at, text: 'Your rider is almost there. Keep your phone handy.' };

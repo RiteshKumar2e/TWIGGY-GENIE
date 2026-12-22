@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, LogOut } from 'lucide-react';
+import { Copy, LocateFixed, LogOut } from 'lucide-react';
 import { api, API_URL, errorMessage } from '../lib/api';
 import { qk, useProfile } from '../lib/queries';
 import { useAuth } from '../store/auth';
@@ -36,6 +36,33 @@ export function ProfilePage() {
       setTimeout(() => setSaved(false), 2500);
     },
   });
+  // Saves the browser's current position as the delivery pin. The server checks it is inside the chosen city.
+  const [locError, setLocError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const savePin = useMutation({
+    mutationFn: (c: { lat: number; lng: number; city: string }) =>
+      api<Profile>('/api/me', { method: 'PATCH', json: { city: c.city, delivery_lat: c.lat, delivery_lng: c.lng } }),
+    onSuccess: (p) => { qc.setQueryData(qk.profile, p); setLocError(null); },
+    onError: (e) => setLocError(errorMessage(e)),
+  });
+  const locateMe = (city: string) => {
+    setLocError(null);
+    if (!('geolocation' in navigator)) { setLocError('This browser cannot share its location.'); return; }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        savePin.mutate({ lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)), city });
+      },
+      (err) => {
+        setLocating(false);
+        setLocError(err.code === err.PERMISSION_DENIED ? 'Location permission was denied. Allow it in your browser settings to use this.' : 'Could not get your location. Try again in a moment.');
+      },
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
+    );
+  };
+  const pin = profile.data?.delivery_lat != null && profile.data?.delivery_lng != null ? { lat: profile.data.delivery_lat, lng: profile.data.delivery_lng } : null;
+
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setToken(null);
@@ -58,6 +85,18 @@ export function ProfilePage() {
             <Field label="City"><select className="input" value={form.city} onChange={(e) => set('city', e.target.value)}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
           </div>
           <Field label="Delivery address" hint="Delivery estimates use your city's centre unless precise coordinates are saved."><input className="input" value={form.address} onChange={(e) => set('address', e.target.value)} /></Field>
+          <div className="rounded-lg border border-line bg-subtle/50 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-medium text-ink">Delivery pin</div>
+                <div className="text-xs text-muted">{pin ? `Saved: ${pin.lat.toFixed(4)}, ${pin.lng.toFixed(4)}. Used for the live tracking map.` : 'Not set. Save it to see your order on the map.'}</div>
+              </div>
+              <Button type="button" size="sm" variant="secondary" loading={locating || savePin.isPending} onClick={() => locateMe(form.city)}>
+                <LocateFixed className="size-4" />Use my current location
+              </Button>
+            </div>
+            {locError && <div className="mt-2"><ErrorNote>{locError}</ErrorNote></div>}
+          </div>
           <Field label="Diet" hint="Jain excludes onion, garlic and root vegetables; it is stricter than vegetarian.">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {(Object.keys(DIET_LABEL) as Diet[]).map((d) => (

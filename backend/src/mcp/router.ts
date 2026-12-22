@@ -8,7 +8,26 @@ import { logger } from '../lib/logger.js';
 import { buildMcpServer } from './server.js';
 import { mcpLimiter } from '../middleware/rateLimit.js';
 
-const jsonRpcError = (res: Response, status: number, code: number, message: string) =>
+const MCP_INFO_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Twiggy MCP server</title>
+<style>body{font:16px/1.55 system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 20px;color:#26342b;background:#fbfaf6}
+h1{font-size:24px;margin:0 0 4px}code,pre{font:14px ui-monospace,Consolas,monospace;background:#eef1ea;border-radius:6px}
+code{padding:1px 5px}pre{padding:12px 14px;overflow-x:auto}.ok{display:inline-block;color:#3f6b4a;font-weight:600;margin-bottom:16px}
+a{color:#3f6b4a}</style></head><body>
+<h1>Twiggy MCP server</h1>
+<div class="ok">● Running · Streamable HTTP · 8 tools</div>
+<p>This endpoint is for MCP clients (MCP Inspector, Claude Desktop, Cursor), not for browsers. Clients talk to it with <code>POST</code> and a bearer token.</p>
+<p><b>1. Get a test token</b></p>
+<pre>curl -X POST https://twiggy-backend.vercel.app/api/eval/token \\
+  -H "Content-Type: application/json" \\
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'</pre>
+<p><b>2. Connect</b>: in MCP Inspector choose <i>Streamable HTTP</i>, URL <code>https://twiggy-backend.vercel.app/mcp</code>, and header <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+<p><b>Tools</b>: <code>search_restaurants</code>, <code>get_menu</code>, <code>add_to_cart</code>, <code>view_cart</code>, <code>preview_order</code>, <code>place_order</code>, <code>track_order</code>, <code>cancel_order</code>.</p>
+<p>API reference: <a href="/api/docs">/api/docs</a></p>
+</body></html>`;
+
+const jsonRpcError =(res: Response, status: number, code: number, message: string) =>
   res.status(status).json({ jsonrpc: '2.0', error: { code, message }, id: null });
 
 /** Bearer authentication for MCP. Attaches the verified identity as MCP AuthInfo. */
@@ -60,7 +79,16 @@ export function mcpRouter(): Router {
     res.setHeader('Allow', 'POST');
     jsonRpcError(res, 405, -32000, 'Method not allowed. This MCP server is stateless; use POST.');
   };
-  r.get('/', notAllowed);
+  // A person opening /mcp in a browser gets a short guide; MCP clients (which ask for an SSE
+  // stream or JSON) still get the spec's 405, because this stateless server has no GET stream.
+  r.get('/', (req, res) => {
+    const accept = req.headers.accept ?? '';
+    if (accept.includes('text/html') && !accept.includes('text/event-stream')) {
+      res.type('html').send(MCP_INFO_PAGE);
+      return;
+    }
+    notAllowed(req, res);
+  });
   r.delete('/', notAllowed);
   return r;
 }

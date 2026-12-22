@@ -13,7 +13,7 @@ export interface ModelHandle {
 
 const DEFAULT_MODEL: Record<'groq' | 'google', string> = {
   groq: 'openai/gpt-oss-120b',
-  google: 'gemini-2.5-flash',
+  google: 'gemini-3.5-flash-lite',
 };
 
 /**
@@ -71,4 +71,18 @@ export function getFallbackModel(): ModelHandle | null {
     fallbackCached = null;
   }
   return fallbackCached;
+}
+
+// When the primary provider reports a rate limit (Groq's free tier has a daily token cap), later
+// turns go straight to the fallback until the provider's own "try again in …" time has passed.
+let primaryCoolUntil = 0;
+
+export function notePrimaryLimited(errorMessage: string): void {
+  const m = /try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i.exec(errorMessage);
+  const ms = m && (m[1] || m[2] || m[3]) ? ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000 : 60_000;
+  primaryCoolUntil = Date.now() + Math.min(Math.max(ms, 10_000), 30 * 60_000);
+}
+
+export function primaryCoolingDown(): boolean {
+  return Date.now() < primaryCoolUntil;
 }

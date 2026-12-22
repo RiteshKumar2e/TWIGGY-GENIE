@@ -10,8 +10,8 @@ import { acknowledgeHighValueOrder } from '../services/order.service.js';
 import { appendMessage, loadConversation, messageJson, saveState, type MessageRow } from '../services/conversation.service.js';
 import { decide, type GenieState } from './confirmGate.js';
 import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
-import { estimateCostUsd, getFallbackModel, getModel, type ModelHandle } from './llm.js';
-import { knownNumbers, replyFromSearch, ungroundedAmounts } from './grounding.js';
+import { estimateCostUsd, getFallbackModel, getModel, notePrimaryLimited, primaryCoolingDown, type ModelHandle } from './llm.js';
+import { knownNumbers, replyFromSearch, ungroundedAmounts, ungroundedNames } from './grounding.js';
 import { systemPrompt } from './prompt.js';
 import { ambientFor } from '../services/ambient.service.js';
 
@@ -45,6 +45,7 @@ interface TraceEntry {
 }
 
 const HISTORY_ROWS = 16;
+const GREETING = /^\s*(hi+|hello|hey+|namaste|good (morning|afternoon|evening))\s*(genie|there)?[\s!.?]*$/i;
 
 // On Vercel there is no loopback server, so Genie calls this deployment's public production domain.
 const mcpUrl = () =>
@@ -209,8 +210,19 @@ export async function runGenieTurn(params: {
       serverNote = `The user approved the order, but Twiggy rejected placement: ${err.code}: ${err.message}. Explain briefly; if the cart is still valid, call preview_order again and ask the user to confirm the new preview.`;
     }
 
-    // ---- 2. Model turn with MCP tools ----
-    let handle: ModelHandle = getModel();
+    // ---- 2. A plain greeting needs no model call: nothing to invent, no tokens spent ----
+    if (decision.action === 'none' && !serverNote && GREETING.test(text)) {
+      usage.estimated_cost_usd = 0;
+      const msg = "Hi! What are you in the mood for? Tell me a dish, a cuisine or a budget (for example \"spicy paneer under 300\") and I'll search Twiggy's live menu for you.";
+      emit({ type: 'text', delta: msg });
+      await finish(msg);
+      return;
+    }
+
+    // ---- 3. Model turn with MCP tools ----
+    const primary: ModelHandle = getModel();
+    const fallback = getFallbackModel();
+    let handle: ModelHandle = primaryCoolingDown() && fallback ? fallback : primary;
     usage.provider = handle.provider;
     usage.model = handle.modelId;
 
@@ -282,11 +294,6 @@ export async function runGenieTurn(params: {
       return /429|rate[_ -]?limit|too many requests|quota|overloaded|timeout|timed out|ECONNRESET|ETIMEDOUT|503|502|500|fetch failed/i.test(msg);
     };
 
-    // Small talk may answer directly; anything else must start from a tool call so dishes and
-    // prices come from Twiggy, not from the model's memory.
-    const smallTalk = /^\s*(hi+|hello|hey|thanks?|thank you|ok(ay)?|cool|bye|good (morning|night|evening))\b[\s!.?]*$/i.test(text);
-    const mustCallTool = !smallTalk && decision.action !== 'place';
-
     let full = '';
     let streamError: unknown = null;
     let finalMessages: unknown = undefined;
@@ -299,13 +306,12 @@ export async function runGenieTurn(params: {
 
       const result = streamText({
         model: handle.model,
-        prepareStep: ({ stepNumber }) => (mustCallTool && stepNumber === 0 ? { toolChoice: 'required' as const } : {}),
         system,
         messages: [...history, { role: 'user', content: text }],
         tools,
         stopWhen: stepCountIs(env.AGENT_MAX_STEPS),
         temperature: 0.2,
-        maxRetries: 2,
+        maxRetries: 1,
         abortSignal: params.signal,
       });
 
@@ -333,10 +339,12 @@ export async function runGenieTurn(params: {
       const hadMutation = attemptTraces.some((t) => MUTATING_TOOLS.has(t.name));
       if (attempt === 0 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
         // A rate-limited provider stays limited for a while: switch to the other one if it is configured.
-        const fallback = getFallbackModel();
-        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1, fallback: fallback?.provider ?? null });
-        if (fallback) {
-          handle = fallback;
+        const errMsg = streamError instanceof Error ? streamError.message : String(streamError);
+        if (handle === primary && /rate[_ -]?limit|429|quota|too many requests/i.test(errMsg)) notePrimaryLimited(errMsg);
+        const other = handle === primary ? fallback : primaryCoolingDown() ? null : primary;
+        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1, from: handle.provider, to: other?.provider ?? handle.provider, error: errMsg.slice(0, 300) });
+        if (other) {
+          handle = other;
           usage.provider = handle.provider;
           usage.model = handle.modelId;
         } else {
@@ -357,17 +365,24 @@ export async function runGenieTurn(params: {
         ? 'The AI service is temporarily rate-limited. Please try again in a few seconds.'
         : 'Sorry, I hit a problem talking to the AI service. Please try again in a moment.';
       emit({ type: 'error', code, message: userMessage });
-      if (!full) emit({ type: 'text', delta: userMessage });
-      await finish(full || userMessage);
+      // A reply cut off mid-stream is not kept: it may name dishes before any search came back.
+      await finish(userMessage);
       return;
     }
     usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
     // Grounding: every rupee amount in the reply must come from Twiggy (tool results now or earlier),
     // the user, or the trusted prompt. Otherwise the reply is replaced by one built from real results.
-    const known = knownNumbers([...toolData, text, system, ...rows.map((r) => `${r.content} ${r.modelMessagesJson ?? ''}`)]);
-    const invented = ungroundedAmounts(full, known);
-    if (invented.length) {
-      logger.warn('genie.ungrounded_reply', { conversationId, amounts: invented });
+    // No forced tool call: Groq's gpt-oss ignores tool_choice "required" and the SDK then fails the
+    // whole turn. Grounding is enforced on the output instead.
+    const trusted = [...toolData, text, system, ...rows.map((r) => `${r.content} ${r.modelMessagesJson ?? ''}`)];
+    const invented = ungroundedAmounts(full, knownNumbers(trusted));
+    const inventedNames = ungroundedNames(full, trusted);
+    // Dish names: with no catalogue data anywhere in the conversation, the reply cannot suggest
+    // dishes at all, so a list or bolded names mean the model is quoting from memory.
+    const hasCatalogData = toolData.length > 0 || rows.some((r) => (r.modelMessagesJson ?? '').includes('"tool-result"'));
+    const suggestsItems = /(^|\n)\s*([-*•]|\d+[.)])\s+\S|\*\*[^*\n]{3,}\*\*/.test(full);
+    if (invented.length || inventedNames.length || (!hasCatalogData && suggestsItems)) {
+      logger.warn('genie.ungrounded_reply', { conversationId, amounts: invented, names: inventedNames, no_catalog_data: !hasCatalogData });
       full = replyFromSearch(lastSearch);
       finalMessages = undefined;
     }

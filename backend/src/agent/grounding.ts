@@ -40,6 +40,25 @@ export function ungroundedAmounts(reply: string, known: Set<number>): number[] {
   });
 }
 
+/**
+ * Dish names the reply lists that Twiggy never returned. Genie lists options as bullet or numbered
+ * lines with the name in bold ("- **Paneer Tikka** from Spice Route, ₹240"); the bold name on such a
+ * line must appear in the trusted sources (tool results, history, the user's words).
+ */
+export function ungroundedNames(reply: string, sources: string[]): string[] {
+  const corpus = sources.join('\n').toLowerCase();
+  const out: string[] = [];
+  for (const line of reply.split('\n')) {
+    if (!/^\s*([-*•]|\d+[.)])\s+/.test(line)) continue;
+    const m = /\*\*([^*\n]{3,80})\*\*/.exec(line);
+    if (!m) continue;
+    const name = m[1]!.replace(/[:\-–—\s]+$/, '').trim();
+    if (/₹|\d{2,}/.test(name)) continue; // a price or total in bold, checked by ungroundedAmounts
+    if (!corpus.includes(name.toLowerCase())) out.push(name);
+  }
+  return out;
+}
+
 interface SearchMatch { name?: unknown; price?: unknown }
 interface SearchResult { name?: unknown; accepting_orders?: unknown; top_matches?: unknown }
 

@@ -277,7 +277,7 @@ curl -X POST http://localhost:8787/mcp \
 | **Budget enforcement** | Request-level `max_total` and profile `default_budget` are enforced against the full order total (including delivery and platform fees) and can only be tightened during cart mutations. |
 | **Confirmation & replay protection** | 256-bit random `confirmation_id`, SHA-256 snapshot hash, `cart_version` match, TTL expiry, atomic consumption, and `orders_confirmation_uq` unique DB constraint. |
 | **Prompt-injection defense** | Restaurant descriptions are isolated as `untrusted_description`, scanned and flagged (`description_flagged`), and never executed as instructions. 8 injected descriptions in the dataset are actively tested. |
-| **Availability checks** | `is_open` is always enforced, and so are IST `open_hours` (overnight windows such as `18:00-02:00` included). `ENFORCE_OPEN_HOURS=false` switches the hours check off. |
+| **Availability checks** | `is_open` is always enforced, and so are IST `open_hours` (overnight windows such as `18:00-02:00` included). There is no switch to turn the hours check off. |
 | **Grounded replies** | Genie's first model step must call a tool (small talk excepted). After the reply, every ₹ amount in it is checked in code against the tool results of the conversation, the user's own words and the trusted prompt. A reply with an amount nothing supports is replaced with one built from the real search results, and the event is logged as `genie.ungrounded_reply`. |
 | **High-value confirmation over MCP** | Above ₹2,000, `place_order` refuses the first call with `HIGH_VALUE_CONFIRMATION_REQUIRED` and records the refusal. `high_value_confirmed: true` is only accepted after that refusal, so a client cannot skip the second question by sending the flag up front. |
 | **Input & transport hardening** | Zod validation on all routes/tools, `helmet`, explicit CORS allowlist, per-route rate limiting (`express-rate-limit`), HTTPS redirect in production, and `bcryptjs` hashing with dummy-hash timing protection on login. |
@@ -482,7 +482,6 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `HIGH_VALUE_THRESHOLD_INR` | Extra confirmation threshold in ₹ (default `2000`). | No |
 | `CONFIRMATION_TTL_SECONDS` | `confirmation_id` expiry in seconds (default `600`). | No |
 | `DELIVERY_SPEED_KMPH` / `ROAD_DISTANCE_FACTOR` | ETA estimation tuning (defaults `30` / `1.3`). | No |
-| `ENFORCE_OPEN_HOURS` | Enforce `open_hours` in IST in addition to `is_open` (default `true`). | No |
 | `MAX_ITEM_QUANTITY` | Per-item cart quantity cap (default `20`). | No |
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |

@@ -58,12 +58,13 @@ export interface Availability {
 /**
  * The dataset's `is_open` flag is authoritative (README: "Restaurants with is_open: false
  * must not take orders"). A restaurant outside its IST opening hours (including overnight windows
- * such as 18:00-02:00) is closed too; set ENFORCE_OPEN_HOURS=false only to switch that off.
+ * such as 18:00-02:00) is closed too. This is always on: an env switch for it was left set to
+ * false on the deployment once, and a dinner-only restaurant took orders at 2 pm.
  */
 export function availability(r: Pick<RestaurantRow, 'isOpen' | 'isActive' | 'openHours' | 'name'>, at = new Date()): Availability {
   if (!r.isActive) return { open: false, reason: `${r.name} is currently unavailable.` };
   if (!r.isOpen) return { open: false, reason: `${r.name} is closed and is not accepting orders.` };
-  if (env.ENFORCE_OPEN_HOURS && isWithinOpenHours(r.openHours, at) === false) {
+  if (isWithinOpenHours(r.openHours, at) === false) {
     return { open: false, reason: `${r.name} is outside its opening hours (${r.openHours} IST).` };
   }
   return { open: true };

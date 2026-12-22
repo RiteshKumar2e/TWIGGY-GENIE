@@ -6,6 +6,7 @@ import { searchRestaurants, getMenu } from '../services/catalog.service.js';
 import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
 import { acknowledgeHighValueOrder, advanceDueOrders, cancelOrder, lazySimulator, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
+import { reorder } from '../services/reorder.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
 
@@ -82,6 +83,12 @@ export function commerceRouter(): Router {
   r.post('/orders/:id/cancel', async (req, res) => {
     const a = parse(cancelOrderInput, { ...(req.body ?? {}), order_id: req.params.id });
     res.json(await cancelOrder(currentUser(req).id, a.order_id, a.reason));
+  });
+
+  /** Reorder: each line goes back through add_to_cart, so today's prices, availability and rules apply. */
+  r.post('/orders/:id/reorder', async (req, res) => {
+    const b = parse(z.object({ replace_cart: z.boolean().optional() }), req.body ?? {});
+    res.json(await reorder(currentUser(req).id, String(req.params.id), { replaceCart: b.replace_cart }));
   });
 
   /** Live order tracking (SSE). Backed by the order_events table, so it works across instances. */

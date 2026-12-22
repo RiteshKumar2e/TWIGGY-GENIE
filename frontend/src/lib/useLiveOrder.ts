@@ -17,6 +17,8 @@ export function useLiveOrder(id: string) {
     if (!id) return;
     const ctrl = new AbortController();
     let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
     const run = async () => {
       try {
         setLive(true);
@@ -34,12 +36,25 @@ export function useLiveOrder(id: string) {
       } catch {
         /* stream closed or aborted */
       } finally {
-        if (!stopped) setLive(false);
+        if (!stopped) {
+          setLive(false);
+          // Reconnect after a dropped stream (network change, serverless timeout) until the order
+          // reaches a final state. The refetch first fills in any status missed while offline.
+          const status = qc.getQueryData<Order>(qk.order(id))?.status;
+          if (status !== 'DELIVERED' && status !== 'CANCELLED') {
+            attempt++;
+            retry = setTimeout(() => {
+              void qc.invalidateQueries({ queryKey: qk.order(id) });
+              void run();
+            }, Math.min(30_000, 2_000 * attempt));
+          }
+        }
       }
     };
     void run();
     return () => {
       stopped = true;
+      if (retry) clearTimeout(retry);
       ctrl.abort();
     };
   }, [id, qc]);

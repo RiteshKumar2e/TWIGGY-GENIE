@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, CheckCircle2, Clock, CloudRain, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Sun, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { LogoMark } from '../brand/Logo';
@@ -81,7 +81,13 @@ export function GeniePage() {
     queryFn: () => api<ConversationDetail>(`/api/genie/conversations/${conversationId}`),
     enabled: Boolean(conversationId),
   });
-  const [input, setInput] = useState('');
+  // A prompt chosen on the dashboard arrives as ?q=… and only fills the box: nothing is sent until
+  // the user presses send, so an example can never place or even start an order on its own.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [input, setInput] = useState(() => (searchParams.get('q') ?? '').slice(0, 500));
+  useEffect(() => {
+    if (searchParams.has('q')) setSearchParams((p) => { p.delete('q'); return p; }, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showList, setShowList] = useState(false);
   const [showCart, setShowCart] = useState(false);

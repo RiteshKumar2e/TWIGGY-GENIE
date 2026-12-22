@@ -161,6 +161,16 @@ export interface OrderSummary {
   total: number;
   placed_at: string;
   restaurant: { id: string; name: string };
+  items?: Array<{ name: string; quantity: number }>;
+}
+
+export interface ReorderResult {
+  order_id: string;
+  restaurant: { id: string; name: string } | null;
+  added: Array<{ dish_id: string; name: string; quantity: number; unit_price: number }>;
+  price_changed: Array<{ dish_id: string; name: string; old_price: number; new_price: number }>;
+  skipped: Array<{ dish_id: string; name: string; code: string; reason: string }>;
+  cart: Cart;
 }
 
 export interface ToolTrace {
@@ -169,6 +179,7 @@ export interface ToolTrace {
   status: 'running' | 'completed' | 'failed' | 'blocked' | 'awaiting_confirmation';
   input?: string;
   output?: string;
+  ms?: number;
 }
 
 export interface GenieMessage {

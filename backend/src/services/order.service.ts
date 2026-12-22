@@ -308,16 +308,25 @@ export async function listOrders(userId: string, page = 1, pageSize = 20) {
     .limit(size + 1)
     .offset((Math.max(page, 1) - 1) * size)
     .all();
+  const pageRows = rows.slice(0, size);
+  // Dish names for the list, in one query for the whole page.
+  const itemRows = pageRows.length
+    ? await db.select({ orderId: schema.orderItems.orderId, name: schema.orderItems.nameSnapshot, quantity: schema.orderItems.quantity })
+      .from(schema.orderItems).where(inArray(schema.orderItems.orderId, pageRows.map((r) => r.id))).all()
+    : [];
+  const itemsByOrder = new Map<string, Array<{ name: string; quantity: number }>>();
+  for (const i of itemRows) itemsByOrder.set(i.orderId, [...(itemsByOrder.get(i.orderId) ?? []), { name: i.name, quantity: i.quantity }]);
   return {
     page,
     page_size: size,
     has_more: rows.length > size,
-    orders: rows.slice(0, size).map((r) => ({
+    orders: pageRows.map((r) => ({
       order_id: r.id,
       status: r.status,
       total: r.total,
       placed_at: new Date(r.createdAt).toISOString(),
       restaurant: { id: r.restaurantId, name: r.restaurantName },
+      items: itemsByOrder.get(r.id) ?? [],
     })),
   };
 }

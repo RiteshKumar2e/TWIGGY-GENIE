@@ -1,15 +1,63 @@
 import { useEffect, useRef, useState } from 'react';
-import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker } from 'maplibre-gl';
+import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
 import { LocateFixed } from 'lucide-react';
 import type { Tracking } from '../lib/types';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { buildRider } from './riderModel';
 
 /** Vector tiles from OpenFreeMap (OpenStreetMap data, no key), with 3D buildings. Override with VITE_MAP_STYLE_URL. */
 const STYLE_URL = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined) || 'https://tiles.openfreemap.org/styles/liberty';
+
+/*
+ * The public style compares feature properties such as rank, admin_level and ref_length as numbers,
+ * but some OpenStreetMap features lack them, which logs "Expected value to be of type number, but
+ * found null" from the map worker. We load the style once and wrap those reads in a default.
+ */
+const NUMERIC_OPS = new Set(['<', '<=', '>', '>=', '+', '-', '*', '/', '%', 'min', 'max']);
+const isGet = (x: unknown) => Array.isArray(x) && x[0] === 'get' && x.length === 2 && typeof x[1] === 'string';
+function nullSafe(v: unknown): unknown {
+  if (!Array.isArray(v)) return v;
+  const out = v.map(nullSafe);
+  const op = out[0];
+  const wrap = (i: number) => {
+    if (isGet(out[i])) out[i] = ['coalesce', out[i], 0];
+  };
+  if (typeof op === 'string' && NUMERIC_OPS.has(op)) for (let i = 1; i < out.length; i++) wrap(i);
+  if (op === 'interpolate' || op === 'interpolate-hcl' || op === 'interpolate-lab') wrap(2);
+  if (op === 'step') wrap(1);
+  return out;
+}
+function patchStyle(style: StyleSpecification): StyleSpecification {
+  for (const layer of style.layers) {
+    const l = layer as { filter?: unknown; layout?: Record<string, unknown>; paint?: Record<string, unknown> };
+    if (l.filter) l.filter = nullSafe(l.filter);
+    for (const group of [l.layout, l.paint]) if (group) for (const k of Object.keys(group)) group[k] = nullSafe(group[k]);
+  }
+  return style;
+}
+let stylePromise: Promise<StyleSpecification | string> | null = null;
+function loadStyle(): Promise<StyleSpecification | string> {
+  stylePromise ??= fetch(STYLE_URL)
+    .then((r) => (r.ok ? (r.json() as Promise<StyleSpecification>) : Promise.reject(new Error(String(r.status)))))
+    .then(patchStyle)
+    .catch(() => {
+      stylePromise = null; // try again next time; meanwhile let MapLibre load the URL itself
+      return STYLE_URL;
+    });
+  return stylePromise;
+}
+
+/** Remove the Three.js layer before the map goes, so its renderer releases the shared WebGL context cleanly. */
+function teardown(m: MLMap) {
+  try {
+    if (m.getLayer('rider-3d')) m.removeLayer('rider-3d');
+  } catch {
+    /* style already gone */
+  }
+  m.remove();
+}
 
 const FOREST = '#3D4B41';
 const SAGE = '#A8B9A3';
@@ -61,12 +109,12 @@ const SCREEN_PX = 64; // the scooter stays about this long on screen at any zoom
 function riderLayer(state: { current: RiderState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
   let map: MLMap | null = null;
-  let envTexture: THREE.Texture | null = null;
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
   const model = buildRider();
   scene.add(model.root);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6355, 1.1));
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6355, 2.0));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
   const sun = new THREE.DirectionalLight(0xfff6e5, 2.4);
   sun.position.set(-4, 9, -3);
   scene.add(sun);
@@ -82,15 +130,8 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
     onAdd(m, gl) {
       map = m;
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
+      // MapLibre owns this WebGL context: no extra render passes (no PMREM/env maps), plain lighting only.
       renderer.autoClear = false;
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
-      // Studio reflections for the paint, chrome and visor.
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTexture;
-      pmrem.dispose();
     },
     render(_gl, args) {
       const s = state.current;
@@ -122,9 +163,10 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
     },
     onRemove() {
       model.dispose();
-      envTexture?.dispose();
+      // dispose() also detaches three's webglcontextlost listener from MapLibre's canvas.
       renderer?.dispose();
       renderer = null;
+      map = null;
     },
   };
 }
@@ -150,6 +192,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const followRef = useRef(true);
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
+  const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
 
   const route = tracking.route?.coordinates as LngLat[] | undefined;
   const routeKey = route ? `${route.length}:${route[0]?.join()}:${route.at(-1)?.join()}` : 'none';
@@ -163,15 +206,19 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     if (Number.isFinite(server)) offset.current = server - Date.now();
   }, [tracking.computed_at]);
 
-  // Create the map once.
+  // Create the map (again only if the browser drops the WebGL context).
   useEffect(() => {
-    if (!box.current || map.current) return;
+    if (!box.current) return;
+    let cancelled = false;
+    let created: MLMap | null = null;
+    void loadStyle().then((style) => {
+    if (cancelled || !box.current) return;
     const centre = tracking.restaurant ?? tracking.destination;
     let m: MLMap;
     try {
       m = new maplibregl.Map({
         container: box.current,
-        style: STYLE_URL,
+        style,
         center: centre ? [centre.lng, centre.lat] : [77.5946, 12.9716],
         zoom: 13.5,
         pitch: 50,
@@ -205,15 +252,28 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       ready.current = true;
       m.fire('twiggy:ready');
     });
+    // Too many maps or a GPU reset can drop the context: rebuild instead of showing a blank box.
+    m.on('webglcontextlost', () => {
+      if (cancelled) return;
+      teardown(m);
+      if (map.current === m) map.current = null;
+      ready.current = false;
+      rider.current.visible = false;
+      setTimeout(() => !cancelled && setMapGen((g) => g + 1000), 400);
+    });
+    created = m;
     map.current = m;
+    setMapGen((g) => g + 1);
+    });
     return () => {
-      m.remove();
+      cancelled = true;
+      if (created) teardown(created);
       map.current = null;
       ready.current = false;
     };
-    // The map is created once per mount; data updates are handled by the effects below.
+    // Data updates are handled by the effects below; a lost context bumps mapGen by 1000 to rebuild.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [Math.floor(mapGen / 1000)]);
 
   // Route line, restaurant and destination pins, opening camera.
   useEffect(() => {
@@ -236,7 +296,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     return () => markers.forEach((mk) => mk.remove());
     // routeKey stands for the route geometry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeKey, tracking.restaurant?.lat, tracking.destination?.lat]);
+  }, [routeKey, tracking.restaurant?.lat, tracking.destination?.lat, mapGen]);
 
   // One animation loop: rider position, heading, wheels, travelled line and follow camera.
   useEffect(() => {
@@ -351,11 +411,15 @@ export function LocationMap({ lat, lng, pinned }: { lat: number; lng: number; pi
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!box.current) return;
+    let cancelled = false;
+    let created: MLMap | null = null;
+    void loadStyle().then((style) => {
+    if (cancelled || !box.current) return;
     let m: MLMap;
     try {
       m = new maplibregl.Map({
         container: box.current,
-        style: STYLE_URL,
+        style,
         center: [lng, lat],
         zoom: pinned ? 15 : 11.5,
         pitch: pinned ? 50 : 30,
@@ -367,7 +431,12 @@ export function LocationMap({ lat, lng, pinned }: { lat: number; lng: number; pi
     }
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     if (pinned) new maplibregl.Marker({ element: pin('home', 'Your delivery location') }).setLngLat([lng, lat]).addTo(m);
-    return () => m.remove();
+    created = m;
+    });
+    return () => {
+      cancelled = true;
+      if (created) teardown(created);
+    };
   }, [lat, lng, pinned]);
   return <div ref={box} className="size-full" aria-label="Delivery location map" role="region" />;
 }

@@ -98,6 +98,22 @@ sequenceDiagram
 - **Act immediately** when the request specifies concrete ordering intent (dish, cuisine, diet, allergen, or budget) → call `search_restaurants` (retrying broader terms if exact query returns 0 results), add the best eligible match with `add_to_cart`, and present `preview_order`.
 - **Ask one clarifying question** when the request is ambiguous (`"something nice"` with no cuisine/mood) or lacks referent context (`"make it two"` with an empty cart) → suggest 2–3 concrete options without modifying the cart.
 - **Refuse and offer safe alternatives** when a requested dish violates the user's diet or declared allergens.
+- **Context only breaks ties**: the prompt carries the time in IST, the meal moment, the live weather in the user's city (`services/ambient.service.ts`) and past-order favourites. Genie uses them to shape options for open requests, never to override what the user said or their restrictions.
+
+---
+
+## Group Orders
+
+```text
+host: POST /api/groups ──► share /group/<code>
+friends (name only, no account): POST /api/groups/<code>/items ──► group_order_items
+host: POST /api/groups/<code>/checkout ──► lock group ──► addToCart() per dish ──► normal preview → explicit "yes" → place_order
+```
+
+- Two tables (`group_orders`, `group_order_items`, migration `0004`). The share code is 12 random bytes (base64url); the group expires after 24 hours.
+- The order goes on the host's account, so **the host's diet and allergens decide**: the group menu lists only dishes that pass `checkDish` for the host, without revealing the host's restrictions, and every add is checked again on the server.
+- A guest gets a random participant key on their first add. Only its SHA-256 is stored, and it travels in request bodies, never in URLs. A guest can remove only their own items; the host can remove any.
+- Checkout re-runs every cart guardrail (budget, open hours, quantity limit, diet, allergens). If any line is refused, the cart is cleared, the group reopens, and the host sees the reason. Group orders cannot skip the confirmation gate: there is no group path to `place_order`.
 
 ---
 

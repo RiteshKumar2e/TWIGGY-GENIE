@@ -84,6 +84,14 @@ Ordering food safely when you follow strict dietary rules or manage food allergi
 - **Natural-language multi-turn ordering** — Streaming SSE responses (`POST /api/genie/conversations/:id/messages`) using Vercel AI SDK with Groq (`openai/gpt-oss-120b` default) or Google (`gemini-2.5-flash` default).
 - **Context-aware cart updates** — Modifies quantities, enforces conversational budget/diet/allergen limits, and asks clarifying questions when intent is ambiguous.
 - **MCP-backed execution & tool traces** — Connects to the server's own `POST /mcp` endpoint over Streamable HTTP and persists readable tool traces and order previews in Turso.
+- **Live tracking inside the chat (G3)** — Once Genie places an order, a tracking card in the conversation subscribes to `GET /api/orders/:id/stream` (SSE) and moves through each status as the simulator advances it.
+- **Preference memory (G2)** — Past orders (favourite dishes and cuisines) go into the agent's context as a tie-breaker, so Genie can offer "your usual paneer tikka from X?" without ever overriding current restrictions.
+
+### Bonus Features
+- **Voice ordering, in and out** — The mic dictates a message (Web Speech API, `en-IN`). Replies to a dictated message are read aloud with speech synthesis (Indian English voice when available); a speaker toggle in the chat header reads every reply, and each reply has its own listen button.
+- **Hinglish** — Genie answers in the user's style ("Bilkul! Yeh raha aapka order…"), the approval gate accepts Hinglish confirmations such as "haan", and starter prompts include Hinglish.
+- **Group orders from a shared link** — A signed-in host taps *Start a group order* on a restaurant page and shares `/group/<code>`. Friends join with just a name (no account needed) and add dishes; the basket shows who ordered what and refreshes live. Friends only see dishes that pass the host's diet and allergy rules (the restrictions themselves stay private), each guest can remove only their own items, and only the host can lock the basket and check out. Checkout moves the dishes into the host's own cart through `addToCart`, so every guardrail runs again, and the order still needs the normal preview → explicit confirmation.
+- **Time-of-day and weather suggestions** — The agent knows the current time in IST (breakfast, lunch, evening snacks, dinner, late night) and the live weather in the user's city (Open-Meteo, city-centre coordinates only, never the user's address; 20-minute cache, silent fallback). It uses them only as tie-breakers for open requests ("baarish ho rahi hai" → something hot and crispy). The empty chat shows matching starter prompts from `GET /api/genie/suggestions`.
 
 ### Administration (`/admin`)
 - **Role-based admin authentication** — Separate `/admin/login` portal restricted to `admin` and `superadmin` accounts (no public admin registration).
@@ -306,6 +314,8 @@ Run the suite locally with:
 cd backend
 npm run evals
 ```
+
+A partial run (`--limit N` or `--ids 1,2,3`) writes `eval-results/report.partial.json` instead, so a quick check never overwrites the full-suite report quoted above.
 
 ---
 
@@ -543,8 +553,8 @@ npm run build
 ```
 
 Test suites currently included:
-- **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`
-- **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`
+- **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`, `backend/tests/unit/ambient-group.test.ts` (IST meal moments, weather classification, suggestions, group display names)
+- **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`, `backend/tests/integration/groups.test.ts` (guest join, item ownership, host-only checkout, diet refusal, locked basket)
 
 ---
 
@@ -552,7 +562,7 @@ Test suites currently included:
 
 Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app** and the backend at **https://twiggy-backend.vercel.app** (MCP: `https://twiggy-backend.vercel.app/mcp`). When deploying:
 
-- **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it.
+- **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it. Migration `0004_group_orders` adds the two group-order tables; it is additive, so on an existing database `npm run db:migrate` is enough.
 - **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.
 - **Health checks:** Configure liveness on `GET /health` and readiness on `GET /health/ready` (verifies Turso connectivity and dataset counts).
 - **Frontend:** Build static assets with `npm run build` (`frontend/dist/`) with `VITE_API_URL` and `VITE_SITE_URL` set, and configure SPA fallback routing to `index.html`.
@@ -576,7 +586,8 @@ Interactive Scalar API docs are served directly by the backend:
 | **Discovery & Menus** | `GET /api/restaurants`, `GET /api/restaurants/:id/menu` | Optional Bearer JWT |
 | **Cart** | `GET /api/cart`, `POST /api/cart/items`, `DELETE /api/cart` | Bearer JWT |
 | **Orders & Tracking** | `POST /api/orders/preview`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/:id/stream`, `GET /api/preferences/insights` | Bearer JWT |
-| **Genie Conversations** | `GET /api/genie/conversations`, `POST /api/genie/conversations`, `GET /api/genie/conversations/:id`, `DELETE /api/genie/conversations/:id`, `POST /api/genie/conversations/:id/messages` (SSE) | Bearer JWT |
+| **Group Orders** | `POST /api/groups` (host), `POST /api/groups/:code/view`, `GET /api/groups/:code/menu`, `POST /api/groups/:code/items`, `POST /api/groups/:code/items/:itemId/remove`, `POST /api/groups/:code/checkout` (host), `POST /api/groups/:code/reopen` (host) | Link code; Bearer JWT for host actions |
+| **Genie Conversations** | `GET /api/genie/suggestions`, `GET /api/genie/conversations`, `POST /api/genie/conversations`, `GET /api/genie/conversations/:id`, `DELETE /api/genie/conversations/:id`, `POST /api/genie/conversations/:id/messages` (SSE) | Bearer JWT |
 | **MCP** | `POST /mcp` (Streamable HTTP JSON-RPC) | Bearer JWT |
 | **Admin** | `POST /api/admin/auth/login`, `POST /api/admin/auth/logout`, `GET /api/admin/auth/me`, `GET /api/admin/dashboard/overview`, `GET /api/admin/dashboard/analytics`, `GET /api/admin/users`, `PATCH /api/admin/users/:id/status`, `GET/POST/PATCH /api/admin/restaurants`, `GET/POST/PATCH /api/admin/dishes`, `GET /api/admin/orders`, `PATCH /api/admin/orders/:id/status`, `GET /api/admin/activity` | Admin Bearer JWT |
 
@@ -630,11 +641,12 @@ Provisions a brand-new, isolated evaluation user with the supplied constraints a
 - Redesigned editorial split-screen authentication (`/login`, `/register`, `/admin/login`) with reusable `PasswordInput`
 - Admin operations portal, analytics, and audit logs
 - Unit & integration test suites + 40-intent evaluation runner
+- Bonus: voice in and out, Hinglish, group orders from a shared link, time-of-day and weather suggestions
+- Live order tracking pushed into the Genie chat
 
 **In progress / Next**
 - Reduce intermittent `INTERNAL` agent errors during high-latency / rate-limited evaluation runs and improve tool-call reliability on broad or multi-constraint prompts
 - Capture and commit real application screenshots under `frontend/public/screenshots/`
-- Add deployment manifests and publish verified live URLs (frontend, backend, and `/mcp`)
 
 **Planned**
 - Password reset / recovery flow and verified email support

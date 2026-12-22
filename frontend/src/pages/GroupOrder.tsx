@@ -158,7 +158,7 @@ export function GroupOrderPage() {
         <div className={`mt-4 rounded-lg border px-3 py-2 text-sm ${notice.tone === 'ok' ? 'border-success/25 bg-success-soft text-success' : 'border-danger/25 bg-danger-soft text-danger'}`} role="status">{notice.text}</div>
       )}
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         {/* Basket: first on phones so everyone sees what is already in. */}
         <aside className="card order-first p-4 lg:sticky lg:top-20 lg:order-last">
           <div className="flex items-center justify-between">

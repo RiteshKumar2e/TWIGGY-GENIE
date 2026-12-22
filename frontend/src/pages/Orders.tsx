@@ -185,6 +185,14 @@ export function OrdersPage() {
                       <Badge tone={tone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
                     </td>
                     <td className="px-5 py-3.5 text-right">
+                      {o.status === 'OUT_FOR_DELIVERY' && (
+                        <Link
+                          to={`/orders/${o.order_id}/track`}
+                          className="mr-3 text-xs font-medium text-brand hover:text-brand-deep hover:underline"
+                        >
+                          Track on map
+                        </Link>
+                      )}
                       <Link
                         to={`/orders/${o.order_id}`}
                         className="text-xs font-medium text-brand hover:text-brand-deep hover:underline"

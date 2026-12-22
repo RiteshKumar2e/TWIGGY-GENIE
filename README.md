@@ -78,6 +78,7 @@ Ordering food safely when you follow strict dietary rules or manage food allergi
 - **Single-restaurant cart** — Add, adjust exact quantities, remove items, clear cart, or explicitly replace when switching restaurants.
 - **Order preview & checkout** — Transparent subtotal, delivery fee (₹25 default), platform fee (₹5 default), ETA, and confirmation-gated placement.
 - **Live order tracking & history** — Real-time Server-Sent Events (`GET /api/orders/:id/stream`) progressing from `PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED` (or `CANCELLED` in `PLACED`/`ACCEPTED`), driven by a database-backed order simulator.
+- **Map tracking (`/orders/:id/track`)** — MapLibre map with the restaurant, your saved delivery pin, the OSRM road route and a rider marker. The rider is **simulated, not GPS**: its position is computed on the server from the `OUT_FOR_DELIVERY` time and the route, so it is deterministic and survives restarts. `GET /api/orders/:id/tracking` returns the view; `GET /api/orders/:id/stream?tracking=1` adds `DELIVERY_STARTED`, `RIDER_LOCATION_UPDATED`, `ETA_UPDATED`, `DELIVERY_COMPLETED` and `DELIVERY_CANCELLED` events. Only the order's owner can read either. The map also shows in the dashboard's Active order card and is linked from the Genie order card. Save a pin with *Use my current location* on the Profile page.
 - **Customer profile & insights** — Manage delivery city, address, dietary preferences, allergies, default budget, and view ordering preference insights.
 
 ### Genie (Conversational Ordering)
@@ -485,6 +486,9 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `MAX_ITEM_QUANTITY` | Per-item cart quantity cap (default `20`). | No |
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
+| `DELIVERY_LEG_SECONDS` | How long the simulated rider takes from pickup to doorstep (default `180`). | No |
+| `ROUTING_BASE_URL` / `ROUTING_TIMEOUT_MS` | OSRM server for road routes (default public `router.project-osrm.org`, `6000` ms). | No |
+| `TRACKING_MAX_ROUTE_KM` | Destinations farther than this from the restaurant get no map (default `40`). | No |
 | `RATE_LIMIT_*_PER_MIN` | Per-IP rate limits for API, auth, eval token, MCP, and Genie routes. | No |
 | `LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error` (default `info`). | No |
 
@@ -495,6 +499,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `VITE_API_URL` | Backend base URL without trailing slash (default `http://localhost:8787`). | **Yes** |
 | `VITE_SITE_URL` | Deployed frontend origin for `sitemap.xml`, `robots.txt`, and OG tags. | Production |
 | `VITE_CONTACT_EMAIL` | Optional contact address displayed on Privacy and Terms pages. | No |
+| `VITE_MAP_STYLE_URL` | MapLibre style for the tracking map (default OpenFreeMap Positron, no key). | No |
 
 ---
 

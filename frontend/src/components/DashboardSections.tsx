@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { lazy, Suspense, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -328,6 +328,9 @@ export function ActiveOrder({ orderId }: { orderId: string | undefined }) {
   );
 }
 
+// MapLibre is large: load it only when an active order has a map to show.
+const DeliveryMap = lazy(() => import('./DeliveryMap').then((m) => ({ default: m.DeliveryMap })));
+
 function LiveOrderBody({ id }: { id: string }) {
   const { order, live, tracking } = useLiveOrder(id, { tracking: true });
   const o = order.data;
@@ -335,7 +338,25 @@ function LiveOrderBody({ id }: { id: string }) {
   if (order.isLoading) return <Spinner label="Loading order…" />;
   if (order.error || !o) return <ErrorNote>{errorMessage(order.error)}</ErrorNote>;
   const final = o.status === 'DELIVERED' || o.status === 'CANCELLED';
+  const hasMap = Boolean(t && o.status !== 'CANCELLED' && (t.route || (t.restaurant && t.destination)));
   return (
+    <div className="space-y-5">
+    {t && o.status !== 'CANCELLED' && (
+      hasMap ? (
+        <div className="relative h-64 overflow-hidden rounded-[6px] border border-line sm:h-72">
+          <Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense>
+          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-0.5 text-[11px] text-ink-soft shadow">
+            {t.state === 'awaiting_dispatch' ? 'Route preview · rider appears when the order is picked up' : 'Simulated rider · not live GPS'}
+          </div>
+          <Link to={`/orders/${o.order_id}/track`} className="absolute right-2 bottom-2 rounded bg-surface/95 px-2 py-1 text-[11px] font-medium text-brand shadow hover:underline">Full screen</Link>
+        </div>
+      ) : t.notice ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-dashed border-line bg-bg/60 px-3 py-2 text-xs text-muted">
+          <span>{t.notice}</span>
+          {t.needs_location && !final && <Link to="/profile" className="font-medium text-brand hover:underline">Save delivery location</Link>}
+        </div>
+      ) : null
+    )}
     <div className="grid gap-5 sm:grid-cols-[1fr_minmax(0,15rem)]">
       <div className="min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -388,6 +409,7 @@ function LiveOrderBody({ id }: { id: string }) {
         )}
       </div>
       <OrderTimeline status={o.status} events={o.events} />
+    </div>
     </div>
   );
 }
@@ -459,6 +481,9 @@ export function RecentOrders({ orders }: { orders: OrderSummary[] }) {
               </Link>
               <div className="flex items-center justify-between gap-3 sm:justify-end">
                 <span className="text-sm font-semibold tabular-nums text-ink">{inr(o.total)}</span>
+                {o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && (
+                  <Link to={`/orders/${o.order_id}/track`} className="text-xs font-medium text-brand hover:underline">Track</Link>
+                )}
                 <Button
                   size="sm"
                   variant="secondary"

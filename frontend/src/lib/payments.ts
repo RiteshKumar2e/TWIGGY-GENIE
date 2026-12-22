@@ -6,7 +6,7 @@ export const PAYMENT_METHODS: Array<{ id: PaymentMethod; title: string; tag: str
     id: 'upi_demo',
     title: 'UPI',
     tag: 'Demo',
-    description: 'Simulates a UPI payment. No UPI app opens, no PIN is asked for and no money moves.',
+    description: 'Shows a demo QR that pays itself after a few seconds. No UPI app, no PIN, no money moves.',
     outcome: 'Marked "simulated success" once the order is placed.',
   },
   {

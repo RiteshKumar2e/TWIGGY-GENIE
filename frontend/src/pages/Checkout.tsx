@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Banknote, Bike, ChefHat, Clock, CreditCard, Info, LockKeyhole, MapPin, Minus, Plus, ShieldCheck, Smartphone, Trash2, XCircle } from 'lucide-react';
@@ -8,6 +8,7 @@ import type { Cart, CheckoutResult, PaymentMethod, PreviewResponse } from '../li
 import { allergenLabel, DIET_LABEL, inr } from '../lib/format';
 import { newIdempotencyKey, PAYMENT_METHODS } from '../lib/payments';
 import { AddressBook } from '../components/AddressBook';
+import { UpiQrDialog } from '../components/UpiQrDialog';
 import { Badge, Button, EmptyState, ErrorNote, Spinner, VegMark } from '../components/ui';
 
 const METHOD_ICON: Record<PaymentMethod, typeof Smartphone> = { upi_demo: Smartphone, card_demo: CreditCard, cod_demo: Banknote };
@@ -27,6 +28,7 @@ export function CheckoutPage() {
   const [method, setMethod] = useState<PaymentMethod>('upi_demo');
   const [simulateFailure, setSimulateFailure] = useState(false);
   const [ack, setAck] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const idemKey = useRef(newIdempotencyKey());
 
   const version = cart.data?.version;
@@ -85,6 +87,7 @@ export function CheckoutPage() {
       nav(`/orders/${r.order.order_id}/confirmed`, { replace: true });
     },
     onError: (e) => {
+      setQrOpen(false);
       // A failed simulation stored nothing: the same preview can be retried with a fresh key.
       idemKey.current = newIdempotencyKey();
       if (e instanceof ApiError && STALE_PREVIEW.has(e.code)) {
@@ -93,6 +96,15 @@ export function CheckoutPage() {
       }
     },
   });
+
+  // UPI demo shows a QR that completes itself; card and cash on delivery go straight to the server.
+  const startPay = () => {
+    place.reset();
+    if (method === 'upi_demo') setQrOpen(true);
+    else place.mutate();
+  };
+  const autoPay = useCallback(() => place.mutate(), [place]);
+  const cancelQr = useCallback(() => setQrOpen(false), []);
 
   const failure = place.error instanceof ApiError ? place.error : null;
   const simulatedFailure = failure?.code === 'PAYMENT_SIMULATED_FAILED';
@@ -112,7 +124,7 @@ export function CheckoutPage() {
   }
 
   const c = shown!;
-  const canPlace = Boolean(p) && !preview.isFetching && !expired && cart.data.valid && (!p!.requires_high_value_ack || ack) && !place.isPending;
+  const canPlace = Boolean(p) && !preview.isFetching && !expired && cart.data.valid && (!p!.requires_high_value_ack || ack) && !place.isPending && !qrOpen;
   const payLabel = method === 'cod_demo' ? 'Place order · pay on delivery' : `Pay ${inr(c.total)} · demo`;
 
   return (
@@ -262,7 +274,7 @@ export function CheckoutPage() {
             {place.error && !failure && <ErrorNote>{errorMessage(place.error)}</ErrorNote>}
 
             <div className="hidden lg:block">
-              <PlaceButton disabled={!canPlace} loading={place.isPending} label={payLabel} onClick={() => place.mutate()} />
+              <PlaceButton disabled={!canPlace} loading={place.isPending} label={payLabel} onClick={startPay} />
             </div>
             <p className="text-center text-[11.5px] text-muted">
               {expired ? <button type="button" className="font-medium text-brand underline" onClick={() => void preview.refetch()}>Preview expired: refresh it</button>
@@ -279,11 +291,12 @@ export function CheckoutPage() {
             <div className="text-[11px] text-muted">To pay</div>
             <div className="text-lg font-semibold tabular-nums text-ink">{inr(c.total)}</div>
           </div>
-          <PlaceButton disabled={!canPlace} loading={place.isPending} label={method === 'cod_demo' ? 'Place order' : 'Pay · demo'} onClick={() => place.mutate()} />
+          <PlaceButton disabled={!canPlace} loading={place.isPending} label={method === 'cod_demo' ? 'Place order' : 'Pay · demo'} onClick={startPay} />
         </div>
       </div>
 
-      {place.isPending && <ProcessingDialog method={method} total={c.total} />}
+      {qrOpen && <UpiQrDialog total={c.total} confirming={place.isPending} onAutoPay={autoPay} onCancel={cancelQr} />}
+      {place.isPending && !qrOpen && <ProcessingDialog method={method} total={c.total} />}
     </div>
   );
 }

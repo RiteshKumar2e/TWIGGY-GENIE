@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import type { Diet } from '../db/schema.js';
-import { env } from '../config/env.js';
+import { env, openHoursEnforced } from '../config/env.js';
 import { parseJsonArray } from '../lib/ids.js';
 import { resolvePolicy, type SafetyPolicy, type DishSafetyFacts } from '../domain/guardrails.js';
 import { resolveDeliveryPoint, isWithinOpenHours, type DeliveryPoint } from '../domain/eta.js';
@@ -57,14 +57,14 @@ export interface Availability {
 
 /**
  * The dataset's `is_open` flag is authoritative (README: "Restaurants with is_open: false
- * must not take orders"). A restaurant outside its IST opening hours (including overnight windows
- * such as 18:00-02:00) is closed too. This is always on: an env switch for it was left set to
- * false on the deployment once, and a dinner-only restaurant took orders at 2 pm.
+ * must not take orders"). Opening hours (IST, including overnight windows such as 18:00-02:00)
+ * close a restaurant only when ENFORCE_OPEN_HOURS=true; by default restaurants take orders at
+ * any time, by the owner's decision.
  */
 export function availability(r: Pick<RestaurantRow, 'isOpen' | 'isActive' | 'openHours' | 'name'>, at = new Date()): Availability {
   if (!r.isActive) return { open: false, reason: `${r.name} is currently unavailable.` };
   if (!r.isOpen) return { open: false, reason: `${r.name} is closed and is not accepting orders.` };
-  if (isWithinOpenHours(r.openHours, at) === false) {
+  if (openHoursEnforced && isWithinOpenHours(r.openHours, at) === false) {
     return { open: false, reason: `${r.name} is outside its opening hours (${r.openHours} IST).` };
   }
   return { open: true };

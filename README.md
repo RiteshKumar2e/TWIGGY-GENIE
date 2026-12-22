@@ -583,7 +583,7 @@ npm test
 docker rm -f twiggy-test-db   # when done
 ```
 
-Restaurants keep their real opening hours (most close at 23:00 IST), and some catalogue tests expect an open restaurant. After 23:00 IST those tests fail with `RESTAURANT_CLOSED`; run them during opening hours.
+Opening hours do not limit ordering by default (`ENFORCE_OPEN_HOURS=false`): every restaurant takes orders at any time, except those the dataset marks `is_open: false`, which stay closed. With `ENFORCE_OPEN_HOURS=true`, a restaurant outside its IST `open_hours` is closed too. Tests then fail after 23:00 IST, when most restaurants close.
 
 ### Checkout and demo payments
 

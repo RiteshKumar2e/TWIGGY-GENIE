@@ -59,6 +59,11 @@ const EnvSchema = z.object({
 
   // Order simulator
   SIMULATOR_ENABLED: bool.default(true),
+  /**
+   * Check each restaurant's IST opening hours. Off by default: restaurants take orders at any
+   * time. Restaurants marked is_open: false in the dataset stay closed either way.
+   */
+  ENFORCE_OPEN_HOURS: bool.default(false),
   SIMULATOR_STEP_SECONDS: z.coerce.number().int().min(1).default(45),
   SIMULATOR_TICK_SECONDS: z.coerce.number().int().min(1).default(5),
   // Delivery tracking (simulated rider). The OUT_FOR_DELIVERY leg lasts this long; the rider's
@@ -96,4 +101,7 @@ function loadEnv(): Env {
 
 export const env: Env = loadEnv();
 export const isProd = env.NODE_ENV === 'production';
+
+/** Whether restaurant opening hours limit ordering (ENFORCE_OPEN_HOURS, default false). */
+export const openHoursEnforced = env.ENFORCE_OPEN_HOURS;
 export const forceHttps = env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : isProd;

@@ -325,3 +325,52 @@ export const conversationMessages = sqliteTable(
   },
   (t) => [index('conversation_messages_conv_idx').on(t.conversationId, t.createdAt)],
 );
+
+/**
+ * Group orders: a host opens a shared basket for one restaurant and sends the link to friends.
+ * Friends add dishes under their own name; the host moves the basket into their own cart and
+ * checks out through the normal preview → confirm flow, so every guardrail still applies.
+ */
+export const groupOrders = sqliteTable(
+  'group_orders',
+  {
+    id: text('id').primaryKey(),
+    hostUserId: text('host_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    restaurantId: text('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id),
+    /** Unguessable code that forms the share link. */
+    shareCode: text('share_code').notNull(),
+    /** open = friends can add · locked = host is checking out, no more changes. */
+    status: text('status', { enum: ['open', 'locked'] }).notNull().default('open'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [uniqueIndex('group_orders_code_uq').on(t.shareCode), index('group_orders_host_idx').on(t.hostUserId)],
+);
+
+export const groupOrderItems = sqliteTable(
+  'group_order_items',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id')
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: 'cascade' }),
+    participantName: text('participant_name').notNull(),
+    /** Set when a signed-in Twiggy user added the item. */
+    participantUserId: text('participant_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** SHA-256 of the guest's participant key; lets a guest remove only their own items. */
+    participantKeyHash: text('participant_key_hash'),
+    dishId: text('dish_id')
+      .notNull()
+      .references(() => dishes.id),
+    quantity: integer('quantity').notNull(),
+    addedAt: integer('added_at').notNull().default(now),
+  },
+  (t) => [
+    index('group_order_items_group_idx').on(t.groupId),
+    check('group_order_items_qty_ck', sql`${t.quantity} > 0`),
+  ],
+);

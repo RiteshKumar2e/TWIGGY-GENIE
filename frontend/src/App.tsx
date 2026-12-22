@@ -16,6 +16,7 @@ import { OrdersPage } from './pages/Orders';
 import { ProfilePage } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
 import { DashboardPage } from './pages/Dashboard';
+import { GroupOrderPage } from './pages/GroupOrder';
 import {
   AdminLogin,
   AdminLayout,
@@ -98,6 +99,8 @@ export function App() {
         <Route element={<Layout />}>
           <Route path="/restaurants" element={<Discover />} />
           <Route path="/restaurants/:id" element={<RestaurantPage />} />
+          {/* Shared link: friends join without an account. */}
+          <Route path="/group/:code" element={<GroupOrderPage />} />
         </Route>
         <Route element={<RequireAuth><Layout /></RequireAuth>}>
           <Route path="/dashboard" element={<DashboardPage />} />

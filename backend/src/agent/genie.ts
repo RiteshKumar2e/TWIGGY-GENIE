@@ -12,6 +12,7 @@ import { decide, type GenieState } from './confirmGate.js';
 import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
 import { estimateCostUsd, getModel } from './llm.js';
 import { systemPrompt } from './prompt.js';
+import { ambientFor } from '../services/ambient.service.js';
 
 export type GenieEvent =
   | { type: 'meta'; conversation_id: string; turn: number }
@@ -255,7 +256,8 @@ export async function runGenieTurn(params: {
       });
       return null;
     });
-    let system = systemPrompt(profile, state, favs, env.HIGH_VALUE_THRESHOLD_INR);
+    const ambient = await ambientFor(profile.city).catch(() => null);
+    let system = systemPrompt(profile, state, favs, env.HIGH_VALUE_THRESHOLD_INR, ambient);
     if (serverNote) system += `\n\nSERVER EVENT THIS TURN (trusted): ${serverNote}`;
 
     const history = historyMessages(rows);

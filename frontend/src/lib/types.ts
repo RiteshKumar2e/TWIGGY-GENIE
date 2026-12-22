@@ -193,3 +193,46 @@ export interface Insights {
   favourite_dishes: Array<{ dish_id: string; name: string; restaurant_id: string; restaurant_name: string | null; times_ordered: number; price: number }>;
   average_order_value: number | null;
 }
+
+export interface GroupItem {
+  item_id: string;
+  participant_name: string;
+  dish_id: string;
+  dish_name: string;
+  veg_type: 'veg' | 'egg' | 'nonveg';
+  price: number;
+  quantity: number;
+  line_total: number;
+  mine: boolean;
+  removable: boolean;
+}
+
+export interface GroupOrder {
+  code: string;
+  status: 'open' | 'locked' | 'expired';
+  expires_at: string;
+  host_name: string;
+  is_host: boolean;
+  restaurant: RestaurantCard;
+  accepting_orders: boolean;
+  not_accepting_reason: string | null;
+  items: GroupItem[];
+  people: Array<{ name: string; item_count: number; subtotal: number }>;
+  subtotal: number;
+  estimated_total: number;
+  rules: string;
+}
+
+export interface GroupMenu {
+  restaurant: RestaurantCard;
+  accepting_orders: boolean;
+  not_accepting_reason: string | null;
+  dishes: Array<{ dish_id: string; name: string; price: number; veg_type: 'veg' | 'egg' | 'nonveg'; spice_level: number | null; rating: number | null; eta_minutes: number | null }>;
+}
+
+export interface GenieSuggestions {
+  local_time: string;
+  moment: string;
+  weather: { city: string; temperature_c: number; kind: 'rain' | 'hot' | 'cold' | 'pleasant'; summary: string } | null;
+  suggestions: string[];
+}

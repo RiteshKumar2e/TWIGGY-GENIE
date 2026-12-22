@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Clock, MapPin, Radio } from 'lucide-react';
-import { api, errorMessage, streamSse } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
+import { useLiveOrder } from '../lib/useLiveOrder';
 import { qk } from '../lib/queries';
-import type { Order, OrderEvent } from '../lib/types';
+import type { Order } from '../lib/types';
 import { allergenLabel, dateTime, DIET_LABEL, inr, STATUS_LABEL, time } from '../lib/format';
 import { OrderTimeline } from '../components/OrderTimeline';
 import { Badge, Button, ErrorNote, Spinner, VegMark } from '../components/ui';
@@ -17,37 +17,7 @@ import { successTimeline } from '../animations/gsap/transitions';
 export function OrderPage() {
   const { id = '' } = useParams();
   const qc = useQueryClient();
-  const order = useQuery({ queryKey: qk.order(id), queryFn: () => api<Order>(`/api/orders/${id}`) });
-  const [live, setLive] = useState(false);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    let stopped = false;
-    const run = async () => {
-      try {
-        setLive(true);
-        await streamSse(`/api/orders/${id}/stream`, {
-          signal: ctrl.signal,
-          onEvent: (event, data) => {
-            if (event === 'snapshot') qc.setQueryData(qk.order(id), data as Order);
-            if (event === 'status') {
-              const e = data as OrderEvent & { order_id: string };
-              qc.setQueryData<Order>(qk.order(id), (o) => (o && !o.events.some((x) => x.status === e.status) ? { ...o, status: e.status, cancellable: ['PLACED', 'ACCEPTED'].includes(e.status), events: [...o.events, { status: e.status, at: e.at, actor: 'simulator', note: e.note }] } : o));
-            }
-          },
-        });
-      } catch {
-        /* stream closed or aborted */
-      } finally {
-        if (!stopped) setLive(false);
-      }
-    };
-    void run();
-    return () => {
-      stopped = true;
-      ctrl.abort();
-    };
-  }, [id, qc]);
+  const { order, live } = useLiveOrder(id);
 
   const cancel = useMutation({
     mutationFn: () => api<Order>(`/api/orders/${id}/cancel`, { method: 'POST', json: {} }),

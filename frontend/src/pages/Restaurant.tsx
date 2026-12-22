@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Clock, Info, MapPin, Plus, Search, Star } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ArrowLeft, Clock, Info, MapPin, Plus, Search, Star, Users } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { useAddToCart, useCart } from '../lib/queries';
-import type { MenuDish, MenuResponse } from '../lib/types';
+import type { GroupOrder, MenuDish, MenuResponse } from '../lib/types';
 import { allergenLabel, inr } from '../lib/format';
 import { RestaurantCover } from '../components/RestaurantCover';
 import { Badge, Button, ErrorNote, SpiceMeter, Spinner, VegMark } from '../components/ui';
@@ -28,6 +28,11 @@ export function RestaurantPage() {
   const pendingId = signedIn ? params.get('add') : null;
   const clearPending = () => setParams((p) => { p.delete('add'); return p; }, { replace: true });
   usePageTitle(menu.data?.restaurant.name);
+  const startGroup = useMutation({
+    mutationFn: () => api<GroupOrder>('/api/groups', { method: 'POST', json: { restaurant_id: id } }),
+    onSuccess: (g) => navigate(`/group/${g.code}`),
+    onError: (e) => setNotice({ tone: 'err', text: errorMessage(e) }),
+  });
 
   const dishes = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -99,6 +104,11 @@ export function RestaurantPage() {
           <div className="flex flex-wrap gap-4 text-sm text-ink-soft">
             {r.distance_km != null && <span className="inline-flex items-center gap-1.5"><MapPin className="size-4" />{r.distance_km} km away</span>}
             <span className="inline-flex items-center gap-1.5"><Clock className="size-4" />ETA shown per dish (prep + travel)</span>
+            {signedIn && menu.data.accepting_orders && (
+              <Button size="sm" variant="secondary" className="max-sm:h-10 max-sm:w-full sm:ml-auto" loading={startGroup.isPending} onClick={() => startGroup.mutate()}>
+                <Users className="size-4" />Start a group order
+              </Button>
+            )}
           </div>
           {r.untrusted_description && (
             <p className="text-sm leading-relaxed text-ink-soft">

@@ -6,6 +6,8 @@ import { genieLimiter } from '../middleware/rateLimit.js';
 import { AppError, isAppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { createConversation, deleteConversation, listConversations, loadConversation, messageJson } from '../services/conversation.service.js';
+import { getProfile } from '../services/user.service.js';
+import { ambientFor, suggestionsFor } from '../services/ambient.service.js';
 import { assertGenieConfigured, runGenieTurn, type GenieEvent } from '../agent/genie.js';
 
 const MessageBody = z.object({ text: z.string().trim().min(1, 'Message is empty').max(1000) });
@@ -14,6 +16,13 @@ const TitleBody = z.object({ title: z.string().trim().min(1).max(80).optional() 
 export function genieRouter(): Router {
   const r = Router();
   r.use(requireAuth);
+
+  /** Starter prompts for the empty chat, shaped by the time of day and the weather in the user's city. */
+  r.get('/suggestions', async (req, res) => {
+    const profile = await getProfile(currentUser(req).id);
+    const ambient = await ambientFor(profile.city);
+    res.json({ ...ambient, suggestions: suggestionsFor(ambient) });
+  });
 
   r.get('/conversations', async (req, res) => res.json({ conversations: await listConversations(currentUser(req).id) }));
 

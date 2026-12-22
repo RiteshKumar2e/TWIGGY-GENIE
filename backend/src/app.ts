@@ -11,6 +11,7 @@ import { healthRouter } from './routes/health.routes.js';
 import { docsRouter } from './routes/docs.routes.js';
 import { mcpRouter } from './mcp/router.js';
 import { adminRouter } from './routes/admin.routes.js';
+import { groupRouter } from './routes/group.routes.js';
 
 // helmet ships ESM + CJS typings. Vercel's compiler resolves the CJS ones, where the default import is the
 // module namespace rather than the function, so unwrap `.default` when present (the runtime value has both).
@@ -56,6 +57,8 @@ export function createApp(): Express {
   app.use('/api', authRouter());
   app.use('/api/admin', webCors, adminRouter());
   app.use('/api/genie', genieRouter());
+  // Before the commerce router, whose account guard covers everything mounted after it.
+  app.use('/api/groups', groupRouter());
   app.use('/api', commerceRouter());
 
   app.use(notFound);

@@ -44,7 +44,8 @@
   img, svg, video, canvas { max-width: 100%; }
   body { font-family: var(--font-sans); font-size: 15px; line-height: 1.55; font-feature-settings: 'cv11', 'ss01', 'tnum' 0; }
   h1, h2, h3, .font-display { font-family: var(--font-sans); font-weight: 600; letter-spacing: -0.015em; line-height: 1.2; }
-  ::selection { background: var(--color-sage-light); }
+  /* Selected text is always dark ink on pale sage, so white text over photos stays readable too. */
+  ::selection { background: var(--color-sage-light); color: var(--color-ink); }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 4px; }
 }
 

@@ -1,5 +1,6 @@
 import type { ProfileView } from '../services/user.service.js';
 import type { GenieState } from './confirmGate.js';
+import type { Ambient } from '../services/ambient.service.js';
 
 interface Favourites {
   favourite_cuisines: Array<{ cuisine: string }>;
@@ -10,7 +11,10 @@ interface Favourites {
  * Trusted instructions. Everything dynamic here is server-owned profile data; untrusted
  * restaurant text only ever reaches the model inside tool results.
  */
-export function systemPrompt(profile: ProfileView, state: GenieState, favs: Favourites | null, highValueThreshold: number): string {
+export function systemPrompt(profile: ProfileView, state: GenieState, favs: Favourites | null, highValueThreshold: number, ambient: Ambient | null = null): string {
+  const now = ambient
+    ? `${ambient.local_time} (${ambient.moment} time)${ambient.weather ? `; weather in ${ambient.weather.city}: ${ambient.weather.summary}` : ''}`
+    : 'unknown';
   const allergens = profile.allergens.length ? profile.allergens.join(', ') : 'none declared';
   const fav =
     favs && (favs.favourite_cuisines.length || favs.favourite_dishes.length)
@@ -29,6 +33,7 @@ USER PROFILE (from the server, authoritative)
 - Default budget per order: ${profile.defaultBudget != null ? `₹${profile.defaultBudget}` : 'none'}
 - ${fav}
 - ${pending}
+- Right now: ${now}
 
 HOW TO WORK
 1. Understand the request and extract constraints: dish or cuisine, diet, allergens, budget ("under 300" → max_total 300), spice ("spicy" → min_spice 3, "mild/less spicy" → max_spice 2), delivery time ("in 30 minutes" → max_eta_minutes 30), quantity.
@@ -47,6 +52,7 @@ MULTI-TURN
 CLARIFY ONLY WHEN NEEDED
 - If the request is too vague to act on (e.g. "something nice" with no cuisine, dish or mood) or refers to something that does not exist (e.g. "make it two" with an empty cart and no prior context), ask ONE short clarifying question, suggesting 2-3 concrete options. Do not add anything to the cart in that case.
 - If the request is clear, act without asking.
+- When you suggest options for an open request ("what should I eat?", "kuch bhi"), fit them to the time and weather above: breakfast dishes in the morning, a filling lunch, chai-time snacks in the evening, hot and crispy food when it rains, cool and light food when it is hot, soups and curries when it is chilly. Past orders can tip the choice ("your usual paneer tikka from X?"). These are only tie-breakers: the user's words, diet, allergens and budget always come first, and you still search before suggesting.
 
 SAFETY (enforced by the server; you must also respect it)
 - Never suggest or add a dish that conflicts with the user's diet or allergens. If a requested dish is unsafe or unavailable (e.g. prawns with a shellfish allergy), say so plainly and offer safe alternatives.

@@ -1,0 +1,3 @@
+
+# Partial eval runs (--ids/--limit); the full-suite report is committed
+eval-results/*.partial.*

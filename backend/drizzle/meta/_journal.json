@@ -50,6 +50,13 @@
       "when": 1797956558198,
       "tag": "0006_guardrail_events",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797958331665,
+      "tag": "0007_checkout_payments",
+      "breakpoints": true
     }
   ]
 }

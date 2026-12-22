@@ -8,6 +8,7 @@ import { normalizeAllergens } from '../domain/allergens.js';
 import { stricterDiet } from '../domain/diet.js';
 import { checkBudget, checkDish, isHighValue, type SafetyPolicy } from '../domain/guardrails.js';
 import { estimateEta, type EtaEstimate } from '../domain/eta.js';
+import { priceBreakdown, type PriceLine } from '../domain/pricing.js';
 import {
   availability,
   deliverable,
@@ -51,13 +52,20 @@ export interface CartView {
   subtotal: number;
   delivery_fee: number;
   platform_fee: number;
+  /** Tax in whole rupees; 0 unless TAX_RATE_BPS is configured. */
+  tax: number;
+  tax_rate_percent: number;
   total: number;
+  /** The same total in paise, as payment records store it. */
+  total_paise: number;
+  /** Each charge with a plain explanation, in display order. */
+  price_lines: PriceLine[];
   eta: EtaEstimate | null;
   restrictions: { diet: Diet; allergens: string[]; budget_limit: number | null; budget_source: string | null };
   high_value: boolean;
   valid: boolean;
   issues: CartIssue[];
-  delivery: { city: string | null; address: string | null; point: string | null };
+  delivery: { city: string | null; address: string | null; point: string | null; address_id: string | null };
 }
 
 /** Internal: cart plus loaded rows, used by both view_cart and preview/place. */
@@ -79,13 +87,14 @@ export async function getOrCreateCart(userId: string): Promise<CartRow> {
   return created;
 }
 
+/** Server-side pricing for a subtotal: every total in the app comes from here. */
+export function pricing(subtotal: number) {
+  return priceBreakdown(subtotal, { deliveryFee: env.DELIVERY_FEE_INR, platformFee: env.PLATFORM_FEE_INR, taxRateBps: env.TAX_RATE_BPS });
+}
+
 export function fees(subtotal: number) {
-  if (subtotal === 0) return { delivery_fee: 0, platform_fee: 0, total: 0 };
-  return {
-    delivery_fee: env.DELIVERY_FEE_INR,
-    platform_fee: env.PLATFORM_FEE_INR,
-    total: subtotal + env.DELIVERY_FEE_INR + env.PLATFORM_FEE_INR,
-  };
+  const p = pricing(subtotal);
+  return { delivery_fee: p.delivery_fee, platform_fee: p.platform_fee, total: p.total };
 }
 
 /** Loads the cart and re-validates every line against current data and policy. */
@@ -148,7 +157,7 @@ function buildView(
     };
   });
   const subtotal = outLines.reduce((s, l) => s + l.line_total, 0);
-  const f = fees(subtotal);
+  const f = pricing(subtotal);
   const budget = checkBudget(f.total, policy);
   if (!budget.ok) issues.push({ code: 'BUDGET_EXCEEDED', message: budget.message ?? 'Over budget.' });
 
@@ -164,7 +173,13 @@ function buildView(
     items: outLines,
     item_count: outLines.reduce((s, l) => s + l.quantity, 0),
     subtotal,
-    ...f,
+    delivery_fee: f.delivery_fee,
+    platform_fee: f.platform_fee,
+    tax: f.tax,
+    tax_rate_percent: f.tax_rate_percent,
+    total: f.total,
+    total_paise: f.total_paise,
+    price_lines: f.lines,
     eta,
     restrictions: { diet: policy.diet, allergens: policy.allergens, budget_limit: policy.budgetLimit, budget_source: policy.budgetSource },
     high_value: isHighValue(f.total),
@@ -174,6 +189,7 @@ function buildView(
       city: ctx.profile.city,
       address: ctx.profile.deliveryAddress,
       point: ctx.deliveryPoint?.source ?? null,
+      address_id: ctx.profile.selectedAddressId,
     },
   };
 }

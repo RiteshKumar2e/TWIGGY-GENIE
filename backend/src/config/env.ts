@@ -49,6 +49,8 @@ const EnvSchema = z.object({
   // Commerce rules
   DELIVERY_FEE_INR: z.coerce.number().int().min(0).default(25),
   PLATFORM_FEE_INR: z.coerce.number().int().min(0).default(5),
+  /** Tax on the item total in basis points (500 = 5%). 0 = no tax is charged. */
+  TAX_RATE_BPS: z.coerce.number().int().min(0).max(5000).default(0),
   HIGH_VALUE_THRESHOLD_INR: z.coerce.number().int().positive().default(2000),
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().min(30).default(600),
   DELIVERY_SPEED_KMPH: z.coerce.number().positive().default(30),

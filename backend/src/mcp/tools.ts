@@ -148,7 +148,7 @@ export interface ToolDef<I extends z.ZodObject = z.ZodObject> {
   input: I;
   output: z.ZodObject;
   annotations: { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint: boolean };
-  run: (userId: string, args: z.infer<I>) => Promise<unknown>;
+  run: (userId: string, args: z.infer<I>, ctx?: { client: 'genie' | 'mcp' }) => Promise<unknown>;
 }
 
 const def = <I extends z.ZodObject>(d: ToolDef<I>): ToolDef<I> => d;
@@ -227,7 +227,8 @@ export const TOOLS = [
     input: placeOrderInput,
     output: orderOutput,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    run: (u, a) => placeOrder(u, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true }),
+    // Contract unchanged: MCP and Genie orders are Cash on Delivery (demo), payment PAYMENT_DUE.
+    run: (u, a, ctx) => placeOrder(u, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true, payment: { method: 'cod_demo', channel: ctx?.client ?? 'mcp' } }),
   }),
   def({
     name: 'track_order',

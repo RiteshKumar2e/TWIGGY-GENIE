@@ -137,7 +137,7 @@ type CatalogContext = Awaited<ReturnType<typeof loadUserContext>>;
 function guestContext(city: string | null): CatalogContext {
   const guest: ProfileView = {
     userId: 'guest', email: null, kind: 'standard', role: 'customer', displayName: null, city, deliveryAddress: null,
-    deliveryLat: null, deliveryLng: null, diet: 'nonveg', allergens: [], defaultBudget: null,
+    deliveryLat: null, deliveryLng: null, selectedAddressId: null, diet: 'nonveg', allergens: [], defaultBudget: null,
   };
   return { profile: guest, deliveryPoint: resolveDeliveryPoint(guest) };
 }

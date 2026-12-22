@@ -4,6 +4,7 @@ import { logger } from '../lib/logger.js';
 
 /** Refusal codes that count as a guardrail doing its job (not validation noise or auth). */
 export const GUARDRAIL_CODES = new Set([
+  'PRICE_MISMATCH',
   'ALLERGEN_VIOLATION',
   'ALLERGEN_INFO_MISSING',
   'DIET_VIOLATION',

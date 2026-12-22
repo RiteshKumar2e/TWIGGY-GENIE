@@ -82,6 +82,8 @@ export const userProfiles = sqliteTable('user_profiles', {
   /** Optional precise delivery point. When absent, the city reference point is used for ETA. */
   deliveryLat: real('delivery_lat'),
   deliveryLng: real('delivery_lng'),
+  /** The saved address (user_addresses) currently copied into the delivery fields above, if any. */
+  selectedAddressId: text('selected_address_id'),
   updatedAt: integer('updated_at').notNull().default(now),
 });
 
@@ -209,9 +211,17 @@ export const orders = sqliteTable(
     deliveryFee: integer('delivery_fee').notNull(),
     platformFee: integer('platform_fee').notNull(),
     total: integer('total').notNull(),
+    /** Tax charged, whole rupees. 0 unless TAX_RATE_BPS is configured. */
+    taxAmount: integer('tax_amount').notNull().default(0),
     etaMinutes: integer('eta_minutes'),
     deliveryCity: text('delivery_city'),
     deliveryAddress: text('delivery_address'),
+    /** Copied from the saved address at placement, so later edits do not rewrite history. */
+    deliveryAddressId: text('delivery_address_id'),
+    addressLabel: text('address_label'),
+    recipientName: text('recipient_name'),
+    recipientPhone: text('recipient_phone'),
+    deliveryInstructions: text('delivery_instructions'),
     dietApplied: text('diet_applied', { enum: DIETS }).notNull(),
     allergensAppliedJson: text('allergens_applied_json').notNull(),
     createdAt: integer('created_at').notNull().default(now),
@@ -420,4 +430,76 @@ export const guardrailEvents = sqliteTable(
     createdAt: integer('created_at').notNull().default(now),
   },
   (t) => [index('guardrail_events_created_idx').on(t.createdAt), index('guardrail_events_code_idx').on(t.code, t.createdAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Saved delivery addresses and simulated payments
+// ---------------------------------------------------------------------------
+
+export const ADDRESS_LABELS = ['home', 'work', 'other'] as const;
+
+export const userAddresses = sqliteTable(
+  'user_addresses',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    label: text('label', { enum: ADDRESS_LABELS }).notNull(),
+    recipientName: text('recipient_name').notNull(),
+    phone: text('phone'),
+    addressLine: text('address_line').notNull(),
+    city: text('city').notNull(),
+    lat: real('lat'),
+    lng: real('lng'),
+    instructions: text('instructions'),
+    createdAt: integer('created_at').notNull().default(now),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [index('user_addresses_user_idx').on(t.userId, t.updatedAt)],
+);
+
+/** Demo payment methods only: Twiggy never connects to a real payment system. */
+export const PAYMENT_METHODS = ['upi_demo', 'card_demo', 'cod_demo'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+/**
+ * SIMULATED_SUCCESS: UPI/Card demo, nothing was charged.
+ * PAYMENT_DUE: Cash on Delivery demo; the app collects nothing.
+ * REFUNDED_SIMULATION: a simulated payment whose order was cancelled.
+ * CANCELLED: a Cash on Delivery order that was cancelled, so nothing is due any more.
+ * A failed simulation is never stored: its transaction rolls back with the order.
+ */
+export const PAYMENT_STATUSES = ['SIMULATED_SUCCESS', 'PAYMENT_DUE', 'REFUNDED_SIMULATION', 'CANCELLED'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export const payments = sqliteTable(
+  'payments',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    method: text('method', { enum: PAYMENT_METHODS }).notNull(),
+    /** Integer paise. */
+    amountPaise: integer('amount_paise').notNull(),
+    currency: text('currency').notNull().default('INR'),
+    status: text('status', { enum: PAYMENT_STATUSES }).notNull(),
+    /** Always true: every payment in Twiggy is a simulation. Kept explicit for reports. */
+    isSimulated: integer('is_simulated', { mode: 'boolean' }).notNull().default(true),
+    /** 'web' checkout, 'mcp' / 'genie' placement. */
+    channel: text('channel').notNull(),
+    /** Client-generated key for web checkout retries; one result per (user, key). */
+    idempotencyKey: text('idempotency_key'),
+    createdAt: integer('created_at').notNull().default(now),
+    updatedAt: integer('updated_at').notNull().default(now),
+  },
+  (t) => [
+    uniqueIndex('payments_order_uq').on(t.orderId),
+    uniqueIndex('payments_user_idem_uq').on(t.userId, t.idempotencyKey),
+    index('payments_status_idx').on(t.status, t.createdAt),
+    index('payments_method_idx').on(t.method, t.createdAt),
+  ],
 );

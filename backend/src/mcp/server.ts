@@ -46,7 +46,7 @@ async function execute(def: ToolDef, args: unknown, authInfo: AuthInfo | undefin
     return fail('UNAUTHENTICATED', 'Authentication required.');
   }
   try {
-    const result = await def.run(userId, args as never);
+    const result = await def.run(userId, args as never, { client: authInfo?.extra?.client === 'genie' ? 'genie' : 'mcp' });
     logger.info('mcp.tool', { tool: def.name, user: userId, ok: true, ms: Date.now() - started });
     return ok(result);
   } catch (e) {

@@ -34,6 +34,10 @@ export const ERROR_STATUS = {
   ILLEGAL_TRANSITION: 409,
   NOT_CANCELLABLE: 409,
   ORDER_ACTIVE: 409,
+  /** Web checkout: the total the customer saw differs from the confirmed total. */
+  PRICE_MISMATCH: 409,
+  /** Demo payment simulated as failed; nothing was stored. */
+  PAYMENT_SIMULATED_FAILED: 402,
   INTERNAL: 500,
   SERVICE_UNAVAILABLE: 503,
 } as const;

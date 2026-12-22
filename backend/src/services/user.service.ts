@@ -25,6 +25,7 @@ export interface ProfileView {
   deliveryAddress: string | null;
   deliveryLat: number | null;
   deliveryLng: number | null;
+  selectedAddressId: string | null;
   diet: Diet;
   allergens: string[];
   defaultBudget: number | null;
@@ -169,6 +170,7 @@ export async function getProfile(userId: string): Promise<ProfileView> {
       deliveryAddress: schema.userProfiles.deliveryAddress,
       deliveryLat: schema.userProfiles.deliveryLat,
       deliveryLng: schema.userProfiles.deliveryLng,
+      selectedAddressId: schema.userProfiles.selectedAddressId,
       diet: schema.userPreferences.diet,
       allergensJson: schema.userPreferences.allergensJson,
       defaultBudget: schema.userPreferences.defaultBudget,
@@ -191,6 +193,10 @@ export async function updateProfile(userId: string, input: ProfileInput): Promis
   if (input.deliveryAddress !== undefined) profilePatch.deliveryAddress = input.deliveryAddress;
   if (input.deliveryLat !== undefined) profilePatch.deliveryLat = input.deliveryLat;
   if (input.deliveryLng !== undefined) profilePatch.deliveryLng = input.deliveryLng;
+  // Editing the delivery fields by hand detaches them from any saved address.
+  if (input.city !== undefined || input.deliveryAddress !== undefined || input.deliveryLat !== undefined || input.deliveryLng !== undefined) {
+    profilePatch.selectedAddressId = null;
+  }
   const prefPatch: Partial<typeof schema.userPreferences.$inferInsert> = { updatedAt: now };
   if (input.diet !== undefined) prefPatch.diet = input.diet;
   if (input.allergens !== undefined) prefPatch.allergensJson = JSON.stringify(normalizeAllergens(input.allergens));

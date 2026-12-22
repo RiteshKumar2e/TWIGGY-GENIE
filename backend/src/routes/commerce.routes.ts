@@ -10,6 +10,35 @@ import { reorder } from '../services/reorder.service.js';
 import { computeTracking, getTracking, loadTrackingInputs, persistPosition, trackingEvents, type TrackingInputs, type TrackingView } from '../services/tracking.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
+import { ADDRESS_LABELS, PAYMENT_METHODS } from '../db/schema.js';
+import { createAddress, deleteAddress, listAddresses, selectAddress, updateAddress } from '../services/address.service.js';
+import { checkout } from '../services/payment.service.js';
+
+const AddressBody = z.object({
+  label: z.enum(ADDRESS_LABELS),
+  recipient_name: z.string().trim().min(1).max(80),
+  phone: z.string().trim().regex(/^+?[0-9][0-9 -]{6,18}$/, 'Enter a valid phone number.').nullish(),
+  address_line: z.string().trim().min(5).max(300),
+  city: z.string().trim().min(2).max(60),
+  lat: z.number().min(-90).max(90).nullish(),
+  lng: z.number().min(-180).max(180).nullish(),
+  instructions: z.string().trim().max(200).nullish(),
+  select: z.boolean().optional(),
+}).refine((b) => (b.lat == null) === (b.lng == null), { message: 'Give both latitude and longitude, or neither.' });
+const addressInput = (b: z.infer<typeof AddressBody>) => ({
+  label: b.label, recipientName: b.recipient_name, phone: b.phone ?? null, addressLine: b.address_line, city: b.city,
+  lat: b.lat ?? null, lng: b.lng ?? null, instructions: b.instructions ?? null,
+});
+
+/** Web checkout. No card, UPI or bank details exist in this schema, by design. */
+const CheckoutBody = z.object({
+  confirmation_id: z.string().min(10).max(100),
+  payment_method: z.enum(PAYMENT_METHODS),
+  expected_total: z.number().int().min(0),
+  idempotency_key: z.string().trim().min(16).max(80).regex(/^[A-Za-z0-9_-]+$/),
+  high_value_confirmed: z.boolean().optional(),
+  simulate_failure: z.boolean().optional(),
+}).strict();
 
 /** Query strings arrive as strings: coerce, then reuse the exact MCP input schema. */
 function coerceQuery(q: Request['query']): Record<string, unknown> {
@@ -71,8 +100,31 @@ export function commerceRouter(): Router {
 
   r.post('/orders', async (req, res) => {
     const a = parse(placeOrderInput, req.body);
-    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true }));
+    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true, payment: { method: 'cod_demo', channel: 'web' } }));
   });
+
+  /** Checkout with a demo payment method. Same confirmation rules as place_order, plus total and idempotency checks. */
+  r.post('/checkout/place', async (req, res) => {
+    const b = parse(CheckoutBody, req.body);
+    const out = await checkout(currentUser(req).id, {
+      confirmationId: b.confirmation_id, method: b.payment_method, expectedTotal: b.expected_total,
+      idempotencyKey: b.idempotency_key, highValueConfirmed: b.high_value_confirmed === true, simulateFailure: b.simulate_failure === true,
+    });
+    res.status(out.replayed ? 200 : 201).json(out);
+  });
+
+  // Saved delivery addresses: the caller's own only.
+  r.get('/addresses', async (req, res) => res.json(await listAddresses(currentUser(req).id)));
+  r.post('/addresses', async (req, res) => {
+    const b = parse(AddressBody, req.body);
+    res.status(201).json(await createAddress(currentUser(req).id, addressInput(b), b.select !== false));
+  });
+  r.put('/addresses/:id', async (req, res) => {
+    const b = parse(AddressBody, req.body);
+    res.json(await updateAddress(currentUser(req).id, String(req.params.id), addressInput(b)));
+  });
+  r.post('/addresses/:id/select', async (req, res) => res.json(await selectAddress(currentUser(req).id, String(req.params.id))));
+  r.delete('/addresses/:id', async (req, res) => res.json(await deleteAddress(currentUser(req).id, String(req.params.id))));
 
   r.get('/orders', async (req, res) => {
     const q = parse(z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), page_size: z.coerce.number().int().min(1).max(50).default(20) }), req.query);

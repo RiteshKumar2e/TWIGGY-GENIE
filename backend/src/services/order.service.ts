@@ -1,11 +1,13 @@
 import { and, asc, desc, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
-import type { OrderStatus } from '../db/schema.js';
+import type { OrderStatus, PaymentMethod, PaymentStatus } from '../db/schema.js';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { canonicalJson, newConfirmationId, newId, parseJsonArray, sha256 } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
 import { loadCartState, type CartState, type CartView } from './cart.service.js';
+import { selectedAddressFor } from './address.service.js';
+import { paymentJson, type PaymentChannel } from './payment.service.js';
 
 // ---------------------------------------------------------------------------
 // Lifecycle state machine
@@ -40,12 +42,14 @@ function snapshotOf(state: CartState) {
     subtotal: v.subtotal,
     delivery_fee: v.delivery_fee,
     platform_fee: v.platform_fee,
+    tax: v.tax,
     total: v.total,
     diet: v.restrictions.diet,
     allergens: v.restrictions.allergens,
     budget_limit: v.restrictions.budget_limit,
     delivery_city: v.delivery.city,
     delivery_address: v.delivery.address,
+    delivery_address_id: v.delivery.address_id,
   };
 }
 type Snapshot = ReturnType<typeof snapshotOf>;
@@ -136,7 +140,25 @@ export async function acknowledgeHighValueOrder(userId: string, confirmationId: 
 // place_order
 // ---------------------------------------------------------------------------
 
-export async function placeOrder(userId: string, input: { confirmationId: string; highValueConfirmed?: boolean }) {
+/**
+ * How the order is paid. Every method is a demo: nothing is charged and no card or UPI details
+ * exist anywhere in the system. MCP and Genie orders default to Cash on Delivery (demo), whose
+ * payment stays PAYMENT_DUE because the app never collects money.
+ */
+export interface PlacePayment {
+  method: PaymentMethod;
+  channel: PaymentChannel;
+  /** Web checkout: client-generated key, stored with the payment so a retry returns the same order. */
+  idempotencyKey?: string;
+  /** Web checkout: the total the customer saw. Must equal the confirmed total, to the rupee. */
+  expectedTotal?: number;
+  /** Demo only: roll the whole placement back as if the payment had failed. */
+  simulateFailure?: boolean;
+}
+const DEFAULT_PAYMENT: PlacePayment = { method: 'cod_demo', channel: 'mcp' };
+
+export async function placeOrder(userId: string, input: { confirmationId: string; highValueConfirmed?: boolean; payment?: PlacePayment }) {
+  const payment = input.payment ?? DEFAULT_PAYMENT;
   if (!input.confirmationId) throw new AppError('CONFIRMATION_REQUIRED', 'place_order requires the confirmation_id returned by preview_order.');
   const conf = await db.select().from(schema.orderConfirmations).where(eq(schema.orderConfirmations.id, input.confirmationId)).get();
   // Unknown and foreign confirmations get the same answer: no ownership oracle.
@@ -145,6 +167,9 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
   }
   if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
+  if (payment.expectedTotal !== undefined && payment.expectedTotal !== conf.total) {
+    throw new AppError('PRICE_MISMATCH', `The amount on your screen (₹${payment.expectedTotal}) does not match the confirmed total (₹${conf.total}). Review the order again.`, { expected_total: payment.expectedTotal, confirmed_total: conf.total });
+  }
   if (conf.highValue && !isAcknowledged(conf.highValueAckAt)) {
     // MCP clients own the conversation with the user. The flag counts only after this confirmation
     // was refused once (a negative high_value_ack_at), so the client must have asked again.
@@ -175,6 +200,8 @@ export async function placeOrder(userId: string, input: { confirmationId: string
   const orderId = newId('ord');
   const now = Date.now();
   const v = state.view;
+  const address = await selectedAddressFor(userId, v.delivery.address_id);
+  const paymentStatus: PaymentStatus = payment.method === 'cod_demo' ? 'PAYMENT_DUE' : 'SIMULATED_SUCCESS';
 
   // Atomic section: consume confirmation + lock cart version + create order + clear cart.
   // libSQL write transactions are serialised, so two concurrent calls cannot both succeed.
@@ -209,10 +236,16 @@ export async function placeOrder(userId: string, input: { confirmationId: string
       subtotal: v.subtotal,
       deliveryFee: v.delivery_fee,
       platformFee: v.platform_fee,
+      taxAmount: v.tax,
       total: v.total,
       etaMinutes: v.eta?.etaMinutes ?? null,
       deliveryCity: v.delivery.city,
       deliveryAddress: v.delivery.address,
+      deliveryAddressId: address?.id ?? null,
+      addressLabel: address?.label ?? null,
+      recipientName: address?.recipientName ?? null,
+      recipientPhone: address?.phone ?? null,
+      deliveryInstructions: address?.instructions ?? null,
       dietApplied: v.restrictions.diet,
       allergensAppliedJson: JSON.stringify(v.restrictions.allergens),
       createdAt: now,
@@ -233,9 +266,28 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     );
     await tx.insert(schema.orderEvents).values({ id: newId('evt'), orderId, status: 'PLACED', actor: 'user', note: 'Order placed after explicit confirmation.', createdAt: now });
     await tx.delete(schema.cartItems).where(eq(schema.cartItems.cartId, conf.cartId));
+    // The payment record is written in the same transaction as the order: both exist or neither.
+    await tx.insert(schema.payments).values({
+      id: newId('pay'),
+      orderId,
+      userId,
+      method: payment.method,
+      amountPaise: v.total_paise,
+      currency: 'INR',
+      status: paymentStatus,
+      isSimulated: true,
+      channel: payment.channel,
+      idempotencyKey: payment.idempotencyKey ?? null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (payment.simulateFailure && payment.method !== 'cod_demo') {
+      // Thrown inside the transaction: the order, items, payment, cart clear and confirmation use all roll back.
+      throw new AppError('PAYMENT_SIMULATED_FAILED', 'Demo payment failed (simulated). No order was placed and nothing was charged. Your cart is unchanged; you can try again.');
+    }
   });
 
-  logger.info('order.placed', { orderId, userId, total: v.total });
+  logger.info('order.placed', { orderId, userId, total: v.total, payment: payment.method, channel: payment.channel });
   return getOrderForUser(userId, orderId);
 }
 
@@ -255,11 +307,12 @@ export async function getOrderForUser(userId: string, orderId?: string) {
     ? await db.select().from(schema.orders).where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get()
     : await db.select().from(schema.orders).where(eq(schema.orders.userId, userId)).orderBy(desc(schema.orders.createdAt), desc(schema.orders.id)).limit(1).get();
   if (!order) throw new AppError('NOT_FOUND', orderId ? `Order ${orderId} not found.` : 'You have no orders yet.');
-  const [items, events, restaurant] = await Promise.all([
+  const [items, events, restaurant, pay] = await Promise.all([
     db.select().from(schema.orderItems).where(eq(schema.orderItems.orderId, order.id)).orderBy(asc(schema.orderItems.dishId)).all(),
     db.select().from(schema.orderEvents).where(eq(schema.orderEvents.orderId, order.id)).orderBy(asc(schema.orderEvents.createdAt)).all(),
     db.select({ id: schema.restaurants.id, name: schema.restaurants.name, city: schema.restaurants.city, cuisine: schema.restaurants.cuisine })
       .from(schema.restaurants).where(eq(schema.restaurants.id, order.restaurantId)).get(),
+    db.select().from(schema.payments).where(and(eq(schema.payments.orderId, order.id), eq(schema.payments.userId, userId))).get(),
   ]);
   return {
     order_id: order.id,
@@ -277,11 +330,17 @@ export async function getOrderForUser(userId: string, orderId?: string) {
     subtotal: order.subtotal,
     delivery_fee: order.deliveryFee,
     platform_fee: order.platformFee,
+    tax: order.taxAmount,
     total: order.total,
     eta_minutes: order.etaMinutes,
     estimated_delivery_at: order.etaMinutes != null ? new Date(order.createdAt + order.etaMinutes * 60_000).toISOString() : null,
     delivery_city: order.deliveryCity,
     delivery_address: order.deliveryAddress,
+    delivery_details: order.recipientName || order.deliveryInstructions || order.addressLabel
+      ? { label: order.addressLabel, recipient_name: order.recipientName, phone: order.recipientPhone, instructions: order.deliveryInstructions }
+      : null,
+    /** Demo payment record; null for orders placed before payments were recorded. */
+    payment: pay ? paymentJson(pay) : null,
     diet_applied: order.dietApplied,
     allergens_applied: parseJsonArray(order.allergensAppliedJson) ?? [],
     cancellable: CANCELLABLE.includes(order.status),
@@ -300,9 +359,12 @@ export async function listOrders(userId: string, page = 1, pageSize = 20) {
       createdAt: schema.orders.createdAt,
       restaurantId: schema.orders.restaurantId,
       restaurantName: schema.restaurants.name,
+      paymentMethod: schema.payments.method,
+      paymentStatus: schema.payments.status,
     })
     .from(schema.orders)
     .innerJoin(schema.restaurants, eq(schema.restaurants.id, schema.orders.restaurantId))
+    .leftJoin(schema.payments, and(eq(schema.payments.orderId, schema.orders.id), eq(schema.payments.userId, userId)))
     .where(eq(schema.orders.userId, userId))
     .orderBy(desc(schema.orders.createdAt), desc(schema.orders.id))
     .limit(size + 1)
@@ -327,6 +389,7 @@ export async function listOrders(userId: string, page = 1, pageSize = 20) {
       placed_at: new Date(r.createdAt).toISOString(),
       restaurant: { id: r.restaurantId, name: r.restaurantName },
       items: itemsByOrder.get(r.id) ?? [],
+      payment: r.paymentMethod && r.paymentStatus ? { method: r.paymentMethod, status: r.paymentStatus } : null,
     })),
   };
 }
@@ -344,6 +407,13 @@ async function transition(orderId: string, from: OrderStatus, to: OrderStatus, a
     if (userId) conds.push(eq(schema.orders.userId, userId));
     const res = await tx.update(schema.orders).set({ status: to, updatedAt: now }).where(and(...conds));
     if (res.rowsAffected !== 1) return false;
+    if (to === 'CANCELLED') {
+      // A cancelled order owes nothing: a simulated payment is marked refunded (simulation), a COD one cancelled.
+      await tx.update(schema.payments).set({
+        status: sql`CASE WHEN ${schema.payments.status} = 'SIMULATED_SUCCESS' THEN 'REFUNDED_SIMULATION' WHEN ${schema.payments.status} = 'PAYMENT_DUE' THEN 'CANCELLED' ELSE ${schema.payments.status} END`,
+        updatedAt: now,
+      }).where(eq(schema.payments.orderId, orderId));
+    }
     await tx.insert(schema.orderEvents).values({ id: newId('evt'), orderId, status: to, actor, note, createdAt: now });
     return true;
   });
@@ -422,6 +492,7 @@ export async function deleteOrder(userId: string, orderId: string): Promise<{ de
   // The tracking table may not exist yet if migration 0005 has not been applied.
   await db.delete(schema.deliveryTracking).where(eq(schema.deliveryTracking.orderId, order.id)).catch(() => undefined);
   await db.transaction(async (tx) => {
+    await tx.delete(schema.payments).where(and(eq(schema.payments.orderId, order.id), eq(schema.payments.userId, userId)));
     await tx.delete(schema.orderEvents).where(eq(schema.orderEvents.orderId, order.id));
     await tx.delete(schema.orderItems).where(eq(schema.orderItems.orderId, order.id));
     await tx.delete(schema.orders).where(and(eq(schema.orders.id, order.id), eq(schema.orders.userId, userId)));

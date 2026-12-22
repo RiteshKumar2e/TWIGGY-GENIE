@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   BarChart3,
+  Wallet,
   Bike,
   FileWarning,
   ClipboardCheck,
@@ -29,7 +30,8 @@ import { ResponsiveTable } from '../components/ResponsiveTable';
 import { PasswordInput } from '../components/PasswordInput';
 import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui';
 import { ALL_ALLERGENS, allergenLabel, CITIES, CUISINES, dateTime, inr, STATUS_LABEL } from '../lib/format';
-import type { Diet, OrderStatus } from '../lib/types';
+import type { Diet, OrderStatus, PaymentMethod, PaymentStatus } from '../lib/types';
+import { METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE } from '../lib/payments';
 
 type AdminMe = { admin: { id: string; email: string | null; role: string } | null };
 
@@ -111,6 +113,7 @@ type AdminDish = {
 };
 
 type AdminOrderSummary = {
+  payment?: { method: PaymentMethod; status: PaymentStatus; simulated: boolean } | null;
   id: string;
   status: OrderStatus;
   total: number;
@@ -275,6 +278,7 @@ const ADMIN_NAV: NavGroup[] = [
       { to: '/admin/restaurants', label: 'Restaurants', icon: Store },
       { to: '/admin/dishes', label: 'Dishes & Menus', icon: Package },
       { to: '/admin/orders', label: 'Orders', icon: Receipt },
+      { to: '/admin/payments', label: 'Payments (demo)', icon: Wallet },
       { to: '/admin/categories', label: 'Categories & Cuisines', icon: Tags },
     ],
   },
@@ -310,6 +314,7 @@ function adminBreadcrumbs(pathname: string): Crumb[] {
     '/admin/restaurants': 'Restaurants',
     '/admin/dishes': 'Dishes & Menus',
     '/admin/orders': 'Orders',
+    '/admin/payments': 'Payments (demo)',
     '/admin/categories': 'Categories & Cuisines',
     '/admin/analytics': 'Analytics',
     '/admin/evaluations': 'Evaluations',
@@ -432,7 +437,7 @@ export function BarSeriesCard({ title, subtitle, items, formatValue, emptyText }
   );
 }
 
-function Pager({ page, totalPages, onPage }: { page: number; totalPages: number; onPage: (p: number) => void }) {
+export function Pager({ page, totalPages, onPage }: { page: number; totalPages: number; onPage: (p: number) => void }) {
   if (totalPages <= 1) return null;
   return (
     <div className="mt-4 flex items-center justify-between text-xs text-muted">
@@ -468,7 +473,7 @@ export function AdminDashboard() {
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Gross order value" value={inr(o.gross_order_value)} hint={`Avg order ${inr(o.average_order_value)}`} />
+        <StatCard label="Gross order value" value={inr(o.gross_order_value)} hint={`Order value, not revenue: all payments are demos (₹0 collected) · avg ${inr(o.average_order_value)}`} />
         <StatCard label="Total orders" value={o.total_orders.toLocaleString()} hint={`${o.orders_today.toLocaleString()} today · ${o.active_orders.toLocaleString()} active`} />
         <StatCard label="Customers" value={o.total_users.toLocaleString()} hint={`${o.active_users.toLocaleString()} active accounts`} />
         <StatCard label="Catalogue" value={`${o.total_restaurants.toLocaleString()} restaurants`} hint={`${o.active_restaurants} active · ${o.closed_restaurants} closed · ${o.open_restaurants} open · ${o.total_dishes.toLocaleString()} dishes (${o.active_dishes} active)`} />
@@ -1182,6 +1187,8 @@ export function AdminOrders() {
   const [restaurantId, setRestaurantId] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [payMethod, setPayMethod] = useState('');
+  const [payStatus, setPayStatus] = useState('');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -1194,8 +1201,8 @@ export function AdminOrders() {
   });
 
   const data = useQuery({
-    queryKey: ['admin-orders', search, status, city, restaurantId, dateFrom, dateTo, page],
-    queryFn: () => adminApi<{ orders: AdminOrderSummary[]; total: number; total_pages: number }>(`/api/admin/orders?page=${page}&page_size=25&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}${city ? `&city=${encodeURIComponent(city)}` : ''}${restaurantId ? `&restaurant_id=${encodeURIComponent(restaurantId)}` : ''}${dateFrom ? `&date_from=${dateFrom}` : ''}${dateTo ? `&date_to=${dateTo}` : ''}`),
+    queryKey: ['admin-orders', search, status, city, restaurantId, dateFrom, dateTo, payMethod, payStatus, page],
+    queryFn: () => adminApi<{ orders: AdminOrderSummary[]; total: number; total_pages: number }>(`/api/admin/orders?page=${page}&page_size=25&search=${encodeURIComponent(search)}${status ? `&status=${status}` : ''}${city ? `&city=${encodeURIComponent(city)}` : ''}${restaurantId ? `&restaurant_id=${encodeURIComponent(restaurantId)}` : ''}${dateFrom ? `&date_from=${dateFrom}` : ''}${dateTo ? `&date_to=${dateTo}` : ''}${payMethod ? `&payment_method=${payMethod}` : ''}${payStatus ? `&payment_status=${payStatus}` : ''}`),
     enabled: !dateFrom || !dateTo || dateFrom <= dateTo,
   });
 
@@ -1243,6 +1250,14 @@ export function AdminOrders() {
           <option value="">All restaurants</option>
           {restaurants.data?.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.city}</option>)}
         </select>
+        <select className="input h-9 w-auto text-sm" value={payMethod} onChange={(e) => { setPayMethod(e.target.value); setPage(1); }} aria-label="Filter orders by payment method">
+          <option value="">All payment methods</option>
+          {(Object.keys(METHOD_LABEL) as PaymentMethod[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}
+        </select>
+        <select className="input h-9 w-auto text-sm" value={payStatus} onChange={(e) => { setPayStatus(e.target.value); setPage(1); }} aria-label="Filter orders by payment status">
+          <option value="">All payment statuses</option>
+          {(Object.keys(PAYMENT_STATUS_LABEL) as PaymentStatus[]).map((s) => <option key={s} value={s}>{PAYMENT_STATUS_LABEL[s]}</option>)}
+        </select>
         <label className="flex items-center gap-2 text-xs text-muted">From <input className="input h-9 text-sm" type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} /></label>
         <label className="flex items-center gap-2 text-xs text-muted">To <input className="input h-9 text-sm" type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} /></label>
       </div>
@@ -1260,6 +1275,7 @@ export function AdminOrders() {
                   <th className="px-4 py-3">Restaurant & Customer</th>
                   <th className="px-4 py-3">Placed</th>
                   <th className="px-4 py-3 text-right">Total</th>
+                  <th className="px-4 py-3">Payment (demo)</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
@@ -1274,6 +1290,14 @@ export function AdminOrders() {
                     </td>
                     <td className="px-4 py-3 text-xs text-muted">{dateTime(o.created_at)}</td>
                     <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">{inr(o.total)}</td>
+                    <td className="px-4 py-3 text-xs">
+                      {o.payment ? (
+                        <div className="space-y-1">
+                          <div className="text-ink-soft">{METHOD_LABEL[o.payment.method]}</div>
+                          <Badge tone={PAYMENT_STATUS_TONE[o.payment.status]}>{PAYMENT_STATUS_LABEL[o.payment.status]}</Badge>
+                        </div>
+                      ) : <span className="text-muted">None recorded</span>}
+                    </td>
                     <td className="px-4 py-3"><Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status] ?? o.status}</Badge></td>
                     <td className="px-5 py-3 text-right">
                       <Button size="sm" variant="ghost" onClick={() => { setErr(''); setSelectedId(o.id); }}>Manage</Button>

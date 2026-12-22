@@ -13,8 +13,9 @@ import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui'
 import { loadStyle } from '../components/DeliveryMap';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { dateTime, inr, STATUS_LABEL } from '../lib/format';
-import type { OrderStatus, TrackingState } from '../lib/types';
-import { BarSeriesCard, StatCard } from './Admin';
+import type { OrderStatus, Payment, PaymentMethod, PaymentStatus, TrackingState } from '../lib/types';
+import { METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE } from '../lib/payments';
+import { BarSeriesCard, Pager, StatCard } from './Admin';
 
 /* ------------------------------------------------------------------------------------------ */
 /* Live deliveries                                                                              */
@@ -516,6 +517,103 @@ export function AdminFlaggedDescriptions() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Payments (demo)                                                                              */
+/* ------------------------------------------------------------------------------------------ */
+
+type AdminPaymentRow = Payment & { order_id: string; order_status: OrderStatus; restaurant: string; customer_email: string | null; customer_name: string | null };
+type AdminPaymentsData = {
+  payments: AdminPaymentRow[];
+  total: number;
+  total_pages: number;
+  summary: {
+    collected_revenue_paise: number;
+    simulated_success_paise: number;
+    cod_due_paise: number;
+    refunded_simulation_paise: number;
+    by_method: Array<{ method: PaymentMethod; label: string; count: number; amount_paise: number }>;
+    by_status: Array<{ status: PaymentStatus; count: number; amount_paise: number }>;
+    note: string;
+  };
+};
+const rupees = (paise: number) => inr(Math.round(paise / 100));
+
+export function AdminPayments() {
+  const [method, setMethod] = useState('');
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const data = useQuery({
+    queryKey: ['admin-payments', method, status, search, page],
+    queryFn: () => adminApi<AdminPaymentsData>(`/api/admin/payments?page=${page}&page_size=25${method ? `&method=${method}` : ''}${status ? `&status=${status}` : ''}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`),
+  });
+  const s = data.data?.summary;
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Operations"
+        title="Payments (demo)"
+        description="Every payment record in the database. All of them are simulations: no money was charged or collected, so amounts here are order values, not revenue."
+      />
+      {data.error && <ErrorNote>{errorMessage(data.error)}</ErrorNote>}
+      {s && (
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label="Collected revenue" value={rupees(s.collected_revenue_paise)} hint="Always ₹0: no real payments exist" />
+          <StatCard label="Simulated UPI / card" value={rupees(s.simulated_success_paise)} hint="Marked paid in the demo only" />
+          <StatCard label="Cash on Delivery due" value={rupees(s.cod_due_paise)} hint="Never collected by the app" />
+          <StatCard label="Refunded (simulated)" value={rupees(s.refunded_simulation_paise)} hint="Cancelled demo payments" />
+        </div>
+      )}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <input className="input h-9 max-w-xs text-sm" placeholder="Search order ID or email…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} aria-label="Search payments" />
+        <select className="input h-9 w-auto text-sm" value={method} onChange={(e) => { setMethod(e.target.value); setPage(1); }} aria-label="Filter by payment method">
+          <option value="">All methods</option>
+          {(Object.keys(METHOD_LABEL) as PaymentMethod[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}{s ? ` (${s.by_method.find((x) => x.method === m)?.count ?? 0})` : ''}</option>)}
+        </select>
+        <select className="input h-9 w-auto text-sm" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label="Filter by payment status">
+          <option value="">All statuses</option>
+          {(Object.keys(PAYMENT_STATUS_LABEL) as PaymentStatus[]).map((x) => <option key={x} value={x}>{PAYMENT_STATUS_LABEL[x]}{s ? ` (${s.by_status.find((y) => y.status === x)?.count ?? 0})` : ''}</option>)}
+        </select>
+      </div>
+      {data.isLoading ? <Spinner /> : (data.data?.payments.length ?? 0) === 0 ? (
+        <div className="card"><EmptyState title="No payments match" /></div>
+      ) : (
+        <div className="card overflow-x-auto">
+          <table className="w-full min-w-[860px] text-left text-sm">
+            <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
+              <tr>
+                <th className="px-5 py-3">Order</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Method</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Simulated</th>
+                <th className="px-5 py-3">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {data.data!.payments.map((p) => (
+                <tr key={p.payment_id}>
+                  <td className="px-5 py-3"><div className="font-mono text-xs text-ink">{p.order_id}</div><div className="text-xs text-muted">{p.restaurant} · {STATUS_LABEL[p.order_status] ?? p.order_status}</div></td>
+                  <td className="px-4 py-3 text-xs"><div className="text-ink">{p.customer_name ?? '—'}</div><div className="text-muted">{p.customer_email ?? '—'}</div></td>
+                  <td className="px-4 py-3 text-xs text-ink-soft">{METHOD_LABEL[p.method]}<div className="text-muted">via {p.channel}</div></td>
+                  <td className="px-4 py-3 text-right font-medium tabular-nums">{rupees(p.amount_paise)}</td>
+                  <td className="px-4 py-3"><Badge tone={PAYMENT_STATUS_TONE[p.status]}>{PAYMENT_STATUS_LABEL[p.status]}</Badge></td>
+                  <td className="px-4 py-3 text-xs">{p.simulated ? 'Yes · no money moved' : 'No'}</td>
+                  <td className="px-5 py-3 text-xs text-muted">{dateTime(p.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Pager page={page} totalPages={data.data?.total_pages ?? 1} onPage={setPage} />
+      {s && <p className="mt-3 text-xs text-muted">{s.note}</p>}
     </div>
   );
 }

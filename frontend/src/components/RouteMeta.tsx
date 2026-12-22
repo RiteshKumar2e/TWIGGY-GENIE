@@ -21,6 +21,12 @@ const ROUTES: [RegExp, Meta][] = [
   [/^\/orders\/[^/]+$/, { title: 'Order status', noindex: true }],
   [/^\/orders$/, { title: 'Your orders', noindex: true }],
   [/^\/profile$/, { title: 'Account', noindex: true }],
+  [/^\/dashboard$/, { title: 'Dashboard', noindex: true }],
+  [/^\/dashboard\/orders\/[^/]+$/, { title: 'Order status', noindex: true }],
+  [/^\/dashboard\/orders$/, { title: 'Your orders', noindex: true }],
+  [/^\/dashboard\/cart$/, { title: 'Cart', noindex: true }],
+  [/^\/dashboard\/(profile|addresses|preferences)$/, { title: 'Account', noindex: true }],
+  [/^\/group\/[^/]+$/, { title: 'Group order', noindex: true }],
 ];
 const NOT_FOUND: Meta = { title: 'Page not found', noindex: true };
 

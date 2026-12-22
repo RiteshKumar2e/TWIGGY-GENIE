@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, CheckCircle2, Clock, CloudRain, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Sun, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { LogoMark } from '../brand/Logo';
 import { useReveal } from '../animations/hooks/useReveal';
 import { api, errorMessage, streamSse } from '../lib/api';
 import { qk, useCart, useProfile } from '../lib/queries';
-import type { Cart, Conversation, GenieMessage, GenieSuggestions, ToolTrace as Trace } from '../lib/types';
+import type { Cart, Conversation, GenieMessage, GenieSuggestions, Order, ToolTrace as Trace } from '../lib/types';
 import { allergenLabel, DIET_LABEL, inr, STATUS_FLOW, STATUS_LABEL, time } from '../lib/format';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import { Markdown } from '../components/Markdown';
@@ -395,7 +395,13 @@ function Thinking() {
 /** G3: the order's live status, pushed over SSE straight into the chat. */
 function LiveOrderCard({ id }: { id: string }) {
   const { order, live } = useLiveOrder(id);
+  const qc = useQueryClient();
   const o = order.data;
+  // Cancelling is a plain API call, so it works even when the AI service is down.
+  const cancel = useMutation({
+    mutationFn: () => api<Order>(`/api/orders/${id}/cancel`, { method: 'POST', json: {} }),
+    onSuccess: (next) => { qc.setQueryData(qk.order(id), next); void qc.invalidateQueries({ queryKey: qk.orders }); },
+  });
   const step = o ? STATUS_FLOW.indexOf(o.status as (typeof STATUS_FLOW)[number]) : -1;
   const finished = o?.status === 'DELIVERED' || o?.status === 'CANCELLED';
   return (
@@ -414,8 +420,16 @@ function LiveOrderCard({ id }: { id: string }) {
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span>{o?.restaurant?.name}{o?.estimated_delivery_at && !finished ? ` · arriving around ${time(o.estimated_delivery_at)}` : ''}</span>
-        <Link to={`/orders/${id}`} className="font-medium text-brand hover:underline">Order details →</Link>
+        <span className="flex items-center gap-3">
+          {o?.cancellable && (
+            <button type="button" onClick={() => { if (confirm('Cancel this order?')) cancel.mutate(); }} disabled={cancel.isPending} className="font-medium text-danger hover:underline disabled:opacity-50">
+              {cancel.isPending ? 'Cancelling…' : 'Cancel order'}
+            </button>
+          )}
+          <Link to={`/orders/${id}`} className="font-medium text-brand hover:underline">Order details →</Link>
+        </span>
       </div>
+      {cancel.error && <ErrorNote>{errorMessage(cancel.error)}</ErrorNote>}
     </div>
   );
 }

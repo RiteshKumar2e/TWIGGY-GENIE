@@ -150,3 +150,23 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
 
   return <div ref={box} className="size-full" aria-label="Delivery map" role="region" />;
 }
+
+/** Map before any order exists: the saved delivery pin, or just the city when no pin is saved. */
+export function LocationMap({ lat, lng, pinned }: { lat: number; lng: number; pinned: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!box.current) return;
+    const m = new maplibregl.Map({
+      container: box.current,
+      style: STYLE_URL,
+      center: [lng, lat],
+      zoom: pinned ? 14 : 11,
+      attributionControl: { compact: true },
+      cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
+    });
+    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    if (pinned) new maplibregl.Marker({ element: pin('home', 'Your delivery location') }).setLngLat([lng, lat]).addTo(m);
+    return () => m.remove();
+  }, [lat, lng, pinned]);
+  return <div ref={box} className="size-full" aria-label="Delivery location map" role="region" />;
+}

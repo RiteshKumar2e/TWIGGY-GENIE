@@ -18,7 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../lib/api';
-import { qk, useAddToCart, useCart } from '../lib/queries';
+import { qk, useAddToCart, useCart, useProfile } from '../lib/queries';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Conversation, GenieMessage, OrderSummary, Profile, ReorderResult, SearchResponse, ToolTrace } from '../lib/types';
 import { CUISINES, dateTime, DIET_LABEL, inr, STATUS_LABEL, time, TOOL_LABEL } from '../lib/format';
@@ -311,20 +311,53 @@ export function ActiveOrder({ orderId }: { orderId: string | undefined }) {
       {orderId ? (
         <LiveOrderBody id={orderId} />
       ) : (
-        <div className="rounded-[6px] border border-dashed border-line bg-bg/60 px-4 py-8 text-center">
+        <div className="space-y-4">
+        <IdleMap />
+        <div className="rounded-[6px] border border-dashed border-line bg-bg/60 px-4 py-6 text-center">
           <p className="text-sm font-medium text-ink">No active order right now</p>
           <p className="mt-1 text-xs text-muted">Browse local menus or ask Genie for dishes matching your preferences.</p>
-          <p className="mx-auto mt-2 flex max-w-sm items-center justify-center gap-1.5 text-[11px] text-muted">
-            <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            Once your order is out for delivery, you can follow the rider here on a live map (simulated, not GPS).
-          </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Link to="/restaurants"><Button size="sm" variant="secondary" className="rounded-[6px]">Explore restaurants</Button></Link>
             <Link to="/genie"><Button size="sm" className="rounded-[6px]">Start Genie chat</Button></Link>
           </div>
         </div>
+        </div>
       )}
     </section>
+  );
+}
+
+// City centres, same values as the backend's CITY_REFERENCE_POINTS (backend/src/domain/eta.ts).
+const CITY_CENTRE: Record<string, { lat: number; lng: number }> = {
+  bengaluru: { lat: 12.9716, lng: 77.5946 },
+  mumbai: { lat: 19.076, lng: 72.8777 },
+  delhi: { lat: 28.6139, lng: 77.209 },
+  hyderabad: { lat: 17.385, lng: 78.4867 },
+  chennai: { lat: 13.0827, lng: 80.2707 },
+  pune: { lat: 18.5204, lng: 73.8567 },
+};
+
+const LocationMap = lazy(() => import('./DeliveryMap').then((m) => ({ default: m.LocationMap })));
+
+/** Before an order exists: show where it will be delivered, so the rider map has a home pin later. */
+function IdleMap() {
+  const profile = useProfile();
+  const p = profile.data;
+  if (!p) return null;
+  const pinned = p.delivery_lat != null && p.delivery_lng != null;
+  const centre = pinned ? { lat: p.delivery_lat!, lng: p.delivery_lng! } : CITY_CENTRE[(p.city ?? '').toLowerCase()];
+  if (!centre) return null;
+  return (
+    <div className="relative h-56 overflow-hidden rounded-[6px] border border-line sm:h-64">
+      <Suspense fallback={<Spinner label="Loading map…" />}><LocationMap lat={centre.lat} lng={centre.lng} pinned={pinned} /></Suspense>
+      <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-between gap-2 rounded bg-surface/95 px-3 py-2 text-xs shadow">
+        <span className="flex items-center gap-1.5 text-ink-soft">
+          <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          {pinned ? 'Your delivery pin. When an order is out for delivery, the rider shows here (simulated, not GPS).' : `Showing ${p.city}. Save your delivery pin to track orders on this map.`}
+        </span>
+        <Link to="/profile" className="font-medium text-brand hover:underline">{pinned ? 'Change pin' : 'Save delivery pin'}</Link>
+      </div>
+    </div>
   );
 }
 

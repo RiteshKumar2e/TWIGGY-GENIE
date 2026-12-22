@@ -19,6 +19,8 @@ export interface NavItem {
   icon: LucideIcon;
   end?: boolean;
   badge?: number;
+  /** Shows a pulsing "live" dot, e.g. while an order is being delivered. */
+  live?: boolean;
 }
 
 export interface NavGroup {
@@ -89,6 +91,7 @@ export function DashboardShell({
   breadcrumbs,
   headerRight,
   banner,
+  sidebarExtra,
   mainRef,
   children,
 }: {
@@ -100,6 +103,8 @@ export function DashboardShell({
   breadcrumbs: Crumb[];
   headerRight?: ReactNode;
   banner?: ReactNode;
+  /** Rendered above the account card in the expanded sidebar (e.g. a live order card). */
+  sidebarExtra?: ReactNode;
   mainRef?: React.RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
@@ -234,6 +239,12 @@ export function DashboardShell({
                           {!isCollapsed && (
                             <span className="flex-1 truncate">{item.label}</span>
                           )}
+                          {item.live && (
+                            <span className={`relative flex size-2 ${isCollapsed ? 'absolute right-2 top-1.5' : 'ml-auto'}`} aria-label="Live">
+                              <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+                              <span className="relative inline-flex size-2 rounded-full bg-success" />
+                            </span>
+                          )}
                           {!isCollapsed && item.badge != null && item.badge > 0 && (
                             <span className="ml-auto grid min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[10.5px] font-semibold leading-5 text-surface tabular-nums">
                               {item.badge}
@@ -260,6 +271,7 @@ export function DashboardShell({
 
   const renderFooter = (isCollapsed: boolean) => (
     <div className="shrink-0 border-t border-line bg-bg p-3">
+      {!isCollapsed && sidebarExtra && <div className="mb-3">{sidebarExtra}</div>}
       {isCollapsed ? (
         <div className="flex flex-col items-center gap-2">
           <div

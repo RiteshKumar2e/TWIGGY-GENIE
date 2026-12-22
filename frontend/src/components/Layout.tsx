@@ -1,9 +1,12 @@
 import { useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Compass,
+  Heart,
   LayoutDashboard,
+  LifeBuoy,
+  Users,
   Map as MapIcon,
   MapPin,
   MessagesSquare,
@@ -13,7 +16,9 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useCart, useProfile } from '../lib/queries';
+import { qk, useCart, useProfile } from '../lib/queries';
+import type { OrderSummary } from '../lib/types';
+import { STATUS_LABEL } from '../lib/format';
 import { useAuth } from '../store/auth';
 import { Logo } from '../brand/Logo';
 import { DashboardShell, type Crumb, type NavGroup } from './DashboardShell';
@@ -41,6 +46,9 @@ function customerBreadcrumbs(pathname: string): Crumb[] {
     return [root, { label: 'My cart', to: '/cart' }, { label: 'Checkout' }];
   if (pathname.startsWith('/dashboard/addresses')) return [root, { label: 'Saved addresses' }];
   if (pathname.startsWith('/dashboard/preferences')) return [root, { label: 'Food preferences' }];
+  if (pathname.startsWith('/favourites')) return [root, { label: 'Favourites' }];
+  if (pathname.startsWith('/group-order')) return [root, { label: 'Group order' }];
+  if (pathname.startsWith('/help')) return [root, { label: 'Help & support' }];
   if (pathname.startsWith('/profile') || pathname.startsWith('/dashboard/profile'))
     return [root, { label: 'Account settings' }];
   return [root, { label: 'Workspace' }];
@@ -56,6 +64,14 @@ export function Layout() {
   const loc = useLocation();
   const main = useRef<HTMLElement>(null);
   const count = cart.data?.item_count ?? 0;
+  // Same cache as the dashboard. While an order is moving, refresh so the sidebar status stays current.
+  const orders = useQuery({
+    queryKey: qk.orders,
+    queryFn: () => api<{ orders: OrderSummary[] }>('/api/orders?page_size=20'),
+    enabled: signedIn,
+    refetchInterval: (q) => (q.state.data?.orders.some((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED') ? 15_000 : false),
+  });
+  const activeOrder = orders.data?.orders.find((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED');
 
   useGSAP(
     () => {
@@ -123,8 +139,10 @@ export function Layout() {
       label: 'Orders',
       items: [
         { to: '/orders', label: 'My orders', icon: Receipt },
-        { to: '/track', label: 'Track order', icon: MapIcon },
+        { to: '/track', label: 'Track order', icon: MapIcon, live: Boolean(activeOrder) },
         { to: '/cart', label: 'My cart', icon: ShoppingBag, badge: count > 0 ? count : undefined },
+        { to: '/favourites', label: 'Favourites', icon: Heart },
+        { to: '/group-order', label: 'Group order', icon: Users },
       ],
     },
     {
@@ -135,7 +153,32 @@ export function Layout() {
         { to: '/profile', label: 'Account settings', icon: Settings },
       ],
     },
+    {
+      label: 'Support',
+      items: [{ to: '/help', label: 'Help & support', icon: LifeBuoy }],
+    },
   ];
+
+  // Live order card above the account card, like a food app's "order on the way" strip.
+  const liveCard = activeOrder ? (
+    <Link
+      to={`/orders/${activeOrder.order_id}/track`}
+      className="block rounded-[8px] border border-sage bg-surface p-3 shadow-sm transition-colors hover:bg-brand-soft"
+    >
+      <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-success">
+        <span className="relative flex size-2" aria-hidden="true">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+          <span className="relative inline-flex size-2 rounded-full bg-success" />
+        </span>
+        Live order
+      </span>
+      <span className="mt-1 block truncate text-[13px] font-medium text-ink">{activeOrder.restaurant.name}</span>
+      <span className="mt-0.5 flex items-center justify-between text-xs text-muted">
+        <span>{STATUS_LABEL[activeOrder.status] ?? activeOrder.status}</span>
+        <span className="font-medium text-brand">Track →</span>
+      </span>
+    </Link>
+  ) : null;
 
   const p = profile.data;
   const displayName = p?.name?.trim() || p?.email?.split('@')[0] || 'Customer';
@@ -193,6 +236,7 @@ export function Layout() {
       breadcrumbs={customerBreadcrumbs(loc.pathname)}
       headerRight={headerRight}
       banner={demoBanner}
+      sidebarExtra={liveCard}
       mainRef={main}
     >
       <Outlet />

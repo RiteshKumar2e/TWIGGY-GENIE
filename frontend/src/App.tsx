@@ -14,6 +14,9 @@ import { CheckoutPage } from './pages/Checkout';
 import { OrderPage } from './pages/Order';
 import { TrackOrderPage } from './pages/TrackOrder';
 import { TrackHubPage } from './pages/TrackHub';
+import { FavouritesPage } from './pages/Favourites';
+import { GroupHubPage } from './pages/GroupHub';
+import { HelpPage } from './pages/Help';
 import { OrdersPage } from './pages/Orders';
 import { ProfilePage } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
@@ -123,6 +126,9 @@ export function App() {
           <Route path="/orders/:id" element={<OrderPage />} />
           <Route path="/orders/:id/track" element={<TrackOrderPage />} />
           <Route path="/track" element={<TrackHubPage />} />
+          <Route path="/favourites" element={<FavouritesPage />} />
+          <Route path="/group-order" element={<GroupHubPage />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route path="/profile" element={<ProfilePage />} />
         </Route>
         <Route path="/admin/login" element={<AdminLogin />} />

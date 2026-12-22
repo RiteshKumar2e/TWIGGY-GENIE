@@ -307,8 +307,17 @@ export function GenieActivity() {
 
 export function ActiveOrder({ orderId }: { orderId: string | undefined }) {
   return (
-    <section className="card p-5">
-      <SectionHead title="Active order" action={orderId ? <MoreLink to={`/orders/${orderId}`}>Order details</MoreLink> : undefined} />
+    <section className={`card p-5 ${orderId ? 'border-sage shadow-md' : ''}`}>
+      {orderId && (
+        <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-success">
+          <span className="relative flex size-2" aria-hidden="true">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+            <span className="relative inline-flex size-2 rounded-full bg-success" />
+          </span>
+          Live
+        </span>
+      )}
+      <SectionHead title={orderId ? 'Your order is on its way' : 'Active order'} action={orderId ? <MoreLink to={`/orders/${orderId}`}>Order details</MoreLink> : undefined} />
       {orderId ? (
         <LiveOrderBody id={orderId} />
       ) : (

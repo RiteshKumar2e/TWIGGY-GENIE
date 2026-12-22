@@ -383,7 +383,10 @@ export async function runGenieTurn(params: {
     const suggestsItems = /(^|\n)\s*([-*•]|\d+[.)])\s+\S|\*\*[^*\n]{3,}\*\*/.test(full);
     if (invented.length || inventedNames.length || (!hasCatalogData && suggestsItems)) {
       logger.warn('genie.ungrounded_reply', { conversationId, amounts: invented, names: inventedNames, no_catalog_data: !hasCatalogData });
-      full = replyFromSearch(lastSearch);
+      // With a preview on screen, the card itself carries the real items and total.
+      full = preview && state.pending
+        ? `Your order preview is ready: **₹${state.pending.total}** in total, including fees. Please check the items on the card and reply **yes** to place it, or tell me what to change.`
+        : replyFromSearch(lastSearch);
       finalMessages = undefined;
     }
     if (!full.trim()) {

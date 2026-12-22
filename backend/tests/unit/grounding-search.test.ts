@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knownNumbers, quotedAmounts, replyFromSearch, ungroundedAmounts } from '../../src/agent/grounding.js';
+import { knownNumbers, quotedAmounts, replyFromSearch, ungroundedAmounts, ungroundedNames } from '../../src/agent/grounding.js';
 import { queryTokens, spiceHint } from '../../src/services/catalog.service.js';
 
 describe('reply grounding', () => {
@@ -43,5 +43,18 @@ describe('search query words', () => {
     expect(spiceHint('less spicy biryani')).toEqual({ maxSpice: 2 });
     expect(spiceHint('mild curry')).toEqual({ maxSpice: 2 });
     expect(spiceHint('paneer')).toEqual({});
+  });
+});
+
+describe('dish-name grounding', () => {
+  const sources = [JSON.stringify({ items: [{ name: 'Kadai Paneer (Regular)' }] })];
+
+  it('accepts names Twiggy returned, with a quantity prefix, and ignores bold labels', () => {
+    const reply = '- **1× Kadai Paneer (Regular)** from Tadka Cafe\n- **Delivery Fee:** ₹30\n- **Diet & Allergens**: all veg';
+    expect(ungroundedNames(reply, sources)).toEqual([]);
+  });
+
+  it('flags a dish no tool returned', () => {
+    expect(ungroundedNames('1. **Veg Chinese Platter** is great tonight', sources)).toEqual(['Veg Chinese Platter']);
   });
 });

@@ -50,9 +50,12 @@ export function ungroundedNames(reply: string, sources: string[]): string[] {
   const out: string[] = [];
   for (const line of reply.split('\n')) {
     if (!/^\s*([-*•]|\d+[.)])\s+/.test(line)) continue;
-    const m = /\*\*([^*\n]{3,80})\*\*/.exec(line);
+    const m = /\*\*([^*\n]{3,80})\*\*(.?)/.exec(line);
     if (!m) continue;
-    const name = m[1]!.replace(/[:\-–—\s]+$/, '').trim();
+    // "**Delivery fee:** ₹30" is a label, not a dish.
+    if (/:\s*$/.test(m[1]!) || m[2] === ':') continue;
+    // "1 × Kadai Paneer" → "Kadai Paneer".
+    const name = m[1]!.replace(/^\s*\d+\s*[×x*]\s*/i, '').replace(/[\-–—\s]+$/, '').trim();
     if (/₹|\d{2,}/.test(name)) continue; // a price or total in bold, checked by ungroundedAmounts
     if (!corpus.includes(name.toLowerCase())) out.push(name);
   }
@@ -69,7 +72,8 @@ export function replyFromSearch(data: Record<string, unknown> | null): string {
   for (const r of results.slice(0, 3)) {
     const matches = Array.isArray(r.top_matches) ? (r.top_matches as SearchMatch[]) : [];
     for (const d of matches.slice(0, 2)) {
-      if (typeof d.name === 'string' && typeof d.price === 'number') lines.push(`- **${d.name}** at ₹${d.price} from ${String(r.name)}`);
+      const line = `- **${String(d.name)}** at ₹${String(d.price)} from ${String(r.name)}`;
+      if (typeof d.name === 'string' && typeof d.price === 'number' && !lines.includes(line)) lines.push(line);
     }
   }
   if (!lines.length) {

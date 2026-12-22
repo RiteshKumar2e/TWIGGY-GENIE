@@ -90,6 +90,33 @@ function RestaurantCard({ r, to }: { r: PublicRestaurant; to: { to: string; stat
   );
 }
 
+/** Phone layout of a restaurant: photo on the left, details on the right, full content width. */
+function RestaurantRow({ r, to }: { r: PublicRestaurant; to: { to: string; state?: unknown } }) {
+  const img = restaurantImage(r.cuisine, r.restaurant_id);
+  return (
+    <Link {...to} className="flex gap-3.5 overflow-hidden rounded-xl border border-line bg-surface p-2.5 active:bg-subtle">
+      <div className="relative aspect-square w-[6.5rem] shrink-0 overflow-hidden rounded-lg bg-subtle min-[400px]:w-28">
+        {img && <img src={img} alt="" loading="lazy" decoding="async" className="size-full object-cover" />}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 py-0.5 pr-1">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-[15px] font-semibold leading-snug text-ink">{r.name}</h3>
+          {r.rating != null && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-success-soft px-1.5 py-0.5 text-xs font-semibold text-success">
+              <Star className="size-3 fill-current" aria-hidden />{r.rating.toFixed(1)}
+            </span>
+          )}
+        </div>
+        <p className="text-xs font-medium text-brand-deep">{r.cuisine}</p>
+        <p className="line-clamp-1 text-xs text-muted">{r.top_matches.map((d) => d.name).join(' · ')}</p>
+        <p className="text-xs text-ink-soft">
+          {r.fastest_eta_minutes != null && <>~{r.fastest_eta_minutes} min · </>}from {inr(r.cheapest_eligible_price)} · {r.city}
+        </p>
+      </div>
+    </Link>
+  );
+}
+
 function CollectionCard({ c, href }: { c: (typeof COLLECTIONS)[number]; href: { to: string; state?: unknown } }) {
   const q = usePublicSearch({ ...c.params, page_size: 1 });
   return (
@@ -318,7 +345,7 @@ export function Landing() {
             <div className="mt-8 min-h-[22rem]">
               {restaurants.isLoading && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true" aria-label="Loading restaurants">
-                  {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-80 animate-pulse rounded-xl bg-subtle" />)}
+                  {Array.from({ length: 4 }, (_, i) => <div key={i} className="h-80 animate-pulse rounded-xl bg-subtle max-md:h-32" />)}
                 </div>
               )}
               {restaurants.isError && (
@@ -327,7 +354,14 @@ export function Landing() {
               {restaurants.data && restaurants.data.results.length === 0 && (
                 <p className="rounded-xl border border-line bg-bg p-6 text-sm text-ink-soft">No open {cuisine ?? ''} restaurants in {city} at the moment. Try another city or cuisine.</p>
               )}
-              {restaurants.data && restaurants.data.results.length > 0 && (
+              {restaurants.data && restaurants.data.results.length > 0 && isMobile && (
+                <ul className="grid gap-3" aria-label={`Top rated restaurants in ${city}`}>
+                  {restaurants.data.results.map((r) => (
+                    <li key={r.restaurant_id}><RestaurantRow r={r} to={{ to: `/restaurants/${r.restaurant_id}` }} /></li>
+                  ))}
+                </ul>
+              )}
+              {restaurants.data && restaurants.data.results.length > 0 && !isMobile && (
                 <Carousel
                   key={`${city}-${cuisine}`}
                   title={`Top rated restaurants in ${city}`}

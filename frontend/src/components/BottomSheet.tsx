@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 /**
@@ -17,7 +18,7 @@ export function BottomSheet({ title, onClose, children, footer }: { title: strin
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" className="absolute inset-0 bg-[#18221C]/40" aria-label="Close" onClick={onClose} />
       <div className="sheet-up relative flex max-h-[88dvh] w-full flex-col rounded-t-2xl border-t border-line bg-surface shadow-xl">
@@ -31,6 +32,7 @@ export function BottomSheet({ title, onClose, children, footer }: { title: strin
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4">{children}</div>
         {footer && <div className="safe-bottom border-t border-line px-5 pt-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

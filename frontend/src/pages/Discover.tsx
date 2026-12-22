@@ -161,7 +161,30 @@ export function Discover() {
       />
       )}
 
-      {!filtered && featured.data && (
+      {!filtered && featured.data && isMobile && featured.data.results.length > 0 && (
+        <section aria-label="Top rated near you" className="space-y-3">
+          <div>
+            <h2 className="text-lg text-ink">Top rated near you</h2>
+            <p className="text-sm text-muted">Highest-rated restaurants {featured.data.city ? `delivering in ${featured.data.city}` : 'across all six cities'}</p>
+          </div>
+          <ul className="card divide-y divide-line overflow-hidden">
+            {featured.data.results.map((r) => (
+              <li key={r.restaurant_id}>
+                <Link to={`/restaurants/${r.restaurant_id}`} className="flex items-center gap-3 px-3 py-2.5 active:bg-subtle">
+                  <RestaurantCover cuisine={r.cuisine} name={r.name} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-ink">{r.name}</div>
+                    <div className="text-xs text-muted">{r.cuisine}{r.fastest_eta_minutes != null ? ` · from ${r.fastest_eta_minutes} min` : ''}</div>
+                  </div>
+                  {r.rating != null && <span className="shrink-0 text-xs font-medium text-success">★ {r.rating.toFixed(1)}</span>}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!filtered && featured.data && !isMobile && (
         <Carousel
           title="Top rated near you"
           subtitle={`Highest-rated restaurants ${featured.data.city ? `delivering in ${featured.data.city}` : 'across all six cities'}`}

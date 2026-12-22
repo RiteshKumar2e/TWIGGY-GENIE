@@ -702,7 +702,7 @@ export function AdminUsers() {
               <div className="flex flex-wrap gap-1.5">
                 {ALL_ALLERGENS.map((a) => {
                   const selected = form.allergens.includes(a);
-                  return <button type="button" key={a} aria-pressed={selected} onClick={() => setForm({ ...form, allergens: selected ? form.allergens.filter((x) => x !== a) : [...form.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
+                  return <button type="button" key={a} aria-pressed={selected} onClick={() => setForm({ ...form, allergens: selected ? form.allergens.filter((x) => x !== a) : [...form.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs max-sm:px-3 max-sm:py-2 ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
                 })}
               </div>
             </div>
@@ -738,7 +738,7 @@ export function AdminUsers() {
                     <div className="flex flex-wrap gap-1.5">
                       {ALL_ALLERGENS.map((a) => {
                         const selected = editingUser.allergens.includes(a);
-                        return <button type="button" key={a} aria-pressed={selected} onClick={() => setEditingUser({ ...editingUser, allergens: selected ? editingUser.allergens.filter((x) => x !== a) : [...editingUser.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
+                        return <button type="button" key={a} aria-pressed={selected} onClick={() => setEditingUser({ ...editingUser, allergens: selected ? editingUser.allergens.filter((x) => x !== a) : [...editingUser.allergens, a] })} className={`rounded-full border px-2.5 py-1 text-xs max-sm:px-3 max-sm:py-2 ${selected ? 'border-danger bg-danger-soft text-danger' : 'border-line bg-surface text-ink-soft'}`}>{allergenLabel(a)}</button>;
                       })}
                     </div>
                   </div>

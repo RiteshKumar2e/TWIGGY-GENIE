@@ -40,3 +40,27 @@ export function along(route: LngLat[], cum: number[], progress: number): { point
   const point: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   return { point, bearing: bearing(a, b), travelled: [...route.slice(0, i), point] };
 }
+
+export function headingBetween(a: LngLat, b: LngLat): number {
+  return bearing(a, b);
+}
+
+/**
+ * Ride progress (0..1) for the map and panel, recomputed every frame with the server's own formula:
+ * (server time − dispatched_at) / leg. `offsetMs` corrects for the gap between this device's clock and
+ * the server's. It never goes below the last progress the server sent. Before pickup the rider waits
+ * at the restaurant (0); after delivery it is at the door (1).
+ */
+export function liveProgress(
+  t: { state: string; dispatched_at: string | null; leg_seconds?: number; rider: { progress: number } | null },
+  offsetMs: number,
+  now = Date.now(),
+): number | null {
+  if (t.state === 'delivered') return 1;
+  if (t.state === 'awaiting_dispatch') return 0;
+  if (t.state !== 'in_transit' && t.state !== 'arriving') return null;
+  const server = t.rider?.progress ?? 0;
+  if (!t.dispatched_at || !t.leg_seconds) return server;
+  const p = (now + offsetMs - Date.parse(t.dispatched_at)) / (t.leg_seconds * 1000);
+  return Math.min(1, Math.max(server, p));
+}

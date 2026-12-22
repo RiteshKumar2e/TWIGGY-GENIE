@@ -110,9 +110,17 @@ export function commerceRouter(): Router {
     const withTracking = req.query.tracking === '1';
     let tInputs: TrackingInputs | null = null;
     let tPrev: TrackingView | null = null;
+    let tLoadedAt = 0;
     const emitTracking = async (reload: boolean) => {
       if (!withTracking) return;
-      if (reload || !tInputs) tInputs = await loadTrackingInputs(userId, orderId);
+      // Reload on status changes, and every 30 s while the map still lacks a route or destination.
+      const incomplete = tInputs !== null && (!tInputs.route || !tInputs.destination);
+      if (reload || !tInputs || (incomplete && Date.now() - tLoadedAt > 30_000)) {
+        tInputs = await loadTrackingInputs(userId, orderId);
+        tLoadedAt = Date.now();
+        // A newly available route changes the whole view: send a fresh snapshot.
+        if (incomplete && tInputs.route) tPrev = null;
+      }
       const view = computeTracking(tInputs, Date.now());
       if (!tPrev) send('tracking', { type: 'SNAPSHOT', tracking: view });
       for (const ev of trackingEvents(tPrev, view)) send('tracking', ev);

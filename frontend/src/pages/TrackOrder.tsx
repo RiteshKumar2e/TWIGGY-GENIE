@@ -6,6 +6,7 @@ import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Tracking } from '../lib/types';
 import { STATUS_LABEL, time } from '../lib/format';
 import { OrderTimeline } from '../components/OrderTimeline';
+import { RideProgress } from '../components/RideProgress';
 import { ErrorNote, Spinner } from '../components/ui';
 
 // MapLibre is large; load it only on this page.
@@ -82,7 +83,7 @@ export function TrackOrderPage() {
                 {t.state === 'awaiting_dispatch'
                   ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
                   : t.state === 'in_transit' || t.state === 'arriving'
-                    ? `Rider on the way${t.remaining_distance_km != null ? ` · ${t.remaining_distance_km.toFixed(1)} km left` : ''} · simulated, not GPS`
+                    ? 'Rider on the way · simulated, not GPS'
                     : t.state === 'delivered'
                       ? 'Delivered · this is the route your order took (simulated)'
                       : 'Simulated rider · not live GPS'}
@@ -104,6 +105,9 @@ export function TrackOrderPage() {
 
         <aside className="space-y-4">
           <div className="card space-y-3 p-4">
+            {t && t.state !== 'cancelled' && t.state !== 'unavailable' ? (
+              <RideProgress tracking={t} />
+            ) : (
             <div className="grid grid-cols-2 gap-3">
               <Stat
                 label="Arriving in"
@@ -116,6 +120,7 @@ export function TrackOrderPage() {
                 hint={t?.route ? `route ${t.route.distance_km.toFixed(1)} km by road` : undefined}
               />
             </div>
+            )}
             {t?.notice && showMap && (
               <p className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-2 text-xs text-ink-soft">
                 <RouteIcon className="mt-0.5 size-3.5 shrink-0" />

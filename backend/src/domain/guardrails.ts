@@ -111,7 +111,10 @@ export function checkBudget(total: number, policy: SafetyPolicy): BudgetCheck {
     ok: false,
     limit: policy.budgetLimit,
     total,
-    message: `Total ₹${total} exceeds the ${policy.budgetSource === 'request' ? 'requested' : 'profile'} budget of ₹${policy.budgetLimit}.`,
+    message:
+      policy.budgetSource === 'request'
+        ? `Total ₹${total} exceeds the budget of ₹${policy.budgetLimit} stated for this order.`
+        : `Total ₹${total} exceeds the profile budget of ₹${policy.budgetLimit}. The user can raise their default budget in Profile; it cannot be raised in chat.`,
   };
 }
 

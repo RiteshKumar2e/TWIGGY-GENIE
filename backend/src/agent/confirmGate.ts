@@ -50,11 +50,13 @@ export type GateDecision =
 export function decide(state: GenieState, userText: string, turn: number, now = Date.now()): GateDecision {
   const p = state.pending;
   if (!p || p.shownInTurn >= turn || !isExplicitApproval(userText)) return { action: 'none' };
+  // "Yes" answers only the message right before it: the preview itself, or the high-value
+  // double-check. A yes to anything later (e.g. "raise the budget?") never approves an older preview.
+  const firstAck = state.highValueFirstAckTurn ?? null;
+  const answersSecondAck = p.highValue && firstAck !== null && firstAck > p.shownInTurn && firstAck === turn - 1;
+  if (p.shownInTurn !== turn - 1 && !answersSecondAck) return { action: 'none' };
   if (Date.parse(p.expiresAt) <= now) return { action: 'expired' };
   if (!p.highValue) return { action: 'place', confirmationId: p.confirmationId };
-  const firstAck = state.highValueFirstAckTurn ?? null;
-  if (firstAck !== null && firstAck > p.shownInTurn && firstAck < turn) {
-    return { action: 'place', confirmationId: p.confirmationId };
-  }
+  if (answersSecondAck) return { action: 'place', confirmationId: p.confirmationId };
   return { action: 'need_second_ack', confirmationId: p.confirmationId, total: p.total };
 }

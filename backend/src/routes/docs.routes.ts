@@ -21,7 +21,8 @@ export function buildOpenApi() {
       description:
         'REST API for Twiggy food commerce. The same commerce services back the MCP server at POST /mcp (Streamable HTTP, bearer auth). All errors share the Error schema with a stable `code`.',
     },
-    servers: [{ url: env.PUBLIC_BASE_URL ?? `http://localhost:${env.PORT}` }],
+    // On Vercel the production domain is known even when PUBLIC_BASE_URL is not set.
+    servers: [{ url: env.PUBLIC_BASE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${env.PORT}`) }],
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       schemas: {

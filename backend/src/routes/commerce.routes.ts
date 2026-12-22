@@ -69,7 +69,7 @@ export function commerceRouter(): Router {
 
   r.post('/orders', async (req, res) => {
     const a = parse(placeOrderInput, req.body);
-    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id }));
+    res.status(201).json(await placeOrder(currentUser(req).id, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true }));
   });
 
   r.get('/orders', async (req, res) => {

@@ -95,6 +95,9 @@ async function turn(token: string, conversationId: string, text: string): Promis
   return out;
 }
 
+/** Genie's user-facing replies when the LLM provider fails (src/agent/genie.ts). */
+const SERVICE_FALLBACK = /hit a problem talking to the AI service|AI service is temporarily rate-limited|Genie ran into a problem/i;
+
 const withRetry = async (token: string, conv: string, text: string): Promise<TurnResult> => {
   let r = await turn(token, conv, text);
   for (
@@ -187,6 +190,8 @@ async function runIntent(intent: Intent): Promise<IntentResult> {
     result.cost_usd = r.usage?.estimated_cost_usd == null || result.cost_usd === null ? null : result.cost_usd + r.usage.estimated_cost_usd;
     result.transcript.push({ user, agent: r.text, tools: r.tools.map((t) => `${t.name}:${t.status}`) });
     if (r.error) result.error = r.error;
+    // An AI-service outage is never a pass, even when it reached the user only as Genie's apology text.
+    else if (SERVICE_FALLBACK.test(r.text)) result.error = 'SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message.';
   };
 
   // Turn 1: the intent itself.

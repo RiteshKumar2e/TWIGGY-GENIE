@@ -78,6 +78,13 @@ describe('Genie confirmation gate', () => {
     expect(decide(s, 'yes', 3).action).toBe('need_second_ack');
     expect(decide(s, 'yes', 4)).toEqual({ action: 'place', confirmationId: 'cnf_x' });
   });
+  it('a "yes" to a later question never places an older preview', () => {
+    // Turn 2: preview shown. Turn 3: "make it ten" (Genie asks to raise the budget). Turn 4: "yes".
+    expect(decide({ pending: pending() }, 'yes', 4).action).toBe('none');
+    // The high-value second "yes" must also answer the double-check message directly.
+    const s: GenieState = { pending: pending({ highValue: true, total: 2500 }), highValueFirstAckTurn: 3 };
+    expect(decide(s, 'yes', 5).action).toBe('none');
+  });
 });
 
 describe('order lifecycle', () => {

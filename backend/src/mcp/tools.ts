@@ -51,7 +51,7 @@ export const addToCartInput = z.object({
   quantity: z.number().int().min(0).max(50).describe('In "add" mode: how many to add (≥1). In "set" mode: the exact quantity; 0 removes the dish.'),
   mode: z.enum(['add', 'set']).optional().describe('"add" (default) increments; "set" sets an exact quantity, used for "make it two" or "remove that".'),
   replace_cart: z.boolean().optional().describe('Set true to discard a cart from a different restaurant. Only when the user agreed to switch.'),
-  max_total: z.number().int().min(1).max(100000).optional().describe('The user\'s budget for this order in rupees ("under 300"). Stored on the cart; can only be lowered.'),
+  max_total: z.number().int().min(1).max(100000).optional().describe('The user\'s budget for this order in rupees ("under 300"). Stored on the cart and replaced by the next stated budget, but never above the profile default budget.'),
   diet: diet.optional().describe('Diet stated in conversation (e.g. "make it Jain"). Can only tighten the profile diet.'),
   avoid_allergens: allergenList.optional().describe('Allergens stated in conversation, added to the profile allergens.'),
 });
@@ -61,6 +61,7 @@ export const previewOrderInput = z.object({});
 
 export const placeOrderInput = z.object({
   confirmation_id: z.string().min(10).max(100).describe('The exact confirmation_id returned by the latest preview_order.'),
+  high_value_confirmed: z.boolean().optional().describe('Only for orders above the high-value threshold. Set true only after a first place_order call was refused with HIGH_VALUE_CONFIRMATION_REQUIRED and the user then confirmed the total a second time.'),
 }).strict();
 
 export const trackOrderInput = z.object({
@@ -222,11 +223,11 @@ export const TOOLS = [
     name: 'place_order',
     title: 'Place order',
     description:
-      'Place the order authorised by a confirmation_id from preview_order. Call only after the user explicitly approved the displayed preview. Rejected if the confirmation is missing, invalid, expired, already used, belongs to someone else, or if the cart, prices or availability changed. Orders above the configured high-value threshold also require a separate server-recorded user confirmation; do not pass an acknowledgement flag.',
+      'Place the order authorised by a confirmation_id from preview_order. Call only after the user explicitly approved the displayed preview. Rejected if the confirmation is missing, invalid, expired, already used, belongs to someone else, or if the cart, prices or availability changed. Orders above the high-value threshold (₹2000) are refused with HIGH_VALUE_CONFIRMATION_REQUIRED: tell the user the total, ask them to confirm it a second time, and only after that second yes call place_order again with high_value_confirmed: true.',
     input: placeOrderInput,
     output: orderOutput,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    run: (u, a) => placeOrder(u, { confirmationId: a.confirmation_id }),
+    run: (u, a) => placeOrder(u, { confirmationId: a.confirmation_id, highValueConfirmed: a.high_value_confirmed === true }),
   }),
   def({
     name: 'track_order',

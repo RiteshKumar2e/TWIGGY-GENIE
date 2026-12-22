@@ -215,8 +215,9 @@ export async function addToCart(userId: string, input: AddToCartInput) {
     warnings.push(`Your profile diet (${ctx.profile.diet}) is stricter than "${input.diet}" and still applies.`);
   }
   const nextExtraAllergens = normalizeAllergens([...(parseJsonArray(cart.extraAllergensJson) ?? []), ...(input.avoidAllergens ?? [])]);
-  const nextMaxTotal =
-    input.maxTotal !== undefined ? Math.min(input.maxTotal, cart.maxTotal ?? Number.POSITIVE_INFINITY) : cart.maxTotal;
+  // The latest budget the user states for this order replaces the earlier one ("under 300", then
+  // "ok, up to 500"). The profile budget is still the ceiling: resolvePolicy always takes the lowest.
+  const nextMaxTotal = input.maxTotal !== undefined ? input.maxTotal : cart.maxTotal;
   const nextCart = { ...cart, dietOverride: nextDietOverride ?? null, extraAllergensJson: JSON.stringify(nextExtraAllergens), maxTotal: nextMaxTotal ?? null };
   const policy = policyFor(ctx.profile, nextCart);
 

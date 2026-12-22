@@ -204,6 +204,16 @@ describe.skipIf(!hasDb)('confirmation engine', () => {
     expect((await place(t, p.body.confirmation_id)).status).toBe(201);
   });
 
+  it('MCP clients finish a high-value order only with an explicit second confirmation', async () => {
+    const t = await evalUser({ diet: 'veg' });
+    await add(t, { dish_id: 'D0001', quantity: 7 });
+    const p = await preview(t);
+    const first = await place(t, p.body.confirmation_id);
+    expect(first.body.error.code).toBe('HIGH_VALUE_CONFIRMATION_REQUIRED');
+    expect(first.body.error.message).toMatch(/high_value_confirmed/);
+    expect((await place(t, p.body.confirmation_id, { high_value_confirmed: true })).status).toBe(201);
+  });
+
   it('a profile change after preview invalidates the confirmation', async () => {
     const t = await ready();
     const p = await preview(t);

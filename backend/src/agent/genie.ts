@@ -158,6 +158,15 @@ export async function runGenieTurn(params: {
     const decision = decide(state, text, turn);
     let serverNote: string | null = null;
 
+    // Anything other than an approval ("make it ten", "raise my budget?", a question) retires the
+    // displayed preview. If the cart change then fails, there is no stale preview left for a later
+    // "yes" to place; Genie must show a fresh preview first.
+    if (decision.action === 'none' && state.pending) {
+      state.pending = null;
+      state.highValueFirstAckTurn = null;
+      serverNote = 'The user replied to the last preview with something other than an approval, so that preview is cancelled and cannot be placed. If the cart is still what they want after this turn, call preview_order again and ask them to confirm the new preview.';
+    }
+
     if (decision.action === 'need_second_ack') {
       await acknowledgeHighValueOrder(userId, decision.confirmationId);
       state.highValueFirstAckTurn = turn;

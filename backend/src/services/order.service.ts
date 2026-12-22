@@ -127,7 +127,7 @@ export async function acknowledgeHighValueOrder(userId: string, confirmationId: 
 // place_order
 // ---------------------------------------------------------------------------
 
-export async function placeOrder(userId: string, input: { confirmationId: string }) {
+export async function placeOrder(userId: string, input: { confirmationId: string; highValueConfirmed?: boolean }) {
   if (!input.confirmationId) throw new AppError('CONFIRMATION_REQUIRED', 'place_order requires the confirmation_id returned by preview_order.');
   const conf = await db.select().from(schema.orderConfirmations).where(eq(schema.orderConfirmations.id, input.confirmationId)).get();
   // Unknown and foreign confirmations get the same answer: no ownership oracle.
@@ -136,10 +136,13 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
   }
   if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
-  if (conf.highValue && conf.highValueAckAt === null) {
+  if (conf.highValue && conf.highValueAckAt === null && input.highValueConfirmed) {
+    // MCP clients own the conversation with the user: their explicit second confirmation is recorded here.
+    await acknowledgeHighValueOrder(userId, conf.id);
+  } else if (conf.highValue && conf.highValueAckAt === null) {
     throw new AppError(
       'HIGH_VALUE_CONFIRMATION_REQUIRED',
-      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. The user must separately confirm the amount before placement.`,
+      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Tell the user the total and ask them to confirm it once more; after that second yes, call place_order again with high_value_confirmed: true.`,
       { total: conf.total },
     );
   }

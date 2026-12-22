@@ -11,7 +11,11 @@ const AUTO_PAY_SECONDS = 5;
  * a real UPI app cannot send money to anyone. When the countdown ends, the order is placed on the
  * server; success is shown only after the server confirms it (the checkout page navigates then).
  */
-export function UpiQrDialog({ total, confirming, onAutoPay, onCancel }: { total: number; confirming: boolean; onAutoPay: () => void; onCancel: () => void }) {
+export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 'Scan to pay (demo)', intro, confirmingText = 'Demo payment received · confirming your order…' }: {
+  total: number; confirming: boolean; onAutoPay: () => void; onCancel: () => void;
+  /** Optional wording for other moments, such as paying the rider at the door. */
+  heading?: string; intro?: string; confirmingText?: string;
+}) {
   const [qr, setQr] = useState<string | null>(null);
   const [left, setLeft] = useState(AUTO_PAY_SECONDS);
   const fired = useRef(false);
@@ -66,7 +70,8 @@ export function UpiQrDialog({ total, confirming, onAutoPay, onCancel }: { total:
           </button>
         )}
         <div className="px-6 pb-6 pt-5 text-center">
-          <h2 id="upi-demo-title" className="flex items-center justify-center gap-2 text-lg font-semibold text-ink"><QrCode className="size-5 text-brand" />Scan to pay (demo)</h2>
+          <h2 id="upi-demo-title" className="flex items-center justify-center gap-2 text-lg font-semibold text-ink"><QrCode className="size-5 text-brand" />{heading}</h2>
+          {intro && <p className="mt-1 text-sm text-ink-soft">{intro}</p>}
           <p className="mt-0.5 text-2xl font-semibold tabular-nums text-ink">{inr(total)}</p>
 
           <div className="relative mx-auto mt-4 aspect-square w-56 rounded-xl border border-line bg-[#fffefa] p-2">
@@ -85,7 +90,7 @@ export function UpiQrDialog({ total, confirming, onAutoPay, onCancel }: { total:
 
           <div className="mt-4" aria-live="polite">
             {confirming ? (
-              <p className="inline-flex items-center gap-2 text-sm font-medium text-ink"><Loader2 className="size-4 animate-spin" />Demo payment received · confirming your order…</p>
+              <p className="inline-flex items-center gap-2 text-sm font-medium text-ink"><Loader2 className="size-4 animate-spin" />{confirmingText}</p>
             ) : (
               <p className="text-sm text-ink-soft">Waiting for payment… In demo mode it completes by itself in <strong className="tabular-nums">{Math.max(left, 0)}s</strong>.</p>
             )}

@@ -12,7 +12,7 @@ import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, search
 import { AppError } from '../lib/errors.js';
 import { ADDRESS_LABELS, PAYMENT_METHODS } from '../db/schema.js';
 import { createAddress, deleteAddress, listAddresses, selectAddress, updateAddress } from '../services/address.service.js';
-import { checkout } from '../services/payment.service.js';
+import { checkout, payOnDelivery } from '../services/payment.service.js';
 
 const AddressBody = z.object({
   label: z.enum(ADDRESS_LABELS),
@@ -139,6 +139,9 @@ export function commerceRouter(): Router {
   });
 
   /** Reorder: each line goes back through add_to_cart, so today's prices, availability and rules apply. */
+  /** Cash on Delivery demo: the rider has arrived and the demo QR paid itself. Delivered COD orders only. */
+  r.post('/orders/:id/pay-on-delivery', async (req, res) => res.json(await payOnDelivery(currentUser(req).id, String(req.params.id))));
+
   /** Removes a finished order from the user's history. Active orders get 409 ORDER_ACTIVE. */
   r.delete('/orders/:id', async (req, res) => res.json(await deleteOrder(currentUser(req).id, String(req.params.id))));
 

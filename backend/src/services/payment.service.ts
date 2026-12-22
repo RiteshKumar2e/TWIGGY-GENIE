@@ -155,3 +155,26 @@ export async function paymentForOrder(orderId: string) {
   if (!row) throw new AppError('NOT_FOUND', 'No payment record for this order.');
   return paymentJson(row);
 }
+
+/**
+ * Cash on Delivery, settled at the door (demo). When the rider arrives the customer sees a demo
+ * QR that pays itself; this marks the COD payment as simulated success. Allowed only on the
+ * customer's own delivered order whose payment is still due. Repeating it is harmless: an
+ * already-settled payment is returned as is. No real money moves.
+ */
+export async function payOnDelivery(userId: string, orderId: string) {
+  const order = await db.select({ status: schema.orders.status }).from(schema.orders)
+    .where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get();
+  if (!order) throw new AppError('NOT_FOUND', 'Order not found.');
+  const row = await db.select().from(schema.payments).where(eq(schema.payments.orderId, orderId)).get();
+  if (!row) throw new AppError('NOT_FOUND', 'No payment record for this order.');
+  if (row.method !== 'cod_demo') throw new AppError('CONFLICT', 'Only Cash on Delivery orders are paid at the door.');
+  if (row.status === 'SIMULATED_SUCCESS') return { payment: paymentJson(row), replayed: true };
+  if (order.status !== 'DELIVERED') throw new AppError('CONFLICT', 'Payment at the door opens once the order is delivered.');
+  if (row.status !== 'PAYMENT_DUE') throw new AppError('CONFLICT', 'Nothing is due on this order.');
+  const now = Date.now();
+  await db.update(schema.payments).set({ status: 'SIMULATED_SUCCESS', updatedAt: now })
+    .where(and(eq(schema.payments.id, row.id), eq(schema.payments.status, 'PAYMENT_DUE')));
+  const fresh = await db.select().from(schema.payments).where(eq(schema.payments.id, row.id)).get();
+  return { payment: paymentJson(fresh!), replayed: false };
+}

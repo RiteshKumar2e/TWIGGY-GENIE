@@ -135,7 +135,7 @@ export function TrackOrderPage() {
             </dl>
           </div>
           <div className="card p-4">
-            <OrderTimeline status={o.status} events={o.events} />
+            <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
           </div>
         </aside>
       </div>

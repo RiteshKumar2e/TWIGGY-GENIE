@@ -1,16 +1,36 @@
 import { useRef } from 'react';
-import { Check, X } from 'lucide-react';
-import type { OrderEvent, OrderStatus } from '../lib/types';
-import { STATUS_FLOW, STATUS_LABEL, time } from '../lib/format';
+import { Banknote, Check, X } from 'lucide-react';
+import type { OrderEvent, OrderStatus, Payment } from '../lib/types';
+import { STATUS_FLOW, STATUS_LABEL, inr, time } from '../lib/format';
 import { useGSAP } from '../animations/gsap/presets';
 import { progressTo } from '../animations/gsap/transitions';
 
-export function OrderTimeline({ status, events }: { status: OrderStatus; events: OrderEvent[] }) {
+/**
+ * The payment step shown after "Delivered". Cash on Delivery settles at the door, so it ticks
+ * only once the order is delivered; UPI and Card were simulated at checkout, so they are done
+ * from the start. Everything here is a demo: no money moves.
+ */
+function paymentStep(payment: Payment, delivered: boolean, deliveredAt?: string) {
+  if (payment.method === 'cod_demo') {
+    return delivered
+      ? { done: true, label: 'Paid in cash on delivery', note: `${inr(payment.amount)} · demo, no real money`, at: deliveredAt }
+      : { done: false, label: 'Pay on delivery', note: `${inr(payment.amount)} in cash when it arrives · demo`, at: undefined };
+  }
+  const via = payment.method === 'upi_demo' ? 'UPI' : 'card';
+  return { done: true, label: `Paid via ${via}`, note: `${inr(payment.amount)} · simulated, no real money`, at: payment.created_at };
+}
+
+export function OrderTimeline({ status, events, payment }: { status: OrderStatus; events: OrderEvent[]; payment?: Payment | null }) {
   const at = new Map(events.map((e) => [e.status, e.at]));
   const rail = useRef<HTMLSpanElement>(null);
   const current = STATUS_FLOW.indexOf(status as (typeof STATUS_FLOW)[number]);
+  const delivered = status === 'DELIVERED';
+  const pay = payment && status !== 'CANCELLED' ? paymentStep(payment, delivered, at.get('DELIVERED')) : null;
+  // One extra row after "Delivered" when there is a payment step; the rail reaches it once delivered.
+  const lastIndex = STATUS_FLOW.length - 1 + (pay ? 1 : 0);
+  const reached = Math.max(0, current) + (pay && delivered ? 1 : 0);
   // The progress rail grows to the current step whenever a live status event arrives.
-  useGSAP(() => progressTo(rail.current, Math.max(0, current) / (STATUS_FLOW.length - 1)), { dependencies: [current] });
+  useGSAP(() => progressTo(rail.current, reached / lastIndex), { dependencies: [reached, lastIndex] });
 
   if (status === 'CANCELLED') {
     return (
@@ -43,6 +63,18 @@ export function OrderTimeline({ status, events }: { status: OrderStatus; events:
           </li>
         );
       })}
+      {pay && (
+        <li className="relative flex items-center gap-3">
+          <span className={`relative grid size-6 shrink-0 place-items-center rounded-full border transition-colors duration-300 ${pay.done ? 'border-success bg-success text-surface' : 'border-line bg-surface text-muted'}`}>
+            {pay.done ? <Check className="size-3.5" /> : <Banknote className="size-3.5" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block text-sm ${pay.done ? 'text-ink' : 'text-muted'}`}>{pay.label}</span>
+            <span className="block text-xs text-muted">{pay.note}</span>
+          </span>
+          <span className="text-xs tabular-nums text-muted">{pay.at ? time(pay.at) : ''}</span>
+        </li>
+      )}
     </ol>
   );
 }

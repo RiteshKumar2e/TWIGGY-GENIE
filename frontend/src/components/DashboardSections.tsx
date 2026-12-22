@@ -467,7 +467,7 @@ function LiveOrderBody({ id }: { id: string }) {
           </p>
         )}
       </div>
-      <OrderTimeline status={o.status} events={o.events} />
+      <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
     </div>
     </div>
   );

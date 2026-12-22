@@ -86,7 +86,7 @@ export function OrderConfirmedPage() {
                 </div>
               </div>
             )}
-            <OrderTimeline status={o.status} events={o.events} />
+            <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
           </div>
 
           {showMap && (

@@ -89,7 +89,7 @@ export function OrderPage() {
               <div className="text-xs text-muted">about {o.eta_minutes} min from placing · estimate, not a guarantee</div>
             </div>
           )}
-          <OrderTimeline status={o.status} events={o.events} />
+          <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
           {(o.status === 'DELIVERED' || o.status === 'CANCELLED') && (
             <div className="border-t border-line pt-4">
               <Button variant="secondary" className="w-full" loading={reorder.isPending} onClick={() => reorder.mutate()}><RotateCcw className="size-4" />Reorder</Button>

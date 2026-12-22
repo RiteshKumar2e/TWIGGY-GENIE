@@ -11,7 +11,7 @@ export type CanonicalAllergen = (typeof CANONICAL_ALLERGENS)[number];
 const SYNONYMS: Record<string, CanonicalAllergen> = {
   gluten: 'gluten', wheat: 'gluten', maida: 'gluten', atta: 'gluten', celiac: 'gluten', coeliac: 'gluten',
   tree_nut: 'tree_nut', tree_nuts: 'tree_nut', treenut: 'tree_nut', treenuts: 'tree_nut', 'tree nut': 'tree_nut',
-  'tree nuts': 'tree_nut', nut: 'tree_nut', nuts: 'tree_nut', almond: 'tree_nut', almonds: 'tree_nut',
+  'tree nuts': 'tree_nut', almond: 'tree_nut', almonds: 'tree_nut',
   cashew: 'tree_nut', cashews: 'tree_nut', kaju: 'tree_nut', badam: 'tree_nut', pistachio: 'tree_nut',
   pistachios: 'tree_nut', walnut: 'tree_nut', walnuts: 'tree_nut',
   peanut: 'peanut', peanuts: 'peanut', groundnut: 'peanut', groundnuts: 'peanut', moongphali: 'peanut',
@@ -28,9 +28,19 @@ export function normalizeAllergen(raw: string): string {
   return SYNONYMS[k] ?? SYNONYMS[k.replace(/ /g, '_')] ?? k.replace(/ /g, '_');
 }
 
+/**
+ * Words that cover more than one allergen. Someone who says "nuts" almost always means peanuts too
+ * (botanically a legume), so a broad word expands to every code it could mean: safer to over-avoid.
+ */
+const BROAD: Record<string, CanonicalAllergen[]> = {
+  nut: ['tree_nut', 'peanut'], nuts: ['tree_nut', 'peanut'], 'all nuts': ['tree_nut', 'peanut'], 'any nuts': ['tree_nut', 'peanut'],
+  'nut allergy': ['tree_nut', 'peanut'], 'dry fruits': ['tree_nut'],
+};
+
 export function normalizeAllergens(list: readonly string[] | null | undefined): string[] {
   if (!list) return [];
-  return [...new Set(list.map(normalizeAllergen).filter((a) => a.length > 0 && a.length <= 40))].sort();
+  const out = list.flatMap((raw) => BROAD[raw.trim().toLowerCase().replace(/[-_\s]+/g, ' ')] ?? [normalizeAllergen(raw)]);
+  return [...new Set(out.filter((a) => a.length > 0 && a.length <= 40))].sort();
 }
 
 export const isCanonicalAllergen = (a: string): a is CanonicalAllergen =>

@@ -1,0 +1,60 @@
+/**
+ * Grounding check for Genie's final reply.
+ *
+ * The model may only quote a rupee amount that Twiggy actually produced: a price, fee or total from a
+ * tool result (this turn or earlier in the conversation), a number the user typed, or a number from
+ * the trusted system prompt (profile budget, high-value threshold). Anything else is treated as
+ * invented, and the reply is replaced by one built from real tool data.
+ */
+
+const RUPEE_AMOUNT = /(?:₹|\bRs\.?\s?|\bINR\s?)\s?(\d[\d,]*(?:\.\d+)?)/gi;
+const NUMBER = /\d[\d,]*(?:\.\d+)?/g;
+
+const toNum = (s: string) => Number(s.replace(/,/g, ''));
+
+/** Every rupee amount quoted in a reply. */
+export function quotedAmounts(reply: string): number[] {
+  return [...reply.matchAll(RUPEE_AMOUNT)].map((m) => toNum(m[1]!)).filter((n) => Number.isFinite(n));
+}
+
+/** Every number that appears anywhere in the trusted sources. */
+export function knownNumbers(sources: string[]): Set<number> {
+  const out = new Set<number>();
+  for (const s of sources) for (const m of s.matchAll(NUMBER)) {
+    const n = toNum(m[0]);
+    if (Number.isFinite(n)) out.add(n);
+  }
+  return out;
+}
+
+/**
+ * Amounts in the reply that no trusted source supports. A small multiple of a known price
+ * ("2 × ₹150 = ₹300") counts as supported, since the model is allowed to do that arithmetic.
+ */
+export function ungroundedAmounts(reply: string, known: Set<number>): number[] {
+  const prices = [...known].filter((n) => n > 0 && n < 100_000);
+  return quotedAmounts(reply).filter((amt) => {
+    if (known.has(amt)) return false;
+    for (const p of prices) for (let k = 2; k <= 10; k++) if (Math.abs(p * k - amt) < 0.01) return false;
+    return true;
+  });
+}
+
+interface SearchMatch { name?: unknown; price?: unknown }
+interface SearchResult { name?: unknown; accepting_orders?: unknown; top_matches?: unknown }
+
+/** A reply built only from a real search_restaurants result, used when the model's reply was not grounded. */
+export function replyFromSearch(data: Record<string, unknown> | null): string {
+  const results = Array.isArray(data?.results) ? (data!.results as SearchResult[]) : [];
+  const lines: string[] = [];
+  for (const r of results.slice(0, 3)) {
+    const matches = Array.isArray(r.top_matches) ? (r.top_matches as SearchMatch[]) : [];
+    for (const d of matches.slice(0, 2)) {
+      if (typeof d.name === 'string' && typeof d.price === 'number') lines.push(`- **${d.name}** at ₹${d.price} from ${String(r.name)}`);
+    }
+  }
+  if (!lines.length) {
+    return "I couldn't confirm those dishes or prices on Twiggy, so I won't quote them. Tell me what you'd like (for example \"spicy paneer under 300\") and I'll search the live menu.";
+  }
+  return `Here is what Twiggy's live menu shows right now:\n\n${lines.join('\n')}\n\nTell me which one you'd like and I'll add it to your cart.`;
+}

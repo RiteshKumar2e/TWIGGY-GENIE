@@ -4,6 +4,13 @@
  */
 type Json = Record<string, unknown>;
 const arr = (v: unknown): Json[] => (Array.isArray(v) ? (v as Json[]) : []);
+const clip = (v: unknown, n = 160) => (typeof v === 'string' && v.length > n ? `${v.slice(0, n)}…` : v);
+
+// Caps keep a turn well inside the provider's tokens-per-minute limit.
+const MAX_SEARCH_RESULTS = 6;
+const MAX_MATCHES_PER_RESTAURANT = 3;
+const MAX_MENU_DISHES = 30;
+const MAX_INELIGIBLE_LISTED = 8;
 
 export function compactForModel(tool: string, data: unknown): unknown {
   if (!data || typeof data !== 'object') return data;
@@ -17,28 +24,32 @@ export function compactForModel(tool: string, data: unknown): unknown {
         total_results: d.total_results,
         hidden_for_safety: d.hidden_for_safety,
         hidden_reason_codes: d.hidden_reason_codes,
-        results: arr(d.results).map((r) => ({
+        results: arr(d.results).slice(0, MAX_SEARCH_RESULTS).map((r) => ({
           restaurant_id: r.restaurant_id,
           name: r.name,
           cuisine: r.cuisine,
           rating: r.rating,
           accepting_orders: r.accepting_orders,
           fastest_eta_minutes: r.fastest_eta_minutes,
-          untrusted_description: r.untrusted_description,
-          top_matches: r.top_matches,
+          untrusted_description: clip(r.untrusted_description),
+          top_matches: arr(r.top_matches).slice(0, MAX_MATCHES_PER_RESTAURANT).map((m) => ({
+            dish_id: m.dish_id, name: m.name, price: m.price, veg: m.veg_type, spice: m.spice_level, allergens: m.allergens, eta: m.eta_minutes,
+          })),
         })),
       };
     case 'get_menu':
       return {
-        restaurant: { id: (d.restaurant as Json)?.restaurant_id, name: (d.restaurant as Json)?.name, untrusted_description: (d.restaurant as Json)?.untrusted_description },
+        restaurant: { id: (d.restaurant as Json)?.restaurant_id, name: (d.restaurant as Json)?.name, untrusted_description: clip((d.restaurant as Json)?.untrusted_description) },
         accepting_orders: d.accepting_orders,
         not_accepting_reason: d.not_accepting_reason,
         applied_restrictions: d.applied_restrictions,
-        dishes: arr(d.dishes).map((x) => ({
+        // Only dishes the user can order get full detail; the rest are named with the reason.
+        dishes: arr(d.dishes).filter((x) => x.eligible).slice(0, MAX_MENU_DISHES).map((x) => ({
           id: x.dish_id, name: x.name, price: x.price, veg: x.veg_type, jain: x.jain_friendly, spice: x.spice_level,
-          allergens: x.allergens, eta: x.eta_minutes, rating: x.rating, eligible: x.eligible,
-          ...(x.eligible ? {} : { why_not: x.ineligible_reasons }),
+          allergens: x.allergens, eta: x.eta_minutes, rating: x.rating,
         })),
+        not_for_this_user: arr(d.dishes).filter((x) => !x.eligible).slice(0, MAX_INELIGIBLE_LISTED).map((x) => ({ name: x.name, why_not: x.ineligible_reasons })),
+        not_for_this_user_count: arr(d.dishes).filter((x) => !x.eligible).length,
       };
     case 'add_to_cart':
       return { action: d.action, dish_id: d.dish_id, dish_name: d.dish_name, quantity_in_cart: d.quantity_in_cart, warnings: d.warnings, cart: compactCart(d.cart) };

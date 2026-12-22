@@ -374,3 +374,15 @@ export const groupOrderItems = sqliteTable(
     check('group_order_items_qty_ck', sql`${t.quantity} > 0`),
   ],
 );
+
+/**
+ * Records that place_order refused a high-value confirmation and told the client to ask the user
+ * again. Over MCP, `high_value_confirmed: true` is accepted only for a confirmation listed here,
+ * so a client cannot skip the second question by sending the flag on its first call.
+ */
+export const highValuePrompts = sqliteTable('high_value_prompts', {
+  confirmationId: text('confirmation_id')
+    .primaryKey()
+    .references(() => orderConfirmations.id, { onDelete: 'cascade' }),
+  promptedAt: integer('prompted_at').notNull().default(now),
+});

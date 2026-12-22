@@ -5,7 +5,7 @@ import { parse } from '../middleware/validate.js';
 import { requireAuth, currentUser } from '../middleware/auth.js';
 import { authLimiter, evalTokenLimiter } from '../middleware/rateLimit.js';
 import { createEvalUser, demoLogin, getProfile, login, logout, signup, updateProfile } from '../services/user.service.js';
-import { normalizeCity } from '../domain/eta.js';
+import { normalizeCity, SUPPORTED_CITIES } from '../domain/eta.js';
 
 const allergens = z.array(z.string().trim().min(2).max(40)).max(15);
 const city = z.string().trim().min(2).max(60);
@@ -47,7 +47,10 @@ const ProfilePatch = z
 const EvalTokenBody = z.object({
   diet: z.enum(DIETS),
   allergens: allergens.default([]),
-  city,
+  // Aliases are accepted ("Bangalore", "Bombay"); a city Twiggy does not serve is a 400, not a user with no restaurants.
+  city: city
+    .transform((c) => normalizeCity(c) ?? c)
+    .refine((c) => (SUPPORTED_CITIES as readonly string[]).includes(c), { message: `city must be one of: ${SUPPORTED_CITIES.join(', ')}` }),
   budget: z.number().positive().max(100000).nullable().optional(),
 });
 

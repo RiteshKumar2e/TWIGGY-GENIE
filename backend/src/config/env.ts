@@ -53,7 +53,7 @@ const EnvSchema = z.object({
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().min(30).default(600),
   DELIVERY_SPEED_KMPH: z.coerce.number().positive().default(30),
   ROAD_DISTANCE_FACTOR: z.coerce.number().min(1).default(1.3),
-  ENFORCE_OPEN_HOURS: bool.default(false),
+  ENFORCE_OPEN_HOURS: bool.default(true),
   MAX_ITEM_QUANTITY: z.coerce.number().int().positive().default(20),
 
   // Order simulator

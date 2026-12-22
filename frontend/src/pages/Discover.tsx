@@ -19,6 +19,11 @@ const SORTS = [
   { v: 'eta', l: 'Fastest' },
   { v: 'price', l: 'Cheapest' },
 ];
+/** Preset options plus the value from the URL, so a link like ?max_price=200 shows "under ₹200", not "Any price". */
+const withCurrent = (presets: number[], current: string | null) => {
+  const n = Number(current);
+  return current && Number.isFinite(n) && n > 0 && !presets.includes(n) ? [...presets, n].sort((a, b) => a - b) : presets;
+};
 const FILTER_KEYS = ['cuisine', 'max_price', 'max_eta_minutes', 'min_spice', 'min_rating'];
 
 export function Discover() {
@@ -63,11 +68,11 @@ export function Discover() {
         </select>)}
         {wrap('Dish price', <select key="price" className={cls} value={params.get('max_price') ?? ''} onChange={(e) => set('max_price', e.target.value || null)} aria-label="Max dish price">
           <option value="">Any price</option>
-          {[150, 250, 350, 500].map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
+          {withCurrent([150, 250, 350, 500], params.get('max_price')).map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
         </select>)}
         {wrap('Delivery time', <select key="eta" className={cls} value={params.get('max_eta_minutes') ?? ''} onChange={(e) => set('max_eta_minutes', e.target.value || null)} aria-label="Delivery time">
           <option value="">Any delivery time</option>
-          {[30, 40, 50].map((m) => <option key={m} value={m}>Within {m} min</option>)}
+          {withCurrent([30, 40, 50], params.get('max_eta_minutes')).map((m) => <option key={m} value={m}>Within {m} min</option>)}
         </select>)}
         {wrap('Spice', <select key="spice" className={cls} value={params.get('min_spice') ?? ''} onChange={(e) => set('min_spice', e.target.value || null)} aria-label="Spice">
           <option value="">Any spice</option>
@@ -218,7 +223,7 @@ export function Discover() {
         <EmptyState icon={<Search className="size-8" />} title="Nothing matches yet">Try removing a filter, or ask Genie for ideas.</EmptyState>
       )}
 
-      <h2 className="text-lg text-ink">{filtered ? `${search.data?.total_results ?? 0} results` : 'All restaurants'}</h2>
+      <h2 className="text-lg text-ink">{!filtered ? 'All restaurants' : search.data ? `${search.data.total_results} results` : 'Searching…'}</h2>
       <div ref={gridRef} className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {search.data?.results.map((r) => (
           <Link key={r.restaurant_id} data-reveal to={`/restaurants/${r.restaurant_id}`} className="card group overflow-hidden transition-shadow hover:shadow-[var(--shadow-lift)]">

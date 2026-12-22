@@ -51,3 +51,24 @@ export function getModel(): ModelHandle {
   }
   return cached;
 }
+
+let fallbackCached: ModelHandle | null | undefined;
+
+/**
+ * The other provider, used once when the primary is rate-limited or down.
+ * Returns null when its key is not set, so a single-provider deployment works unchanged.
+ */
+export function getFallbackModel(): ModelHandle | null {
+  if (fallbackCached !== undefined) return fallbackCached;
+  const primary = env.LLM_PROVIDER;
+  if (primary === 'groq' && env.GOOGLE_GENERATIVE_AI_API_KEY) {
+    const modelId = DEFAULT_MODEL.google;
+    fallbackCached = { provider: 'google', modelId, model: createGoogleGenerativeAI({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY })(modelId) };
+  } else if (primary === 'google' && env.GROQ_API_KEY) {
+    const modelId = DEFAULT_MODEL.groq;
+    fallbackCached = { provider: 'groq', modelId, model: createGroq({ apiKey: env.GROQ_API_KEY })(modelId) };
+  } else {
+    fallbackCached = null;
+  }
+  return fallbackCached;
+}

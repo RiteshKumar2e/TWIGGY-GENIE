@@ -136,17 +136,21 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
   }
   if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
-  if (conf.highValue && conf.highValueAckAt === null && input.highValueConfirmed) {
-    // MCP clients own the conversation with the user: their explicit second confirmation is recorded here.
-    await acknowledgeHighValueOrder(userId, conf.id);
-  } else if (conf.highValue && conf.highValueAckAt === null) {
-    throw new AppError(
-      'HIGH_VALUE_CONFIRMATION_REQUIRED',
-      `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Tell the user the total and ask them to confirm it once more; after that second yes, call place_order again with high_value_confirmed: true.`,
-      { total: conf.total },
-    );
+  if (conf.highValue && conf.highValueAckAt === null) {
+    // MCP clients own the conversation with the user. The flag counts only after this confirmation
+    // was refused once (recorded in high_value_prompts), so the client must have asked again.
+    const prompted = await db.select().from(schema.highValuePrompts).where(eq(schema.highValuePrompts.confirmationId, conf.id)).get();
+    if (input.highValueConfirmed && prompted) {
+      await acknowledgeHighValueOrder(userId, conf.id);
+    } else {
+      await db.insert(schema.highValuePrompts).values({ confirmationId: conf.id }).onConflictDoNothing();
+      throw new AppError(
+        'HIGH_VALUE_CONFIRMATION_REQUIRED',
+        `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Tell the user the total and ask them to confirm it once more; after that second yes, call place_order again with high_value_confirmed: true.`,
+        { total: conf.total },
+      );
+    }
   }
-
   // Full revalidation against live data: availability, safety, budget, prices.
   const state = await loadCartState(userId);
   assertCartOrderable(state.view);

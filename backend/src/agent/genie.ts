@@ -10,7 +10,8 @@ import { acknowledgeHighValueOrder } from '../services/order.service.js';
 import { appendMessage, loadConversation, messageJson, saveState, type MessageRow } from '../services/conversation.service.js';
 import { decide, type GenieState } from './confirmGate.js';
 import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
-import { estimateCostUsd, getModel } from './llm.js';
+import { estimateCostUsd, getFallbackModel, getModel, type ModelHandle } from './llm.js';
+import { knownNumbers, replyFromSearch, ungroundedAmounts } from './grounding.js';
 import { systemPrompt } from './prompt.js';
 import { ambientFor } from '../services/ambient.service.js';
 
@@ -127,6 +128,9 @@ export async function runGenieTurn(params: {
   const usage: TurnUsage = { provider: null, model: null, input_tokens: 0, output_tokens: 0, estimated_cost_usd: null, tool_calls: 0, latency_ms: 0 };
   const trace: TraceEntry[] = [];
   let preview: unknown = null;
+  // Raw tool results of this turn: the only source the reply may quote prices from (besides history).
+  const toolData: string[] = [];
+  let lastSearch: Record<string, unknown> | null = null;
 
   emit({ type: 'meta', conversation_id: conversationId, turn });
   await appendMessage(conversationId, { role: 'user', content: text }, started);
@@ -147,6 +151,8 @@ export async function runGenieTurn(params: {
       emit({ type: 'tool', id, name, status: 'running', input: summarizeInput(name, args) });
       usage.tool_calls++;
       const res = await callMcp(client, name, args);
+      toolData.push(JSON.stringify(res.data));
+      if (name === 'search_restaurants' && res.ok) lastSearch = res.data;
       const status: TraceEntry['status'] = !res.ok ? 'failed' : name === 'preview_order' ? 'awaiting_confirmation' : 'completed';
       const entry: TraceEntry = { id, name, status, input: summarizeInput(name, args), output: summarizeOutput(name, res.data), ms: Date.now() - t0 };
       trace.push(entry);
@@ -204,7 +210,7 @@ export async function runGenieTurn(params: {
     }
 
     // ---- 2. Model turn with MCP tools ----
-    const handle = getModel();
+    let handle: ModelHandle = getModel();
     usage.provider = handle.provider;
     usage.model = handle.modelId;
 
@@ -276,6 +282,11 @@ export async function runGenieTurn(params: {
       return /429|rate[_ -]?limit|too many requests|quota|overloaded|timeout|timed out|ECONNRESET|ETIMEDOUT|503|502|500|fetch failed/i.test(msg);
     };
 
+    // Small talk may answer directly; anything else must start from a tool call so dishes and
+    // prices come from Twiggy, not from the model's memory.
+    const smallTalk = /^\s*(hi+|hello|hey|thanks?|thank you|ok(ay)?|cool|bye|good (morning|night|evening))\b[\s!.?]*$/i.test(text);
+    const mustCallTool = !smallTalk && decision.action !== 'place';
+
     let full = '';
     let streamError: unknown = null;
     let finalMessages: unknown = undefined;
@@ -288,6 +299,7 @@ export async function runGenieTurn(params: {
 
       const result = streamText({
         model: handle.model,
+        prepareStep: ({ stepNumber }) => (mustCallTool && stepNumber === 0 ? { toolChoice: 'required' as const } : {}),
         system,
         messages: [...history, { role: 'user', content: text }],
         tools,
@@ -320,8 +332,16 @@ export async function runGenieTurn(params: {
       const attemptTraces = trace.slice(traceBeforeAttempt);
       const hadMutation = attemptTraces.some((t) => MUTATING_TOOLS.has(t.name));
       if (attempt === 0 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
-        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1 });
-        await new Promise((r) => setTimeout(r, 2500));
+        // A rate-limited provider stays limited for a while: switch to the other one if it is configured.
+        const fallback = getFallbackModel();
+        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1, fallback: fallback?.provider ?? null });
+        if (fallback) {
+          handle = fallback;
+          usage.provider = handle.provider;
+          usage.model = handle.modelId;
+        } else {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
         continue;
       }
       break;
@@ -342,6 +362,15 @@ export async function runGenieTurn(params: {
       return;
     }
     usage.estimated_cost_usd = estimateCostUsd(handle.modelId, usage.input_tokens, usage.output_tokens);
+    // Grounding: every rupee amount in the reply must come from Twiggy (tool results now or earlier),
+    // the user, or the trusted prompt. Otherwise the reply is replaced by one built from real results.
+    const known = knownNumbers([...toolData, text, system, ...rows.map((r) => `${r.content} ${r.modelMessagesJson ?? ''}`)]);
+    const invented = ungroundedAmounts(full, known);
+    if (invented.length) {
+      logger.warn('genie.ungrounded_reply', { conversationId, amounts: invented });
+      full = replyFromSearch(lastSearch);
+      finalMessages = undefined;
+    }
     if (!full.trim()) {
       full = state.pending ? 'Here is your order preview. Reply **yes** to place it, or tell me what to change.' : 'Done.';
       emit({ type: 'text', delta: full });

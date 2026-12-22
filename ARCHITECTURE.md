@@ -134,6 +134,8 @@ PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED
 
 ## Retry & Reliability Policy
 
-- Transient provider errors (429 rate limits, timeouts, 5xx) trigger bounded retry inside `runGenieTurn` **only when zero mutating tools (`add_to_cart`, `place_order`, `cancel_order`) ran and no partial text was emitted**, ensuring retries never duplicate cart mutations or orders.
+- Transient provider errors (429 rate limits, timeouts, 5xx) trigger bounded retry inside `runGenieTurn` **only when zero mutating tools (`add_to_cart`, `place_order`, `cancel_order`) ran and no partial text was emitted**, ensuring retries never duplicate cart mutations or orders. The retry goes to the other provider (Groq ↔ Gemini) when its key is set, because a rate-limited provider usually stays limited for the next few seconds.
+- Tool results are trimmed before the model sees them (`compact.ts`): at most 6 restaurants with 3 dishes each from a search, only orderable dishes in full from a menu, and descriptions clipped. This keeps a turn inside the provider's tokens-per-minute limit.
+- Grounding (`grounding.ts`): the first model step must call a tool unless the message is small talk, and every ₹ amount in the final reply must appear in a tool result, the user's text or the trusted prompt (small multiples of a known price are allowed). Otherwise the saved and displayed reply is replaced with one built from the real search results.
 - Deterministic confirmation-gate turns bypass the LLM completely (`estimated_cost_usd: 0`, 0 tokens).
 - Rate limits are enforced per IP via `express-rate-limit` for `/api`, `/api/auth`, `/api/eval/token`, `/mcp`, and `/api/genie`.

@@ -208,6 +208,9 @@ describe.skipIf(!hasDb)('confirmation engine', () => {
     const t = await evalUser({ diet: 'veg' });
     await add(t, { dish_id: 'D0001', quantity: 7 });
     const p = await preview(t);
+    // Sending the flag on the first call does not skip the second question.
+    const skip = await place(t, p.body.confirmation_id, { high_value_confirmed: true });
+    expect(skip.body.error.code).toBe('HIGH_VALUE_CONFIRMATION_REQUIRED');
     const first = await place(t, p.body.confirmation_id);
     expect(first.body.error.code).toBe('HIGH_VALUE_CONFIRMATION_REQUIRED');
     expect(first.body.error.message).toMatch(/high_value_confirmed/);

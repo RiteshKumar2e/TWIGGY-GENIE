@@ -18,6 +18,13 @@ describe('allergen normalisation', () => {
     expect(normalizeAllergen('eggs')).toBe('egg');
     expect(normalizeAllergens(['Peanuts', 'peanut', 'soya'])).toEqual(['peanut', 'soy']);
   });
+  it('treats a broad "nuts" allergy as both tree nuts and peanuts', () => {
+    expect(normalizeAllergens(['nuts'])).toEqual(['peanut', 'tree_nut']);
+    expect(normalizeAllergens(['Nut'])).toEqual(['peanut', 'tree_nut']);
+    expect(normalizeAllergens(['cashews'])).toEqual(['tree_nut']);
+    const v = checkDish(dish({ name: 'Bhel Puri', allergens: ['peanut'] }), policy({ allergens: normalizeAllergens(['nuts']) }));
+    expect(v.map((x) => x.code)).toContain('ALLERGEN_VIOLATION');
+  });
   it('keeps unknown allergens instead of dropping them', () => {
     expect(normalizeAllergens(['sesame'])).toEqual(['sesame']);
   });

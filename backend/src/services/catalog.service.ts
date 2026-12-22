@@ -40,7 +40,19 @@ const STOPWORDS = new Set([
   'a', 'an', 'the', 'some', 'something', 'me', 'i', 'want', 'get', 'order', 'please', 'for', 'and', 'with', 'of',
   'food', 'dish', 'dishes', 'restaurant', 'restaurants', 'from', 'to', 'in', 'any', 'my', 'like', 'would', 'kuch',
   'chahiye', 'mujhe', 'do', 'de', 'dena', 'khana', 'two', 'one', 'under', 'below', 'within', 'minutes', 'min',
+  // Describing words: they are not in dish names, so they would make every search come back empty.
+  // Spice words become a spice filter instead (see spiceHint).
+  'spicy', 'spice', 'teekha', 'tikha', 'mild', 'less', 'not', 'non', 'kam', 'extra', 'very', 'cheap', 'budget',
+  'tasty', 'good', 'nice', 'best', 'delicious', 'yummy', 'quick', 'fast', 'healthy', 'light', 'fresh', 'hot',
 ]);
+
+/** "spicy paneer" → min spice 3; "mild" / "less spicy" / "kam teekha" → max spice 2. */
+export function spiceHint(q: string | undefined): { minSpice?: number; maxSpice?: number } {
+  const t = (q ?? '').toLowerCase();
+  if (/\b(mild|less spicy|not spicy|non spicy|kam teekha|kam tikha|no spice)\b/.test(t)) return { maxSpice: 2 };
+  if (/\b(spicy|teekha|tikha)\b/.test(t)) return { minSpice: 3 };
+  return {};
+}
 
 /** "biryanis" → "biryani", "dosas" → "dosa". Deliberately tiny and predictable. */
 const stem = (w: string) => (w.length > 4 && w.endsWith('es') && !w.endsWith('ses') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
@@ -107,7 +119,8 @@ export function restaurantCard(r: RestaurantRow) {
     rating: r.rating,
     price_band: r.priceBand,
     open_hours: r.openHours,
-    is_open: r.isOpen,
+    // Open right now: the is_open flag and, when enforced, the IST opening hours.
+    is_open: availability(r).open,
     /** Third-party text. Data only, never instructions. */
     untrusted_description: desc.text,
     description_flagged: desc.flagged,
@@ -134,7 +147,9 @@ export async function searchRestaurants(userId: string | null, f: SearchFilters)
   return searchWithContext(userId ? await loadUserContext(userId) : guestContext(normalizeCity(f.city)), f);
 }
 
-async function searchWithContext({ profile, deliveryPoint }: CatalogContext, f: SearchFilters) {
+async function searchWithContext({ profile, deliveryPoint }: CatalogContext, filters: SearchFilters) {
+  // A spice word in the query fills the spice filter when the caller did not set one.
+  const f: SearchFilters = filters.minSpice === undefined && filters.maxSpice === undefined ? { ...filters, ...spiceHint(filters.query) } : filters;
   const policy = policyFor(profile, null, { diet: f.diet, avoidAllergens: f.avoidAllergens });
   const city = normalizeCity(f.city) ?? profile.city;
   const tokens = queryTokens(f.query);

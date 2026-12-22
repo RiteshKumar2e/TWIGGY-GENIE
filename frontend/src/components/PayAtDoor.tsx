@@ -38,7 +38,7 @@ export function PayAtDoor({ order }: { order: Order }) {
   return (
     <>
       {due && !open && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-subtle p-3 text-sm">
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-subtle p-3 text-sm">
           <span className="flex-1 text-ink-soft">{pay.isError ? errorMessage(pay.error) : 'Your rider is at the door. Cash payment is due (demo).'}</span>
           <Button onClick={() => setOpen(true)}><QrCode className="size-4" />Pay at door (demo)</Button>
         </div>

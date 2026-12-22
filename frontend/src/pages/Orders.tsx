@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { MessagesSquare, Receipt, Search } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MessagesSquare, Receipt, Search, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { qk } from '../lib/queries';
 import type { OrderSummary } from '../lib/types';
@@ -24,6 +24,20 @@ export function OrdersPage() {
     queryKey: qk.orders,
     queryFn: () => api<{ orders: OrderSummary[] }>('/api/orders?page_size=50'),
   });
+  const qc = useQueryClient();
+  // Delete a finished order from history. The server refuses active orders (409 ORDER_ACTIVE).
+  const remove = useMutation({
+    mutationFn: (id: string) => api<{ deleted: true }>(`/api/orders/${id}`, { method: 'DELETE' }),
+    onSuccess: (_r, id) => {
+      qc.setQueryData<{ orders: OrderSummary[] }>(qk.orders, (d) => (d ? { ...d, orders: d.orders.filter((o) => o.order_id !== id) } : d));
+      qc.removeQueries({ queryKey: qk.order(id) });
+      void qc.invalidateQueries({ queryKey: qk.orders });
+    },
+  });
+  const askDelete = (o: OrderSummary) => {
+    if (confirm(`Delete order ${o.order_id.slice(-8)} from ${o.restaurant.name}? This removes it from your history and cannot be undone.`)) remove.mutate(o.order_id);
+  };
+  const finished = (status: string) => status === 'DELIVERED' || status === 'CANCELLED';
 
   const filtered = useMemo(() => {
     const list = orders.data?.orders ?? [];
@@ -133,15 +147,16 @@ export function OrdersPage() {
         </div>
       )}
 
+      {remove.error && <div className="mb-3"><ErrorNote>{errorMessage(remove.error)}</ErrorNote></div>}
       {filtered.length > 0 && (
         <div className="card overflow-hidden">
           {/* Mobile card list */}
           <div className="divide-y divide-line sm:hidden">
             {filtered.map((o) => (
+              <div key={o.order_id} className="flex items-stretch">
               <Link
-                key={o.order_id}
                 to={`/orders/${o.order_id}`}
-                className="block px-4 py-4 transition-colors hover:bg-bg/70"
+                className="block min-w-0 flex-1 px-4 py-4 transition-colors hover:bg-bg/70"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -155,6 +170,18 @@ export function OrdersPage() {
                   <span className="text-sm font-medium tabular-nums text-ink">{inr(o.total)}</span>
                 </div>
               </Link>
+              {finished(o.status) && (
+                <button
+                  type="button"
+                  onClick={() => askDelete(o)}
+                  disabled={remove.isPending}
+                  className="grid w-12 shrink-0 place-items-center border-l border-line text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-50"
+                  aria-label={`Delete order ${o.order_id.slice(-8)}`}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              )}
+              </div>
             ))}
           </div>
           {/* Desktop table */}
@@ -199,6 +226,19 @@ export function OrdersPage() {
                       >
                         View details
                       </Link>
+                      {finished(o.status) && (
+                        <button
+                          type="button"
+                          onClick={() => askDelete(o)}
+                          disabled={remove.isPending && remove.variables === o.order_id}
+                          className="ml-3 inline-flex items-center gap-1 rounded px-1.5 py-1 align-middle text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger disabled:opacity-50"
+                          aria-label={`Delete order ${o.order_id.slice(-8)}`}
+                          title="Delete from history"
+                        >
+                          <Trash2 className="size-3.5" />
+                          {remove.isPending && remove.variables === o.order_id ? 'Deleting…' : 'Delete'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

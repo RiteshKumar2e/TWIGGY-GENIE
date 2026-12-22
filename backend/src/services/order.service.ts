@@ -378,7 +378,8 @@ export async function advanceDueOrders(
     .where(
       and(
         notInArray(schema.orders.status, [...TERMINAL]),
-        sql`(${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - legMs})`,
+        // Outer brackets matter: and() does not wrap raw SQL, and OR binds looser than AND.
+        sql`((${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - legMs}))`,
         onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined,
       ),
     )
@@ -404,4 +405,26 @@ export async function listEventsSince(userId: string, orderId: string, sinceMs: 
   return db.select().from(schema.orderEvents)
     .where(and(eq(schema.orderEvents.orderId, orderId), gt(schema.orderEvents.createdAt, sinceMs)))
     .orderBy(asc(schema.orderEvents.createdAt)).all();
+}
+
+/**
+ * Deletes one of the user's finished orders (DELIVERED or CANCELLED) from their history, with its
+ * items, status events and tracking row. Active orders cannot be deleted: cancel them first.
+ * Other users' orders and unknown ids are NOT_FOUND alike.
+ */
+export async function deleteOrder(userId: string, orderId: string): Promise<{ deleted: true; order_id: string }> {
+  const order = await db.select({ id: schema.orders.id, status: schema.orders.status }).from(schema.orders)
+    .where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get();
+  if (!order) throw new AppError('NOT_FOUND', `Order ${orderId} not found.`);
+  if (!TERMINAL.includes(order.status)) {
+    throw new AppError('ORDER_ACTIVE', 'This order is still in progress. Cancel it or wait until it is delivered before deleting it.', { status: order.status });
+  }
+  // The tracking table may not exist yet if migration 0005 has not been applied.
+  await db.delete(schema.deliveryTracking).where(eq(schema.deliveryTracking.orderId, order.id)).catch(() => undefined);
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.orderEvents).where(eq(schema.orderEvents.orderId, order.id));
+    await tx.delete(schema.orderItems).where(eq(schema.orderItems.orderId, order.id));
+    await tx.delete(schema.orders).where(and(eq(schema.orders.id, order.id), eq(schema.orders.userId, userId)));
+  });
+  return { deleted: true, order_id: order.id };
 }

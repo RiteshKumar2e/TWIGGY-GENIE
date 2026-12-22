@@ -4,7 +4,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
 import { LocateFixed } from 'lucide-react';
 import type { Tracking } from '../lib/types';
-import { along, cumulativeKm, headingBetween, liveProgress, type LngLat } from '../lib/route';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, timeProfile, type LngLat } from '../lib/route';
+import { buildRider } from './riderModel';
 
 /** Vector tiles from OpenFreeMap (OpenStreetMap data, no key), with 3D buildings. Override with VITE_MAP_STYLE_URL. */
 const STYLE_URL = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined) || 'https://tiles.openfreemap.org/styles/liberty';
@@ -36,7 +38,7 @@ function pin(kind: 'restaurant' | 'home', label: string): HTMLElement {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Three.js rider: a low-poly delivery scooter drawn into MapLibre's own WebGL context.         */
+/* Three.js rider, drawn into MapLibre's own WebGL context (see riderModel.ts for the model).   */
 /* ------------------------------------------------------------------------------------------ */
 
 interface RiderState {
@@ -48,68 +50,29 @@ interface RiderState {
   progress: number;
   wheel: number;
   time: number;
+  roll: number; // lean into turns, radians
+  speed: number; // 0..~1.3, share of cruising speed
+  braking: boolean;
 }
 
-/** Built facing −Z (north after the map transform), Y up, in metres. */
-function buildScooter() {
-  const g = new THREE.Group();
-  const mat = (color: string, roughness = 0.55, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.15, side: THREE.DoubleSide, ...extra });
-  const forest = mat(FOREST);
-  const cream = mat('#F6F7F1', 0.4);
-  const amber = mat('#F2A93B', 0.45);
-  const dark = mat('#1E2420', 0.85);
-  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, parent: THREE.Object3D = g) => {
-    const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(x, y, z);
-    mesh.rotation.set(rx, ry, rz);
-    parent.add(mesh);
-    return mesh;
-  };
-
-  // Soft contact shadow and a pulsing ring so the rider reads at any zoom.
-  add(new THREE.CircleGeometry(0.75, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }), 0, 0.02, 0, -Math.PI / 2);
-  const ring = add(new THREE.RingGeometry(0.95, 1.12, 48), new THREE.MeshBasicMaterial({ color: FOREST, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }), 0, 0.03, 0, -Math.PI / 2);
-
-  // Frame and body.
-  add(new THREE.BoxGeometry(0.42, 0.16, 1.15), forest, 0, 0.42, 0.05);
-  add(new THREE.BoxGeometry(0.48, 0.4, 0.6), forest, 0, 0.64, 0.36);
-  add(new THREE.BoxGeometry(0.4, 0.08, 0.55), dark, 0, 0.88, 0.3);
-  add(new THREE.BoxGeometry(0.38, 0.72, 0.14), forest, 0, 0.76, -0.5, -0.28);
-  add(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 8), dark, 0, 1.14, -0.62, 0, 0, Math.PI / 2);
-  add(new THREE.SphereGeometry(0.085, 14, 10), mat('#FFF4C2', 0.2, { emissive: new THREE.Color('#FFE58A'), emissiveIntensity: 0.9 }), 0, 0.96, -0.64);
-  // Delivery box.
-  add(new THREE.BoxGeometry(0.64, 0.56, 0.56), amber, 0, 1.22, 0.58);
-  add(new THREE.BoxGeometry(0.66, 0.09, 0.58), cream, 0, 1.24, 0.58);
-  // Rider.
-  add(new THREE.CapsuleGeometry(0.2, 0.42, 4, 12), forest, 0, 1.3, 0.06, -0.28);
-  add(new THREE.CapsuleGeometry(0.055, 0.42, 4, 8), forest, 0.2, 1.3, -0.33, -1.05);
-  add(new THREE.CapsuleGeometry(0.055, 0.42, 4, 8), forest, -0.2, 1.3, -0.33, -1.05);
-  add(new THREE.SphereGeometry(0.2, 20, 14), cream, 0, 1.8, -0.1);
-  add(new THREE.BoxGeometry(0.3, 0.09, 0.08), dark, 0, 1.78, -0.29);
-  // Wheels with a light spoke so spinning is visible.
-  const wheels = [-0.62, 0.56].map((z) => {
-    const w = add(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 24), dark, 0, 0.27, z, 0, 0, Math.PI / 2);
-    add(new THREE.BoxGeometry(0.4, 0.06, 0.16), cream, 0, 0, 0, 0, 0, 0, w);
-    return w;
-  });
-  return { group: g, wheels, ring };
-}
-
-const LENGTH_M = 1.8;
-const SCREEN_PX = 56; // the scooter stays about this long on screen at any zoom
+const LENGTH_M = 1.9;
+const SCREEN_PX = 64; // the scooter stays about this long on screen at any zoom
 
 function riderLayer(state: { current: RiderState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
   let map: MLMap | null = null;
+  let envTexture: THREE.Texture | null = null;
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
-  const { group, wheels, ring } = buildScooter();
-  scene.add(group);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x55604f, 2.2));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  sun.position.set(3, 8, -4);
+  const model = buildRider();
+  scene.add(model.root);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6355, 1.1));
+  const sun = new THREE.DirectionalLight(0xfff6e5, 2.4);
+  sun.position.set(-4, 9, -3);
   scene.add(sun);
+  const rim = new THREE.DirectionalLight(0xcfe3ff, 0.8);
+  rim.position.set(4, 3, 6);
+  scene.add(rim);
   const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
   return {
@@ -120,27 +83,46 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
       map = m;
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
       renderer.autoClear = false;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      // Studio reflections for the paint, chrome and visor.
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTexture;
+      pmrem.dispose();
     },
     render(_gl, args) {
       const s = state.current;
       if (!renderer || !map || !s.visible) return;
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
       const metresPerPixel = (40_075_016.686 * Math.cos((s.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
-      const k = mc.meterInMercatorCoordinateUnits() * Math.min(600, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
-      for (const w of wheels) w.rotation.x = s.wheel;
-      const pulse = s.moving ? (s.time / 1400) % 1 : 0.35;
-      ring.scale.setScalar(0.7 + pulse * 0.9);
-      (ring.material as THREE.MeshBasicMaterial).opacity = 0.55 * (1 - pulse);
-      const model = new THREE.Matrix4()
+      const k = mc.meterInMercatorCoordinateUnits() * Math.min(700, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
+
+      for (const w of model.wheels) w.rotation.x = s.wheel;
+      model.lean.rotation.z = s.roll;
+      // Road texture: a faint suspension bob and the rider's body moving with it.
+      const bob = s.moving ? Math.sin(s.time / 90) * 0.006 * Math.min(1, s.speed) : 0;
+      model.lean.position.y = bob;
+      model.torso.rotation.x = s.moving ? -0.06 * Math.min(1.2, s.speed) + Math.sin(s.time / 420) * 0.015 : 0;
+      model.torso.rotation.z = -s.roll * 0.35;
+      model.brakeLight.emissiveIntensity = s.braking ? 3.2 : 0.6;
+      const pulse = s.moving ? (s.time / 1500) % 1 : 0.3;
+      model.ring.scale.setScalar(0.75 + pulse * 0.8);
+      (model.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 * (1 - pulse);
+
+      const world = new THREE.Matrix4()
         .makeTranslation(mc.x, mc.y, mc.z)
         .scale(new THREE.Vector3(k, -k, k))
         .multiply(rotX)
         .multiply(new THREE.Matrix4().makeRotationY((-s.heading * Math.PI) / 180));
-      camera.projectionMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]).multiply(model);
+      camera.projectionMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]).multiply(world);
       renderer.resetState();
       renderer.render(scene, camera);
     },
     onRemove() {
+      model.dispose();
+      envTexture?.dispose();
       renderer?.dispose();
       renderer = null;
     },
@@ -164,7 +146,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const ready = useRef(false);
   const live = useRef(tracking);
   const offset = useRef(0);
-  const rider = useRef<RiderState>({ visible: false, moving: false, lng: 0, lat: 0, heading: 0, progress: 0, wheel: 0, time: 0 });
+  const rider = useRef<RiderState>({ visible: false, moving: false, lng: 0, lat: 0, heading: 0, progress: 0, wheel: 0, time: 0, roll: 0, speed: 0, braking: false });
   const followRef = useRef(true);
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
@@ -259,10 +241,13 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   // One animation loop: rider position, heading, wheels, travelled line and follow camera.
   useEffect(() => {
     let raf = 0;
-    let cum: number[] | null = null;
+    let cum: number[] = [];
+    let profile: number[] = [];
     let cumFor: LngLat[] | undefined;
     let lastLine = 0;
     let wasMoving = false;
+    let lastNow = 0;
+    let lastKm = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const m = map.current;
@@ -281,31 +266,50 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       if (cumFor !== r) {
         cum = cumulativeKm(r);
+        profile = timeProfile(r, cum);
         cumFor = r;
       }
+      const totalKm = cum.at(-1) ?? 0;
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);
       // Ease toward the target so reconnects and catch-ups glide instead of jumping.
       s.progress = s.visible && !reducedMotion() ? s.progress + (target - s.progress) * 0.12 : target;
-      const here = along(r, cum!, s.progress);
-      const ahead = along(r, cum!, Math.min(1, s.progress + 0.006));
-      const behind = along(r, cum!, Math.max(0, s.progress - 0.006));
-      const dir = headingBetween(behind.point, ahead.point);
-      s.heading = s.visible ? angleLerp(s.heading, dir, 0.12) : dir;
+      // Time share → kilometres along the road (slower in bends, smooth pull-away and stop).
+      const km = distanceAtProgress(cum, profile, s.progress);
+      const frac = (x: number) => (totalKm > 0 ? Math.min(1, Math.max(0, x / totalKm)) : 0);
+      const here = along(r, cum, frac(km));
+      const look = 0.025; // km either side for a stable heading
+      const dir = headingBetween(along(r, cum, frac(km - look)).point, along(r, cum, frac(km + look)).point);
+      const dt = lastNow ? Math.min(100, now - lastNow) : 16;
+      const prevHeading = s.heading;
+      s.heading = s.visible ? angleLerp(s.heading, dir, 0.1) : dir;
+      // Speed as a share of the ride's average, from how far the rider moved this frame.
+      const avgKmPerMs = t.leg_seconds ? totalKm / (t.leg_seconds * 1000) : 0;
+      const inst = avgKmPerMs > 0 && s.visible ? (km - lastKm) / dt / avgKmPerMs : 0;
+      const prevSpeed = s.speed;
+      s.speed = s.speed + (Math.max(0, inst) - s.speed) * 0.08;
+      s.braking = moving && s.speed < prevSpeed - 0.002;
+      // Lean into the turn: proportional to turn rate, capped like a real scooter (~18°).
+      const turnRate = s.visible ? ((((s.heading - prevHeading) % 360) + 540) % 360 - 180) / dt : 0; // deg per ms
+      const targetRoll = moving ? Math.max(-0.32, Math.min(0.32, -turnRate * 9 * Math.min(1.2, s.speed))) : 0;
+      s.roll = s.roll + (targetRoll - s.roll) * 0.08;
       s.lng = here.point[0];
       s.lat = here.point[1];
       s.moving = moving;
       s.time = now;
-      if (moving && !reducedMotion()) s.wheel -= 0.35;
+      if (moving && !reducedMotion()) s.wheel -= 0.5 * Math.min(1.4, s.speed);
       s.visible = true;
+      lastNow = now;
+      lastKm = km;
 
       if (now - lastLine > 120) {
         lastLine = now;
         (m.getSource('travelled') as GeoJSONSource | undefined)?.setData({ ...EMPTY_LINE, geometry: { type: 'LineString', coordinates: here.travelled } });
       }
+      // Chase camera: behind the rider, slowly turning with the road like a navigation app.
       if (moving && !wasMoving && followRef.current) {
-        m.flyTo({ center: here.point, zoom: 16, pitch: 60, bearing: m.getBearing(), duration: reducedMotion() ? 0 : 2200, essential: true });
+        m.flyTo({ center: here.point, zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 2400, essential: true });
       } else if (moving && followRef.current && !m.isMoving()) {
-        m.jumpTo({ center: here.point });
+        m.jumpTo({ center: here.point, bearing: angleLerp(m.getBearing(), s.heading, 0.025) });
       }
       wasMoving = moving;
       m.triggerRepaint();
@@ -319,7 +323,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     setFollow(true);
     const m = map.current;
     const s = rider.current;
-    if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 16, pitch: 60, duration: reducedMotion() ? 0 : 1200, essential: true });
+    if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
 

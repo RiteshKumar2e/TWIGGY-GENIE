@@ -64,3 +64,63 @@ export function liveProgress(
   const p = (now + offsetMs - Date.parse(t.dispatched_at)) / (t.leg_seconds * 1000);
   return Math.min(1, Math.max(server, p));
 }
+
+/* Realistic ride timing: identical to backend/src/domain/route.ts, keep the two in step. */
+const ACCEL_SHARE = 0.06; // share of ride time spent speeding up at the start (and slowing at the end)
+const BEND_WINDOW_KM = 0.06;
+
+const turnDeg = (a: number, b: number) => Math.abs(((b - a + 540) % 360) - 180);
+
+/** Cumulative share of ride time (0..1) at each route vertex. Pure; cache the result per route. */
+export function timeProfile(route: LngLat[], cum: number[]): number[] {
+  const n = route.length;
+  const total = cum[n - 1] ?? 0;
+  if (n < 2 || total <= 0) return route.map((_, i) => (n > 1 ? i / (n - 1) : 0));
+  const at = (d: number): LngLat => along(route, cum, total > 0 ? d / total : 0).point;
+  const speedAt = (d: number) => {
+    const a = at(Math.max(0, d - BEND_WINDOW_KM));
+    const b = at(d);
+    const c = at(Math.min(total, d + BEND_WINDOW_KM));
+    const sharp = a[0] === b[0] && a[1] === b[1] ? 0 : b[0] === c[0] && b[1] === c[1] ? 0 : turnDeg(bearing(a, b), bearing(b, c));
+    return 1 - 0.6 * Math.min(1, sharp / 80); // 40%..100% of cruising speed
+  };
+  const t = [0];
+  for (let i = 1; i < n; i++) {
+    const seg = cum[i]! - cum[i - 1]!;
+    // Slowest of the segment's start, middle and end, so a corner slows the road on both sides of it.
+    const v = seg > 0 ? Math.min(speedAt(cum[i - 1]!), speedAt((cum[i]! + cum[i - 1]!) / 2), speedAt(cum[i]!)) : 1;
+    t.push(t[i - 1]! + (seg > 0 ? seg / v : 0));
+  }
+  const end = t[n - 1]!;
+  return t.map((x) => x / end);
+}
+
+/** Time share → time share with a smooth start and stop (constant acceleration over ACCEL_SHARE). */
+function easeRide(u: number): number {
+  const a = ACCEL_SHARE;
+  const x = Math.min(1, Math.max(0, u));
+  const norm = 1 - a;
+  if (x < a) return (x * x) / (2 * a) / norm;
+  if (x > 1 - a) return 1 - ((1 - x) * (1 - x)) / (2 * a) / norm;
+  return (x - a / 2) / norm;
+}
+
+/** Kilometres travelled after `progress` (share of ride time), following the profile. */
+export function distanceAtProgress(cum: number[], profile: number[], progress: number): number {
+  const s = easeRide(progress);
+  const n = cum.length;
+  if (n < 2) return 0;
+  if (s <= 0) return 0;
+  if (s >= 1) return cum[n - 1]!;
+  let lo = 1;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (profile[mid]! < s) lo = mid + 1;
+    else hi = mid;
+  }
+  const t0 = profile[lo - 1]!;
+  const t1 = profile[lo]!;
+  const f = t1 > t0 ? (s - t0) / (t1 - t0) : 0;
+  return cum[lo - 1]! + (cum[lo]! - cum[lo - 1]!) * f;
+}

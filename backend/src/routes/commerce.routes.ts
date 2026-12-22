@@ -4,7 +4,7 @@ import { parse } from '../middleware/validate.js';
 import { currentUser, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { searchRestaurants, getMenu } from '../services/catalog.service.js';
 import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
-import { acknowledgeHighValueOrder, advanceDueOrders, cancelOrder, lazySimulator, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
+import { acknowledgeHighValueOrder, advanceDueOrders, cancelOrder, deleteOrder, lazySimulator, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
 import { reorder } from '../services/reorder.service.js';
 import { computeTracking, getTracking, loadTrackingInputs, persistPosition, trackingEvents, type TrackingInputs, type TrackingView } from '../services/tracking.service.js';
@@ -87,6 +87,9 @@ export function commerceRouter(): Router {
   });
 
   /** Reorder: each line goes back through add_to_cart, so today's prices, availability and rules apply. */
+  /** Removes a finished order from the user's history. Active orders get 409 ORDER_ACTIVE. */
+  r.delete('/orders/:id', async (req, res) => res.json(await deleteOrder(currentUser(req).id, String(req.params.id))));
+
   r.post('/orders/:id/reorder', async (req, res) => {
     const b = parse(z.object({ replace_cart: z.boolean().optional() }), req.body ?? {});
     res.json(await reorder(currentUser(req).id, String(req.params.id), { replaceCart: b.replace_cart }));

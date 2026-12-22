@@ -17,7 +17,7 @@ import { checkout } from '../services/payment.service.js';
 const AddressBody = z.object({
   label: z.enum(ADDRESS_LABELS),
   recipient_name: z.string().trim().min(1).max(80),
-  phone: z.string().trim().regex(/^+?[0-9][0-9 -]{6,18}$/, 'Enter a valid phone number.').nullish(),
+  phone: z.string().trim().regex(/^\+?[0-9][0-9 -]{6,18}$/, 'Enter a valid phone number.').nullish(),
   address_line: z.string().trim().min(5).max(300),
   city: z.string().trim().min(2).max(60),
   lat: z.number().min(-90).max(90).nullish(),

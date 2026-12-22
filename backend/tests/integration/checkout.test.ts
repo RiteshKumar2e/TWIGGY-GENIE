@@ -100,6 +100,30 @@ describe.skipIf(!hasDb)('checkout: demo payment methods', () => {
     expect(c.body.payment.status).toBe('CANCELLED');
   });
 
+  it('COD is paid at the door (demo QR) only after delivery, idempotently, and only by its owner', async () => {
+    const { t, conf, total } = await readyToPay();
+    const o = (await pay(t, checkoutBody(conf, total, 'cod_demo'))).body.order;
+    const early = await api().post(`/api/orders/${o.order_id}/pay-on-delivery`).set(bearer(t)).send({});
+    expect(early.status).toBe(409);
+    for (let i = 0; i < 6; i++) await advanceDueOrders(0, [o.order_id], 0);
+
+    const other = await readyToPay();
+    const stranger = await api().post(`/api/orders/${o.order_id}/pay-on-delivery`).set(bearer(other.t)).send({});
+    expect(stranger.status).toBe(404);
+
+    const paid = await api().post(`/api/orders/${o.order_id}/pay-on-delivery`).set(bearer(t)).send({});
+    expect(paid.status).toBe(200);
+    expect(paid.body.payment.status).toBe('SIMULATED_SUCCESS');
+    expect(paid.body.replayed).toBe(false);
+    const again = await api().post(`/api/orders/${o.order_id}/pay-on-delivery`).set(bearer(t)).send({});
+    expect(again.body.replayed).toBe(true);
+
+    const card = (await pay(other.t, checkoutBody(other.conf, other.total, 'card_demo'))).body.order;
+    for (let i = 0; i < 6; i++) await advanceDueOrders(0, [card.order_id], 0);
+    const notCod = await api().post(`/api/orders/${card.order_id}/pay-on-delivery`).set(bearer(other.t)).send({});
+    expect(notCod.status).toBe(409);
+  });
+
   it('a cancelled UPI/Card demo order is marked refunded (simulation), never as money returned', async () => {
     const { t, conf, total } = await readyToPay();
     const o = (await pay(t, checkoutBody(conf, total, 'card_demo'))).body.order;

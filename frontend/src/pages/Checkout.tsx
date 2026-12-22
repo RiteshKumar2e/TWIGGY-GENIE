@@ -150,14 +150,14 @@ export function CheckoutPage() {
             {c.restaurant && <p className="-mt-2 mb-3 text-xs text-muted">{c.restaurant.cuisine} · {c.restaurant.city}</p>}
             <ul className="divide-y divide-line/70">
               {cart.data.items.map((i) => (
-                <li key={i.dish_id} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap">
+                <li key={i.dish_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 sm:flex-nowrap">
                   <DishThumb name={i.name} veg={i.veg_type} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5"><VegMark type={i.veg_type} /><span className="truncate text-sm font-medium text-ink">{i.name}</span></div>
+                  <div className="min-w-0 flex-1 basis-[calc(100%-4.25rem)] sm:basis-auto">
+                    <div className="flex items-start gap-1.5"><span className="mt-0.5"><VegMark type={i.veg_type} /></span><span className="text-sm font-medium leading-snug text-ink sm:truncate">{i.name}</span></div>
                     <div className="text-xs text-muted">{inr(i.unit_price)} each{i.allergens?.length ? ` · contains ${i.allergens.map(allergenLabel).join(', ')}` : ''}</div>
                     {!i.ok && i.issues.map((m) => <div key={m} className="mt-1 text-xs text-danger">{m}</div>)}
                   </div>
-                  <div className="ml-auto flex items-center gap-3">
+                  <div className="ml-auto flex items-center gap-3 max-sm:w-full max-sm:justify-between max-sm:pl-[4.25rem]">
                     <div className="flex items-center rounded-lg border border-line bg-surface">
                       <button type="button" aria-label={i.quantity === 1 ? `Remove ${i.name}` : `One less ${i.name}`} disabled={add.isPending || place.isPending} onClick={() => add.mutate({ dish_id: i.dish_id, quantity: i.quantity - 1, mode: 'set' })} className="grid size-9 place-items-center text-ink-soft hover:text-brand disabled:opacity-40">
                         {i.quantity === 1 ? <Trash2 className="size-4" /> : <Minus className="size-4" />}

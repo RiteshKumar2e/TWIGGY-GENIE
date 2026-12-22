@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cumulativeKm, legProgress, parseOsrmRoute, pointAlong, simplifyRoute, type LngLat } from '../../src/domain/route.js';
+import { cumulativeKm, distanceAtProgress, legProgress, parseOsrmRoute, pointAlong, simplifyRoute, timeProfile, type LngLat } from '../../src/domain/route.js';
 import { computeTracking, trackingEvents, type TrackingInputs } from '../../src/services/tracking.service.js';
 
 // A small L-shaped road in Bengaluru: east, then north.
@@ -159,5 +159,38 @@ describe('tracking events', () => {
     expect(trackingEvents(done, done)).toEqual([]);
     const cancelled = computeTracking(inputs({ status: 'CANCELLED', dispatchedAtMs: null }), T0);
     expect(trackingEvents(null, cancelled).map((e) => e.type)).toEqual(['DELIVERY_CANCELLED']);
+  });
+});
+
+describe('realistic ride timing', () => {
+  // Straight 1 km east, then a sharp 90° turn north, then 1 km north (points every ~100 m).
+  const leg: LngLat[] = [];
+  for (let i = 0; i <= 10; i++) leg.push([77.59 + i * 0.00092, 12.97]);
+  for (let i = 1; i <= 10; i++) leg.push([77.59 + 10 * 0.00092, 12.97 + i * 0.0009]);
+  const cumKm = cumulativeKm(leg);
+  const profile = timeProfile(leg, cumKm);
+
+  it('profile starts at 0, ends at 1 and never goes backwards', () => {
+    expect(profile[0]).toBe(0);
+    expect(profile.at(-1)).toBeCloseTo(1, 10);
+    for (let i = 1; i < profile.length; i++) expect(profile[i]!).toBeGreaterThanOrEqual(profile[i - 1]!);
+  });
+
+  it('spends longer per km around the bend than on the straight', () => {
+    const per = (i: number) => (profile[i]! - profile[i - 1]!) / (cumKm[i]! - cumKm[i - 1]!);
+    expect(per(10)).toBeGreaterThan(per(3) * 1.3); // segment ending at the corner vs mid-straight
+  });
+
+  it('distance is monotonic in progress, with a gentle start and a full stop at the door', () => {
+    let last = -1;
+    for (let p = 0; p <= 1.0001; p += 0.01) {
+      const d = distanceAtProgress(cumKm, profile, p);
+      expect(d).toBeGreaterThanOrEqual(last);
+      last = d;
+    }
+    expect(distanceAtProgress(cumKm, profile, 0)).toBe(0);
+    expect(distanceAtProgress(cumKm, profile, 1)).toBeCloseTo(cumKm.at(-1)!, 9);
+    // Pulling away: the first 3% of the time covers far less than 3% of the road.
+    expect(distanceAtProgress(cumKm, profile, 0.03)).toBeLessThan(0.03 * cumKm.at(-1)! * 0.6);
   });
 });

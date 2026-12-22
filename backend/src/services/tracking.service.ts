@@ -14,7 +14,7 @@ import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { CITY_REFERENCE_POINTS, haversineKm, validCoord } from '../domain/eta.js';
-import { cumulativeKm, legProgress, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
+import { cumulativeKm, distanceAtProgress, legProgress, timeProfile, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
 import type { OrderStatus } from '../db/schema.js';
 import { getOrderForUser } from './order.service.js';
 
@@ -63,6 +63,18 @@ export interface TrackingInputs {
 
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
+// Route timing is pure per route; streams recompute every 2 s, so keep it per route array.
+const timingCache = new WeakMap<LngLat[], { cum: number[]; profile: number[] }>();
+function routeTiming(route: LngLat[]) {
+  let v = timingCache.get(route);
+  if (!v) {
+    const cum = cumulativeKm(route);
+    v = { cum, profile: timeProfile(route, cum) };
+    timingCache.set(route, v);
+  }
+  return v;
+}
+
 /** Pure: the tracking view for `inputs` at `nowMs`. */
 export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView {
   const base: TrackingView = {
@@ -108,14 +120,15 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     // Status and ETA are still real; without road geometry the map shows no rider rather than a guess.
     return { ...base, state, eta_minutes: eta };
   }
-  const cum = cumulativeKm(i.route);
+  const { cum, profile } = routeTiming(i.route);
   const total = cum.at(-1)!;
-  const fix = pointAlong(i.route, cum, progress * total);
+  const travelled = distanceAtProgress(cum, profile, progress);
+  const fix = pointAlong(i.route, cum, travelled);
   return {
     ...base,
     state,
     rider: { lat: round(fix.lat, 6), lng: round(fix.lng, 6), bearing: Math.round(fix.bearing), progress: round(progress, 4) },
-    remaining_distance_km: round(Math.max(0, total - progress * total)),
+    remaining_distance_km: round(Math.max(0, total - travelled)),
     eta_minutes: eta,
   };
 }

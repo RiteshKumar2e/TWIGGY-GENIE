@@ -36,6 +36,8 @@ export interface TrackingView {
   remaining_distance_km: number | null;
   eta_minutes: number | null;
   dispatched_at: string | null;
+  /** Length of the simulated ride. With dispatched_at, clients can run the same progress formula between pushes. */
+  leg_seconds: number;
   estimated_arrival_at: string | null;
   delivered_at: string | null;
   computed_at: string;
@@ -77,6 +79,7 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     remaining_distance_km: null,
     eta_minutes: null,
     dispatched_at: i.dispatchedAtMs ? new Date(i.dispatchedAtMs).toISOString() : null,
+    leg_seconds: Math.round(i.legMs / 1000),
     estimated_arrival_at: i.dispatchedAtMs ? new Date(i.dispatchedAtMs + i.legMs).toISOString() : null,
     delivered_at: i.deliveredAtMs ? new Date(i.deliveredAtMs).toISOString() : null,
     computed_at: new Date(nowMs).toISOString(),

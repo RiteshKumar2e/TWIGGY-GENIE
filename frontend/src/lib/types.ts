@@ -265,6 +265,7 @@ export interface Tracking {
   remaining_distance_km: number | null;
   eta_minutes: number | null;
   dispatched_at: string | null;
+  leg_seconds: number;
   estimated_arrival_at: string | null;
   delivered_at: string | null;
   computed_at: string;

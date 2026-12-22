@@ -134,7 +134,7 @@ export function RestaurantPage() {
 
       <ul ref={listRef} className="mt-4 divide-y divide-line rounded-lg border border-line bg-surface">
         {dishes.map((d) => (
-          <li key={d.dish_id} data-reveal className={`flex items-start gap-4 p-4 ${d.eligible ? '' : 'bg-subtle/40'}`}>
+          <li key={d.dish_id} data-reveal className={`flex items-start gap-4 p-4 max-sm:gap-3 max-sm:px-3.5 ${d.eligible ? '' : 'bg-subtle/40'}`}>
             <span className="mt-1.5"><VegMark type={d.veg_type} /></span>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -151,7 +151,7 @@ export function RestaurantPage() {
               {!d.eligible && d.ineligible_reasons.map((m) => <div key={m} className="flex items-center gap-1 text-xs text-danger"><AlertTriangle className="size-3" />{m}</div>)}
             </div>
             {d.eligible && menu.data.accepting_orders ? (
-              <Button size="sm" variant="secondary" onClick={() => void addDish(d)} loading={add.isPending && add.variables?.dish_id === d.dish_id}>
+              <Button size="sm" variant="secondary" className="shrink-0 max-lg:h-10" onClick={() => void addDish(d)} loading={add.isPending && add.variables?.dish_id === d.dish_id}>
                 <Plus className="size-3.5" />{qtyInCart.get(d.dish_id) ? `Add (${qtyInCart.get(d.dish_id)})` : 'Add'}
               </Button>
             ) : (

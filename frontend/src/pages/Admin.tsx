@@ -22,6 +22,7 @@ import { useAuth } from '../store/auth';
 import { useAdminAuth } from '../store/admin';
 import { AuthSplitLayout } from '../components/AuthSplitLayout';
 import { DashboardShell, PageHeader, type Crumb, type NavGroup } from '../components/DashboardShell';
+import { ResponsiveTable } from '../components/ResponsiveTable';
 import { PasswordInput } from '../components/PasswordInput';
 import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui';
 import { ALL_ALLERGENS, allergenLabel, CITIES, CUISINES, dateTime, inr, STATUS_LABEL } from '../lib/format';
@@ -365,8 +366,8 @@ export function AdminLayout() {
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#18221C]/40 p-4 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-[8px] border border-line bg-surface p-5 shadow-xl sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#18221C]/40 p-4 backdrop-blur-[1px] max-sm:items-end max-sm:p-0" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-[8px] border border-line bg-surface p-5 shadow-xl max-sm:sheet-up max-sm:max-h-[92dvh] max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
         <div className="mb-4 flex items-center justify-between border-b border-line pb-3">
           <h2 className="text-base font-semibold text-ink">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-muted hover:bg-subtle hover:text-ink">
@@ -617,7 +618,7 @@ export function AdminUsers() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="filter-bar mb-4 flex flex-wrap gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <input className="input h-9 pl-9 text-sm" placeholder="Search name, email, ID…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -640,7 +641,7 @@ export function AdminUsers() {
         <div className="card"><EmptyState title="No users found" /></div>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          <ResponsiveTable>
             <table className="w-full min-w-[720px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>
@@ -677,7 +678,7 @@ export function AdminUsers() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTable>
           <Pager page={page} totalPages={users.data?.total_pages ?? 1} onPage={setPage} />
         </>
       )}
@@ -688,7 +689,7 @@ export function AdminUsers() {
             <input className="input" required placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <input className="input" type="email" required placeholder="Email address" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             <PasswordInput required minLength={8} placeholder="Password (min 8 chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <select className="input" aria-label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
                 {CITIES.map((c) => <option key={c}>{c}</option>)}
               </select>
@@ -722,7 +723,7 @@ export function AdminUsers() {
               {editingUser ? (
                 <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); updateUser.mutate(editingUser); }}>
                   <input className="input" aria-label="Customer name" value={editingUser.name ?? ''} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} />
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
                     <select className="input" aria-label="Customer city" value={editingUser.city ?? ''} onChange={(e) => setEditingUser({ ...editingUser, city: e.target.value || null })}>
                       <option value="">No city</option>
                       {CITIES.map((c) => <option key={c}>{c}</option>)}
@@ -750,11 +751,11 @@ export function AdminUsers() {
               ) : (
                 <>
                   <dl className="divide-y divide-line">
-                    <div className="flex justify-between py-2"><dt className="text-muted">Name</dt><dd className="font-medium">{detail.data?.user.name || '—'}</dd></div>
-                    <div className="flex justify-between py-2"><dt className="text-muted">Email</dt><dd>{detail.data?.user.email || '—'}</dd></div>
-                    <div className="flex justify-between py-2"><dt className="text-muted">City / Diet</dt><dd className="capitalize">{detail.data?.user.city || '—'} · {detail.data?.user.diet}</dd></div>
-                    <div className="flex justify-between py-2"><dt className="text-muted">Budget</dt><dd>{detail.data?.user.budget == null ? 'No limit' : inr(detail.data.user.budget)}</dd></div>
-                    <div className="flex justify-between py-2"><dt className="text-muted">Allergens</dt><dd>{detail.data?.user.allergens.length ? detail.data.user.allergens.join(', ') : 'None'}</dd></div>
+                    <div className="flex justify-between py-2 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Name</dt><dd className="font-medium">{detail.data?.user.name || '—'}</dd></div>
+                    <div className="flex justify-between py-2 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Email</dt><dd>{detail.data?.user.email || '—'}</dd></div>
+                    <div className="flex justify-between py-2 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">City / Diet</dt><dd className="capitalize">{detail.data?.user.city || '—'} · {detail.data?.user.diet}</dd></div>
+                    <div className="flex justify-between py-2 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Budget</dt><dd>{detail.data?.user.budget == null ? 'No limit' : inr(detail.data.user.budget)}</dd></div>
+                    <div className="flex justify-between py-2 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Allergens</dt><dd>{detail.data?.user.allergens.length ? detail.data.user.allergens.join(', ') : 'None'}</dd></div>
                   </dl>
                   <Button size="sm" variant="secondary" onClick={() => { setEditingUser(detail.data!.user); setEditErr(''); }}>Edit permitted details</Button>
                 </>
@@ -764,7 +765,7 @@ export function AdminUsers() {
                 {detail.data?.orders.length ? (
                   <div className="divide-y divide-line rounded-[6px] border border-line">
                     {detail.data.orders.map((o) => (
-                      <div key={o.id} className="flex items-center justify-between px-3 py-2 text-xs">
+                      <div key={o.id} className="flex items-center justify-between px-3 py-2 text-xs max-sm:flex-wrap max-sm:gap-x-3 max-sm:gap-y-0.5">
                         <span>{o.restaurant} · <span className="font-mono text-muted">{o.id.slice(-8)}</span></span>
                         <span className="tabular-nums">{inr(o.total)} · {STATUS_LABEL[o.status] ?? o.status}</span>
                       </div>
@@ -852,7 +853,7 @@ export function AdminRestaurants() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="filter-bar mb-4 flex flex-wrap gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <input className="input h-9 pl-9 text-sm" placeholder="Search restaurants…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -876,7 +877,7 @@ export function AdminRestaurants() {
         <div className="card"><EmptyState title="No restaurants found" /></div>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          <ResponsiveTable>
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>
@@ -910,7 +911,7 @@ export function AdminRestaurants() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTable>
           <Pager page={page} totalPages={data.data?.total_pages ?? 1} onPage={setPage} />
         </>
       )}
@@ -919,7 +920,7 @@ export function AdminRestaurants() {
         <Modal title={editing.id ? 'Edit restaurant' : 'Add restaurant'} onClose={() => setEditing(null)}>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(editing); }}>
             <input className="input" required placeholder="Restaurant name" value={editing.name ?? ''} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <select className="input" value={editing.city ?? 'Bengaluru'} onChange={(e) => setEditing({ ...editing, city: e.target.value })}>
                 {CITIES.map((c) => <option key={c}>{c}</option>)}
               </select>
@@ -927,18 +928,18 @@ export function AdminRestaurants() {
                 {CUISINES.map((c) => <option key={c}>{c}</option>)}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <input className="input" pattern="([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="Hours (e.g. 10:00-23:00)" aria-label="Operating hours" value={editing.open_hours ?? ''} onChange={(e) => setEditing({ ...editing, open_hours: e.target.value })} />
               <select className="input" value={editing.price_band ?? 2} onChange={(e) => setEditing({ ...editing, price_band: Number(e.target.value) })}>
                 <option value={1}>Band 1 (Budget)</option><option value={2}>Band 2 (Mid)</option><option value={3}>Band 3 (Premium)</option><option value={4}>Band 4 (Fine)</option>
               </select>
             </div>
             <input className="input" placeholder="Street address" aria-label="Restaurant address" value={editing.address ?? ''} onChange={(e) => setEditing({ ...editing, address: e.target.value || null })} />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <input className="input" type="number" step="any" min={-90} max={90} placeholder="Latitude" aria-label="Restaurant latitude" value={editing.lat ?? ''} onChange={(e) => setEditing({ ...editing, lat: e.target.value ? Number(e.target.value) : null })} />
               <input className="input" type="number" step="any" min={-180} max={180} placeholder="Longitude" aria-label="Restaurant longitude" value={editing.lng ?? ''} onChange={(e) => setEditing({ ...editing, lng: e.target.value ? Number(e.target.value) : null })} />
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <input className="input" type="number" min={1} max={300} placeholder="Prep time (minutes)" aria-label="Preparation time in minutes" value={editing.prep_minutes ?? ''} onChange={(e) => setEditing({ ...editing, prep_minutes: e.target.value ? Number(e.target.value) : null })} />
               <input className="input" type="number" step="0.1" min={0} max={5} placeholder="Rating (optional)" aria-label="Restaurant rating" value={editing.rating ?? ''} onChange={(e) => setEditing({ ...editing, rating: e.target.value ? Number(e.target.value) : null })} />
             </div>
@@ -1033,7 +1034,7 @@ export function AdminDishes() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="filter-bar mb-4 flex flex-wrap gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <input className="input h-9 pl-9 text-sm" placeholder="Search dish or restaurant…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -1059,7 +1060,7 @@ export function AdminDishes() {
         <div className="card"><EmptyState title="No dishes found" /></div>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          <ResponsiveTable>
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>
@@ -1092,7 +1093,7 @@ export function AdminDishes() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTable>
           <Pager page={page} totalPages={data.data?.total_pages ?? 1} onPage={setPage} />
         </>
       )}
@@ -1105,13 +1106,13 @@ export function AdminDishes() {
             </select>
             <input className="input" required placeholder="Dish name" value={editing.name ?? ''} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             <textarea className="input" rows={3} placeholder="Description (optional)" aria-label="Dish description" value={editing.description ?? ''} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <input className="input" type="number" min={1} required placeholder="Price (₹)" value={editing.price ?? ''} onChange={(e) => setEditing({ ...editing, price: Number(e.target.value) })} />
               <select className="input" value={editing.veg_type ?? 'veg'} onChange={(e) => { const veg_type = e.target.value as AdminDish['veg_type']; setEditing({ ...editing, veg_type, jain_friendly: veg_type === 'veg' && (editing.jain_friendly ?? false) }); }}>
                 <option value="veg">Veg</option><option value="egg">Egg</option><option value="nonveg">Non-veg</option>
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
               <input className="input" placeholder="Category (e.g. Main Course)" value={editing.category ?? ''} onChange={(e) => setEditing({ ...editing, category: e.target.value })} />
               <input className="input" type="number" min={0} max={5} placeholder="Spice (0–5)" aria-label="Spice level" value={editing.spice_level ?? ''} onChange={(e) => setEditing({ ...editing, spice_level: e.target.value ? Number(e.target.value) : null })} />
             </div>
@@ -1209,7 +1210,7 @@ export function AdminOrders() {
     <div>
       <PageHeader eyebrow="Management" title="Orders" description={`${data.data?.total ?? 0} total platform orders.`} />
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="filter-bar mb-4 flex flex-wrap gap-2">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <input className="input h-9 pl-9 text-sm" placeholder="Search order, restaurant, email…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -1237,7 +1238,7 @@ export function AdminOrders() {
         <div className="card"><EmptyState title="No orders found" /></div>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          <ResponsiveTable>
             <table className="w-full min-w-[740px] text-left text-sm">
               <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
                 <tr>
@@ -1267,7 +1268,7 @@ export function AdminOrders() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTable>
           <Pager page={page} totalPages={data.data?.total_pages ?? 1} onPage={setPage} />
         </>
       )}
@@ -1546,9 +1547,9 @@ export function AdminSettings() {
         <h2 className="text-base font-semibold text-ink">Administrator account</h2>
         {me.isLoading ? <Spinner /> : me.error ? <ErrorNote>{errorMessage(me.error)}</ErrorNote> : (
           <dl className="mt-4 divide-y divide-line text-sm">
-            <div className="flex justify-between py-3"><dt className="text-muted">Email</dt><dd className="font-medium text-ink">{me.data?.admin?.email ?? '—'}</dd></div>
-            <div className="flex justify-between py-3"><dt className="text-muted">Role</dt><dd><Badge tone="brand">{me.data?.admin?.role ?? 'admin'}</Badge></dd></div>
-            <div className="flex justify-between py-3"><dt className="text-muted">Account ID</dt><dd className="font-mono text-xs text-muted">{me.data?.admin?.id ?? '—'}</dd></div>
+            <div className="flex justify-between py-3 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Email</dt><dd className="font-medium text-ink">{me.data?.admin?.email ?? '—'}</dd></div>
+            <div className="flex justify-between py-3 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Role</dt><dd><Badge tone="brand">{me.data?.admin?.role ?? 'admin'}</Badge></dd></div>
+            <div className="flex justify-between py-3 max-sm:gap-4 max-sm:[&>dd]:min-w-0 max-sm:[&>dd]:text-right max-sm:[&>dd]:[overflow-wrap:anywhere]"><dt className="text-muted">Account ID</dt><dd className="font-mono text-xs text-muted">{me.data?.admin?.id ?? '—'}</dd></div>
           </dl>
         )}
         <div className="mt-5 border-t border-line pt-4">

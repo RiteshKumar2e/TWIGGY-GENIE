@@ -170,7 +170,7 @@ export function GeniePage() {
         {conversations.data?.conversations.map((c) => (
           <li key={c.id} className="group relative">
             <Link to={`/genie/${c.id}`} onClick={() => setShowList(false)} className={`block truncate rounded-lg py-2 pl-3 pr-8 text-sm ${c.id === conversationId ? 'bg-subtle font-medium text-brand' : 'text-ink-soft hover:bg-subtle/60'}`}>{c.title}</Link>
-            <button onClick={() => void remove(c.id)} aria-label={`Delete ${c.title}`} className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted hover:text-danger group-hover:block"><Trash2 className="size-3.5" /></button>
+            <button onClick={() => void remove(c.id)} aria-label={`Delete ${c.title}`} className="touch-visible absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-muted hover:text-danger group-hover:block max-lg:p-2"><Trash2 className="size-3.5" /></button>
           </li>
         ))}
         {conversations.data?.conversations.length === 0 && <li className="px-3 text-xs text-muted">No conversations yet.</li>}
@@ -203,14 +203,14 @@ export function GeniePage() {
   );
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1440px]">
+    <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1440px] max-lg:h-[calc(100dvh-4rem-var(--shell-banner,0px))]">
       {/* Left: conversations */}
       <aside className="hidden w-64 shrink-0 border-r border-line bg-surface/60 lg:block">{ConversationList}</aside>
 
       {/* Center: chat */}
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-          <button className="rounded-lg p-1.5 text-ink-soft hover:bg-subtle lg:hidden" onClick={() => setShowList(true)} aria-label="Conversations"><PanelLeft className="size-5" /></button>
+          <button className="rounded-lg p-1.5 text-ink-soft hover:bg-subtle lg:hidden max-lg:p-2" onClick={() => setShowList(true)} aria-label="Conversations"><PanelLeft className="size-5" /></button>
           <h1 className="truncate font-sans text-sm font-medium text-ink">{detail.data?.title ?? 'New conversation'}</h1>
           {p && (
             <div className="ml-auto hidden items-center gap-1.5 sm:flex">
@@ -219,7 +219,7 @@ export function GeniePage() {
               {p.budget != null && <Badge tone="warning">≤ {inr(p.budget)}</Badge>}
             </div>
           )}
-          <button className="ml-auto rounded-lg p-1.5 text-ink-soft hover:bg-subtle sm:ml-2 xl:hidden" onClick={() => setShowCart(true)} aria-label="Cart">
+          <button className="ml-auto rounded-lg p-1.5 text-ink-soft hover:bg-subtle sm:ml-2 xl:hidden max-lg:p-2" onClick={() => setShowCart(true)} aria-label="Cart">
             <span className="relative block"><ShoppingBag className="size-5" />{(cart.data?.item_count ?? 0) > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] text-surface">{cart.data?.item_count}</span>}</span>
           </button>
         </div>
@@ -271,7 +271,7 @@ export function GeniePage() {
           </div>
         </div>
 
-        <form onSubmit={submit} className="border-t border-line bg-surface px-4 py-3">
+        <form onSubmit={submit} className="border-t border-line bg-surface px-4 py-3 max-lg:px-3 max-lg:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-xl border border-line bg-surface p-2 shadow-[var(--shadow-soft)] focus-within:border-brand/50">
             <textarea
               ref={inputRef}

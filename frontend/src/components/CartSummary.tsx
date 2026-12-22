@@ -26,27 +26,27 @@ export function CartSummary({ cart, editable, onQty, busy, compact }: { cart: Ca
       )}
       <ul ref={listRef} className="divide-y divide-line/70">
         {cart.items.map((i) => (
-          <li key={i.dish_id} data-reveal className="flex items-start gap-3 py-2.5">
+          <li key={i.dish_id} data-reveal className="flex items-start gap-3 py-2.5 max-sm:flex-wrap max-sm:items-center max-sm:gap-y-2">
             <span className="mt-1"><VegMark type={i.veg_type} /></span>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-1.625rem)]">
               <div className="text-sm font-medium text-ink">{i.name}</div>
               <div className="text-xs text-muted">{inr(i.unit_price)} each{i.allergens?.length ? ` · ${i.allergens.map(allergenLabel).join(', ')}` : ''}</div>
               {!i.ok && i.issues.map((m) => <div key={m} className="mt-1 text-xs text-danger">{m}</div>)}
             </div>
             {editable && onQty ? (
-              <div className="flex items-center gap-1 rounded-lg border border-line bg-surface">
-                <button aria-label={i.quantity === 1 ? `Remove ${i.name}` : `Decrease ${i.name}`} disabled={busy} onClick={() => onQty(i.dish_id, i.quantity - 1)} className="grid size-7 place-items-center text-ink-soft hover:text-brand disabled:opacity-40">
+              <div className="flex items-center gap-1 rounded-lg border border-line bg-surface max-sm:ml-[1.625rem]">
+                <button aria-label={i.quantity === 1 ? `Remove ${i.name}` : `Decrease ${i.name}`} disabled={busy} onClick={() => onQty(i.dish_id, i.quantity - 1)} className="grid size-7 place-items-center text-ink-soft hover:text-brand disabled:opacity-40 max-lg:size-9">
                   {i.quantity === 1 ? <Trash2 className="size-3.5" /> : <Minus className="size-3.5" />}
                 </button>
                 <span className="w-5 text-center text-sm tabular-nums">{i.quantity}</span>
-                <button aria-label={`Increase ${i.name}`} disabled={busy} onClick={() => onQty(i.dish_id, i.quantity + 1)} className="grid size-7 place-items-center text-ink-soft hover:text-brand disabled:opacity-40">
+                <button aria-label={`Increase ${i.name}`} disabled={busy} onClick={() => onQty(i.dish_id, i.quantity + 1)} className="grid size-7 place-items-center text-ink-soft hover:text-brand disabled:opacity-40 max-lg:size-9">
                   <Plus className="size-3.5" />
                 </button>
               </div>
             ) : (
-              <span className="text-sm tabular-nums text-muted">× {i.quantity}</span>
+              <span className="text-sm tabular-nums text-muted max-sm:ml-[1.625rem]">× {i.quantity}</span>
             )}
-            <span className="w-16 text-right text-sm tabular-nums text-ink">{inr(i.line_total)}</span>
+            <span className="w-16 text-right text-sm tabular-nums text-ink max-sm:ml-auto max-sm:w-auto max-sm:font-medium">{inr(i.line_total)}</span>
           </li>
         ))}
       </ul>

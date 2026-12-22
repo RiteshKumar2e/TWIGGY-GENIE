@@ -7,7 +7,7 @@ import { Button } from './ui';
 export function PreviewCard({ preview, active, onConfirm, onChange, busy }: { preview: NonNullable<GenieMessage['preview']>; active: boolean; onConfirm: () => void; onChange: () => void; busy?: boolean }) {
   return (
     <div className={`card overflow-hidden ${active ? 'ring-1 ring-brand/30' : 'opacity-75'}`}>
-      <div className="flex items-center gap-2 border-b border-line bg-brand-soft/60 px-4 py-2.5">
+      <div className="flex items-center gap-2 border-b border-line bg-brand-soft/60 px-4 py-2.5 max-sm:flex-wrap">
         <ReceiptText className="size-4 text-brand" />
         <span className="text-sm font-semibold text-brand">Order preview</span>
         <span className="ml-auto text-xs text-muted">{active ? 'Awaiting your confirmation' : 'No longer active'}</span>
@@ -21,7 +21,7 @@ export function PreviewCard({ preview, active, onConfirm, onChange, busy }: { pr
           </div>
         )}
         {active && (
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex gap-2 max-sm:[&>button]:h-11">
             <Button onClick={onConfirm} loading={busy} className="flex-1">Yes, place my order</Button>
             <Button variant="secondary" onClick={onChange} disabled={busy}>Change</Button>
           </div>

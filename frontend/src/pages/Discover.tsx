@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, Search, ShieldCheck, Star } from 'lucide-react';
+import { Clock, Search, ShieldCheck, SlidersHorizontal, Star } from 'lucide-react';
+import { MOBILE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import { BottomSheet } from '../components/BottomSheet';
 import { api } from '../lib/api';
 import type { SearchResponse } from '../lib/types';
 import { allergenLabel, CUISINES, DIET_LABEL, inr } from '../lib/format';
 import { RestaurantCover } from '../components/RestaurantCover';
-import { Badge, EmptyState, ErrorNote, Spinner, VegMark } from '../components/ui';
+import { Badge, EmptyState, ErrorNote, Field, Spinner, VegMark } from '../components/ui';
 import { Carousel } from '../components/Carousel';
 import { CUISINE_SLIDER, RESTAURANT_SLIDER } from '../animations/glide/sliderConfig';
 import { useReveal } from '../animations/hooks/useReveal';
@@ -17,6 +19,7 @@ const SORTS = [
   { v: 'eta', l: 'Fastest' },
   { v: 'price', l: 'Cheapest' },
 ];
+const FILTER_KEYS = ['cuisine', 'max_price', 'max_eta_minutes', 'min_spice', 'min_rating'];
 
 export function Discover() {
   const [params, setParams] = useSearchParams();
@@ -39,6 +42,46 @@ export function Discover() {
   const featured = useQuery({ queryKey: ['featured'], queryFn: () => api<SearchResponse>('/api/restaurants?sort_by=rating&page_size=12') });
   const filtered = [...params.keys()].some((k) => k !== 'page');
   const gridRef = useReveal([qs, search.data?.results.length]);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const activeFilters = FILTER_KEYS.filter((k) => params.get(k)).length;
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    FILTER_KEYS.forEach((k) => next.delete(k));
+    next.delete('page');
+    setParams(next, { replace: true });
+  };
+
+  /** The filter controls; inline on larger screens, stacked and labelled in the phone bottom sheet. */
+  const filterSelects = (cls: string, labelled = false) => {
+    const wrap = (label: string, el: ReactNode) => (labelled ? <Field key={label} label={label}>{el}</Field> : el);
+    return (
+      <>
+        {wrap('Cuisine', <select key="cuisine" className={cls} value={params.get('cuisine') ?? ''} onChange={(e) => set('cuisine', e.target.value || null)} aria-label="Cuisine">
+          <option value="">All cuisines</option>
+          {CUISINES.map((c) => <option key={c}>{c}</option>)}
+        </select>)}
+        {wrap('Dish price', <select key="price" className={cls} value={params.get('max_price') ?? ''} onChange={(e) => set('max_price', e.target.value || null)} aria-label="Max dish price">
+          <option value="">Any price</option>
+          {[150, 250, 350, 500].map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
+        </select>)}
+        {wrap('Delivery time', <select key="eta" className={cls} value={params.get('max_eta_minutes') ?? ''} onChange={(e) => set('max_eta_minutes', e.target.value || null)} aria-label="Delivery time">
+          <option value="">Any delivery time</option>
+          {[30, 40, 50].map((m) => <option key={m} value={m}>Within {m} min</option>)}
+        </select>)}
+        {wrap('Spice', <select key="spice" className={cls} value={params.get('min_spice') ?? ''} onChange={(e) => set('min_spice', e.target.value || null)} aria-label="Spice">
+          <option value="">Any spice</option>
+          <option value="3">Spicy (3+)</option>
+          <option value="4">Very spicy (4+)</option>
+        </select>)}
+        {wrap('Rating', <select key="rating" className={cls} value={params.get('min_rating') ?? ''} onChange={(e) => set('min_rating', e.target.value || null)} aria-label="Rating">
+          <option value="">Any rating</option>
+          <option value="4">4.0+</option>
+          <option value="4.5">4.5+</option>
+        </select>)}
+      </>
+    );
+  };
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-6 md:py-8">
@@ -54,39 +97,56 @@ export function Discover() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <select className="input w-auto py-1.5 text-sm" value={params.get('cuisine') ?? ''} onChange={(e) => set('cuisine', e.target.value || null)} aria-label="Cuisine">
-            <option value="">All cuisines</option>
-            {CUISINES.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <select className="input w-auto py-1.5 text-sm" value={params.get('max_price') ?? ''} onChange={(e) => set('max_price', e.target.value || null)} aria-label="Max dish price">
-            <option value="">Any price</option>
-            {[150, 250, 350, 500].map((p) => <option key={p} value={p}>Dishes under ₹{p}</option>)}
-          </select>
-          <select className="input w-auto py-1.5 text-sm" value={params.get('max_eta_minutes') ?? ''} onChange={(e) => set('max_eta_minutes', e.target.value || null)} aria-label="Delivery time">
-            <option value="">Any delivery time</option>
-            {[30, 40, 50].map((m) => <option key={m} value={m}>Within {m} min</option>)}
-          </select>
-          <select className="input w-auto py-1.5 text-sm" value={params.get('min_spice') ?? ''} onChange={(e) => set('min_spice', e.target.value || null)} aria-label="Spice">
-            <option value="">Any spice</option>
-            <option value="3">Spicy (3+)</option>
-            <option value="4">Very spicy (4+)</option>
-          </select>
-          <select className="input w-auto py-1.5 text-sm" value={params.get('min_rating') ?? ''} onChange={(e) => set('min_rating', e.target.value || null)} aria-label="Rating">
-            <option value="">Any rating</option>
-            <option value="4">4.0+</option>
-            <option value="4.5">4.5+</option>
-          </select>
-        </div>
+        {isMobile ? (
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setSheetOpen(true)} className="inline-flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-medium text-ink" aria-haspopup="dialog">
+              <SlidersHorizontal className="size-4" aria-hidden /> Filters
+              {activeFilters > 0 && <span className="grid min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] font-semibold leading-5 text-surface">{activeFilters}</span>}
+            </button>
+            {activeFilters > 0 && <button type="button" onClick={clearFilters} className="h-11 px-2 text-sm text-muted underline underline-offset-2">Clear all</button>}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">{filterSelects('input w-auto py-1.5 text-sm')}</div>
+        )}
         <div className="flex sm:justify-end">
-          <div className="flex rounded-lg border border-line bg-surface p-0.5">
+          <div className="flex rounded-lg border border-line bg-surface p-0.5 max-sm:w-full">
             {SORTS.map((s) => (
-              <button key={s.v} onClick={() => set('sort_by', s.v === 'relevance' ? null : s.v)} className={`rounded-md px-3 py-1 text-xs ${(params.get('sort_by') ?? 'relevance') === s.v ? 'bg-brand text-surface' : 'text-ink-soft hover:bg-subtle'}`}>{s.l}</button>
+              <button key={s.v} onClick={() => set('sort_by', s.v === 'relevance' ? null : s.v)} aria-pressed={(params.get('sort_by') ?? 'relevance') === s.v} className={`rounded-md px-3 py-1 text-xs max-sm:min-h-9 max-sm:flex-1 max-sm:px-1 ${(params.get('sort_by') ?? 'relevance') === s.v ? 'bg-brand text-surface' : 'text-ink-soft hover:bg-subtle'}`}>{s.l}</button>
             ))}
           </div>
         </div>
       </div>
 
+      {sheetOpen && (
+        <BottomSheet
+          title="Filter restaurants"
+          onClose={() => setSheetOpen(false)}
+          footer={
+            <div className="flex gap-2">
+              <button type="button" onClick={clearFilters} disabled={activeFilters === 0} className="h-12 flex-1 rounded-lg border border-line text-sm font-medium text-ink disabled:opacity-40">Clear all</button>
+              <button type="button" onClick={() => setSheetOpen(false)} className="h-12 flex-[2] rounded-lg bg-brand text-sm font-medium text-surface">
+                {search.isFetching ? 'Updating…' : `Show ${search.data?.total_results ?? ''} results`}
+              </button>
+            </div>
+          }
+        >
+          <div className="grid gap-4">{filterSelects('input h-12', true)}</div>
+        </BottomSheet>
+      )}
+
+      {isMobile ? (
+        <section aria-label="Browse by cuisine" className="space-y-3">
+          <h2 className="text-lg text-ink">Browse by cuisine</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {CUISINES.map((c) => (
+              <button key={c} onClick={() => set('cuisine', params.get('cuisine') === c ? null : c)} aria-pressed={params.get('cuisine') === c}
+                className={`min-h-12 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${params.get('cuisine') === c ? 'border-brand bg-brand-soft font-medium text-brand-deep' : 'border-line bg-surface text-ink-soft'}`}>
+                {c}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
       <Carousel
         title="Browse by cuisine"
         items={CUISINES}
@@ -99,6 +159,7 @@ export function Discover() {
           </button>
         )}
       />
+      )}
 
       {!filtered && featured.data && (
         <Carousel

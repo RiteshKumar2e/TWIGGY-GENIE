@@ -154,6 +154,33 @@ export function DashboardShell({
     };
   }, []);
 
+  // Full-height pages (Genie) subtract the banner via --shell-banner so the composer stays on screen.
+  const bannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bannerRef.current;
+    const root = document.documentElement;
+    if (!el) {
+      root.style.removeProperty('--shell-banner');
+      return;
+    }
+    const ro = new ResizeObserver(() => root.style.setProperty('--shell-banner', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--shell-banner');
+    };
+  }, [Boolean(banner)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The open mobile drawer owns the screen: stop the page behind it from scrolling.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [drawerOpen]);
+
   const initials = getInitials(user.name || user.subtitle);
 
   const renderNav = (isCollapsed: boolean, onItemClick?: () => void) => (
@@ -180,7 +207,7 @@ export function DashboardShell({
                       onClick={onItemClick}
                       title={isCollapsed ? item.label : undefined}
                       className={({ isActive }) =>
-                        `group relative flex items-center gap-3 rounded-[6px] px-2.5 py-2 text-[13.5px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand ${
+                        `group relative flex items-center gap-3 rounded-[6px] px-2.5 py-2 text-[13.5px] max-lg:py-2.5 max-lg:text-[14.5px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand ${
                           isCollapsed ? 'justify-center px-0' : ''
                         } ${
                           isActive
@@ -339,7 +366,7 @@ export function DashboardShell({
             aria-label="Close navigation menu"
             onClick={() => setDrawerOpen(false)}
           />
-          <aside className="relative z-10 flex h-full w-[272px] max-w-[85vw] flex-col border-r border-line bg-bg shadow-xl">
+          <aside className="sheet-left relative z-10 flex h-full w-[272px] max-w-[85vw] flex-col border-r border-line bg-bg pb-[env(safe-area-inset-bottom)] shadow-xl">
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-line px-4">
               <Link to={brandHref} onClick={() => setDrawerOpen(false)} className="flex flex-col">
                 <Logo height={24} tone="light" />
@@ -353,7 +380,7 @@ export function DashboardShell({
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close menu"
-                className="flex size-8 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-subtle hover:text-ink"
+                className="flex size-10 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-subtle hover:text-ink"
               >
                 <X className="size-4" strokeWidth={1.9} aria-hidden="true" />
               </button>
@@ -367,7 +394,7 @@ export function DashboardShell({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky Top Header */}
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/95 px-4 backdrop-blur-[2px] sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/95 px-4 backdrop-blur-[2px] max-sm:gap-2 max-sm:px-3 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             {/* Mobile menu button */}
             <button
@@ -495,7 +522,7 @@ export function DashboardShell({
           </div>
         </header>
 
-        {banner}
+        {banner && <div ref={bannerRef}>{banner}</div>}
 
         <main ref={mainRef} className="min-w-0 flex-1 bg-bg">
           {children}

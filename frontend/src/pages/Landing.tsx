@@ -14,6 +14,7 @@ import { usePublicSearch, type PublicRestaurant, type PublicSearchParams } from 
 import { CITIES, inr } from '../lib/format';
 import { CONTACT_EMAIL } from '../lib/site';
 import { useAuth } from '../store/auth';
+import { MOBILE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import cuisinesData from '../data/cuisines.json';
 
 interface CuisineCategory { name: string; restaurant_count: number; dish_count: number; min_price: number; max_price: number }
@@ -107,6 +108,7 @@ export function Landing() {
   const page = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const [solidNav, setSolidNav] = useState(false);
   const [city, setCity] = useState<string>('Bengaluru');
   const [cuisine, setCuisine] = useState<string | null>(null);
@@ -243,6 +245,33 @@ export function Landing() {
               <p data-scroll className="max-w-sm text-sm leading-relaxed text-ink-soft">Choose a cuisine to see its best-rated restaurants below. Counts come straight from the menus we carry.</p>
             </div>
             <div className="mt-10" data-scroll>
+              {isMobile ? (
+                /* Phones: every cuisine as a full-width card, one below another; no sideways swiping. */
+                <ul className="grid gap-3" aria-label="Cuisines">
+                  {CUISINES.map((c) => (
+                    <li key={c.name}>
+                      <button
+                        type="button"
+                        onClick={() => pickCuisine(c.name)}
+                        aria-pressed={cuisine === c.name}
+                        className={`relative block aspect-[16/8] w-full overflow-hidden rounded-xl text-left min-[431px]:aspect-[16/7] ${cuisine === c.name ? 'ring-2 ring-brand ring-offset-2 ring-offset-bg' : ''}`}
+                      >
+                        <img src={cuisineImage(c.name)?.src} alt={cuisineImage(c.name)?.alt ?? ''} loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+                        <span className="absolute inset-0 bg-gradient-to-t from-[#18221b]/85 via-[#18221b]/25 to-transparent" />
+                        <span className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-4 text-white">
+                          <span className="min-w-0">
+                            <span className="block font-editorial text-[1.4rem] leading-tight">{c.name}</span>
+                            <span className="mt-0.5 block text-xs text-white/85">{c.restaurant_count} restaurants · {inr(c.min_price)}–{inr(c.max_price)}</span>
+                          </span>
+                          <span className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ${cuisine === c.name ? 'bg-surface text-ink' : 'border border-white/50 text-white'}`}>
+                            {cuisine === c.name ? 'Selected' : 'View'} <ArrowRight className="size-3.5" aria-hidden />
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
               <Carousel
                 title="Cuisines"
                 srOnlyTitle
@@ -265,6 +294,7 @@ export function Landing() {
                   </button>
                 )}
               />
+              )}
             </div>
           </div>
         </section>

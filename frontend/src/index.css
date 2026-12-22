@@ -119,3 +119,7 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Tracking map: soft pulse around the simulated rider. */
+.rider-pulse { position: absolute; inset: -8px; border-radius: 9999px; background: rgba(61, 75, 65, 0.25); animation: rider-pulse 1.8s ease-out infinite; z-index: -1; }
+@keyframes rider-pulse { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(1.6); opacity: 0; } }

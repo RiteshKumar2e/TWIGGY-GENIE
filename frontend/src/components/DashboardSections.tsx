@@ -348,9 +348,9 @@ export function IdleMap() {
   const centre = pinned ? { lat: p.delivery_lat!, lng: p.delivery_lng! } : CITY_CENTRE[(p.city ?? '').toLowerCase()];
   if (!centre) return null;
   return (
-    <div className="relative h-56 overflow-hidden rounded-[6px] border border-line sm:h-64">
-      <Suspense fallback={<Spinner label="Loading map…" />}><LocationMap lat={centre.lat} lng={centre.lng} pinned={pinned} /></Suspense>
-      <div className="absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-between gap-2 rounded bg-surface/95 px-3 py-2 text-xs shadow">
+    <div className="overflow-hidden rounded-[6px] border border-line">
+      <div className="h-72 sm:h-96"><Suspense fallback={<Spinner label="Loading map…" />}><LocationMap lat={centre.lat} lng={centre.lng} pinned={pinned} /></Suspense></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-3 py-2.5 text-xs">
         <span className="flex items-center gap-1.5 text-ink-soft">
           <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
           {pinned ? 'Your delivery pin. When an order is out for delivery, the rider shows here (simulated, not GPS).' : `Showing ${p.city}. Save your delivery pin to track orders on this map.`}
@@ -376,12 +376,19 @@ function LiveOrderBody({ id }: { id: string }) {
     <div className="space-y-5">
     {t && o.status !== 'CANCELLED' && (
       hasMap ? (
-        <div className="relative h-64 overflow-hidden rounded-[6px] border border-line sm:h-72">
-          <Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense>
-          <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-0.5 text-[11px] text-ink-soft shadow">
-            {t.state === 'awaiting_dispatch' ? 'Route preview · rider appears when the order is picked up' : 'Simulated rider · not live GPS'}
+        <div className="overflow-hidden rounded-[6px] border border-line">
+          <div className="h-80 sm:h-[26rem]"><Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-3 py-2.5 text-xs">
+            <span className="flex items-center gap-1.5 text-ink-soft">
+              <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
+              {t.state === 'awaiting_dispatch'
+                ? 'Road route preview. The rider appears when the order is picked up.'
+                : t.state === 'in_transit' || t.state === 'arriving'
+                  ? `Rider on the way${t.remaining_distance_km != null ? ` · ${t.remaining_distance_km.toFixed(1)} km left` : ''}${t.eta_minutes != null ? ` · ~${t.eta_minutes} min` : ''} · simulated, not GPS`
+                  : 'Delivery route · simulated, not GPS'}
+            </span>
+            <Link to={`/orders/${o.order_id}/track`} className="font-medium text-brand hover:underline">Full screen →</Link>
           </div>
-          <Link to={`/orders/${o.order_id}/track`} className="absolute right-2 bottom-2 rounded bg-surface/95 px-2 py-1 text-[11px] font-medium text-brand shadow hover:underline">Full screen</Link>
         </div>
       ) : t.notice ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-dashed border-line bg-bg/60 px-3 py-2 text-xs text-muted">

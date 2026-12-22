@@ -5,11 +5,12 @@ import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, type LngLat } from '../lib/route';
 
 /** Vector tiles from OpenFreeMap (OpenStreetMap data, no key). Override with VITE_MAP_STYLE_URL. */
-const STYLE_URL = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined) || 'https://tiles.openfreemap.org/styles/positron';
+const STYLE_URL = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined) || 'https://tiles.openfreemap.org/styles/liberty';
 
 const FOREST = '#3D4B41';
 const SAGE = '#A8B9A3';
-const GLIDE_MS = 1600;
+// Slightly longer than the 2 s server update interval, so the rider moves continuously instead of stop-start.
+const GLIDE_MS = 2200;
 
 const svg = (path: string, size = 18) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -36,9 +37,9 @@ function riderEl(): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', 'Simulated delivery rider');
-  el.className = 'grid size-12 place-items-center rounded-full shadow-lg';
-  el.style.cssText = `background:#F6F7F1;border:3px solid ${FOREST};color:${FOREST}`;
-  el.innerHTML = ICON.rider;
+  el.className = 'rider-marker relative grid size-12 place-items-center rounded-full shadow-lg';
+  el.style.cssText = `background:#fff;border:3px solid ${FOREST};color:${FOREST}`;
+  el.innerHTML = `<span class="rider-pulse" aria-hidden="true"></span>${ICON.rider}`;
   return el;
 }
 
@@ -73,8 +74,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     m.on('load', () => {
       m.addSource('route', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } } });
       m.addSource('travelled', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } } });
-      m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': SAGE, 'line-width': 6, 'line-opacity': 0.9 } });
-      m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': FOREST, 'line-width': 5 } });
+      m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } });
+      m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': SAGE, 'line-width': 6, 'line-dasharray': [1.2, 1.2] } });
+      m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': FOREST, 'line-width': 6 } });
       ready.current = true;
       m.fire('twiggy:ready');
     });
@@ -133,9 +135,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       const step = (t: number) => {
         const k = reduced ? 1 : Math.min(1, (t - start) / GLIDE_MS);
         const p = from + (target - from) * k;
-        const { point, bearing, travelled } = along(route, cum, p);
-        if (!rider.current) rider.current = new maplibregl.Marker({ element: riderEl(), rotationAlignment: 'map' }).setLngLat(point).addTo(m);
-        rider.current.setLngLat(point).setRotation(bearing - 90 < -180 ? bearing + 270 : bearing - 90);
+        const { point, travelled } = along(route, cum, p);
+        if (!rider.current) rider.current = new maplibregl.Marker({ element: riderEl() }).setLngLat(point).addTo(m);
+        rider.current.setLngLat(point);
         (m.getSource('travelled') as GeoJSONSource | undefined)?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: travelled } });
         shown.current = p;
         if (k < 1) anim.current = requestAnimationFrame(step);

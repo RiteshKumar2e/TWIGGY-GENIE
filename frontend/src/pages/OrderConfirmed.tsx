@@ -34,7 +34,8 @@ export function OrderConfirmedPage() {
   const Icon = pay ? METHOD_ICON[pay.method] : ReceiptText;
   const done = o.status === 'DELIVERED' || o.status === 'CANCELLED';
   const t = tracking.data;
-  const showMap = o.status === 'OUT_FOR_DELIVERY' && t && t.route && t.state !== 'unavailable';
+  // Kept after delivery too, so the hand-over at the door can be seen.
+  const showMap = (o.status === 'OUT_FOR_DELIVERY' || o.status === 'DELIVERED') && t && t.route && t.state !== 'unavailable';
   const stale = !done && !live && lastEventAt !== null && now - lastEventAt > 20_000;
 
   return (

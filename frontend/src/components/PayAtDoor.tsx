@@ -8,6 +8,8 @@ import { UpiQrDialog } from './UpiQrDialog';
 import { Button } from './ui';
 
 const seenKey = (id: string) => `twiggy:pay-at-door:${id}`;
+/** Time from the rider stopping to the person reaching the gate on the tracking map (homeModel.ts). */
+const DOOR_WALK_MS = 6500;
 
 /**
  * Cash on Delivery demo: when the order is delivered (the rider is at the door) a demo QR opens
@@ -19,11 +21,19 @@ export function PayAtDoor({ order }: { order: Order }) {
   const due = order.status === 'DELIVERED' && order.payment?.method === 'cod_demo' && order.payment.status === 'PAYMENT_DUE';
   const [open, setOpen] = useState(false);
 
+  // Just delivered: wait until the person on the map has walked out to the gate (about 6 s), then
+  // open. Opened later (or on another page), it shows straight away.
+  const deliveredAt = order.events.find((e) => e.status === 'DELIVERED')?.at;
   useEffect(() => {
     if (!due || sessionStorage.getItem(seenKey(order.order_id))) return;
-    sessionStorage.setItem(seenKey(order.order_id), '1');
-    setOpen(true);
-  }, [due, order.order_id]);
+    const age = deliveredAt ? Date.now() - Date.parse(deliveredAt) : Infinity;
+    const wait = age >= 0 && age < 60_000 ? Math.max(0, DOOR_WALK_MS - age) : 0;
+    const timer = setTimeout(() => {
+      sessionStorage.setItem(seenKey(order.order_id), '1');
+      setOpen(true);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [due, order.order_id, deliveredAt]);
 
   const pay = useMutation({
     mutationFn: () => api(`/api/orders/${order.order_id}/pay-on-delivery`, { method: 'POST' }),

@@ -2,10 +2,62 @@ import { useEffect, useRef, useState } from 'react';
 import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
-import { LocateFixed } from 'lucide-react';
+import { House, Layers, LocateFixed } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, timeProfile, type LngLat } from '../lib/route';
+import { useProfile } from '../lib/queries';
+import { loadReceiverChoice, resolveReceiver, saveReceiverChoice, type ReceiverChoice, type ReceiverKind } from '../lib/receiver';
 import { buildRider } from './riderModel';
+import { buildHome } from './homeModel';
+
+/**
+ * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
+ * labels stay on top, faded, so the real streets read on the photo. Override with VITE_SATELLITE_TILES.
+ */
+const SATELLITE_TILES = (import.meta.env.VITE_SATELLITE_TILES as string | undefined) || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const SATELLITE_KEY = 'twiggy:map:satellite';
+const OWN_LAYERS = new Set(['satellite', 'route-casing', 'route', 'travelled', 'rider-3d']);
+
+function loadSatellitePref(): boolean {
+  try {
+    return localStorage.getItem(SATELLITE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+/** Switch between the photo basemap and the drawn map. The original style values are remembered for switching back. */
+function applyBasemap(m: MLMap, satellite: boolean) {
+  if (!m.getSource('satellite')) {
+    m.addSource('satellite', { type: 'raster', tiles: [SATELLITE_TILES], tileSize: 256, maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' });
+  }
+  const layers = m.getStyle().layers;
+  if (!m.getLayer('satellite')) {
+    const firstDrawn = layers.find((l) => l.type !== 'background')?.id;
+    m.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-contrast': 0.06, 'raster-saturation': 0.05, 'raster-fade-duration': 200 } }, firstDrawn);
+  }
+  m.setLayoutProperty('satellite', 'visibility', satellite ? 'visible' : 'none');
+  const memo = ((m as unknown as { __twiggyBase?: Record<string, unknown> }).__twiggyBase ??= {});
+  for (const l of layers) {
+    if (OWN_LAYERS.has(l.id)) continue;
+    const sourceLayer = (l as { 'source-layer'?: string })['source-layer'];
+    if (l.type === 'background' || l.type === 'fill' || l.type === 'fill-extrusion') {
+      const key = `${l.id}|vis`;
+      if (!(key in memo)) memo[key] = m.getLayoutProperty(l.id, 'visibility') ?? 'visible';
+      m.setLayoutProperty(l.id, 'visibility', satellite ? 'none' : (memo[key] as 'visible' | 'none'));
+    } else if (l.type === 'line' && sourceLayer === 'transportation') {
+      const key = `${l.id}|op`;
+      if (!(key in memo)) memo[key] = m.getPaintProperty(l.id, 'line-opacity');
+      m.setPaintProperty(l.id, 'line-opacity', satellite ? 0.32 : memo[key]);
+    }
+  }
+}
+
+/** A point `metres` away from `p` towards compass bearing `deg`. */
+function offsetMetres(p: LngLat, deg: number, metres: number): LngLat {
+  const b = (deg * Math.PI) / 180;
+  return [p[0] + (metres * Math.sin(b)) / (111_320 * Math.cos((p[1] * Math.PI) / 180)), p[1] + (metres * Math.cos(b)) / 110_540];
+}
 
 /** Vector tiles from OpenFreeMap (OpenStreetMap data, no key), with 3D buildings. Override with VITE_MAP_STYLE_URL. */
 const STYLE_URL = (import.meta.env.VITE_MAP_STYLE_URL as string | undefined) || 'https://tiles.openfreemap.org/styles/liberty';
@@ -115,14 +167,30 @@ interface RiderState {
 
 const LENGTH_M = 1.9;
 const SCREEN_PX = 64; // the scooter stays about this long on screen at any zoom
+/** Exaggeration of model size over real size at this zoom (1 = true scale). Shared by rider and house. */
+const exaggeration = (lat: number, zoom: number) => {
+  const metresPerPixel = (40_075_016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
+  return Math.min(700, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
+};
+/** The 3D house is drawn only when zoomed in close (about zoom 18.5+); further out the home pin shows. */
+const HOUSE_MAX_EXAGGERATION = 7;
+/** Exaggeration for the close-up at the door: rider and house both readable, the house about 20 m across. */
+const DOOR_VIEW_EXAGGERATION = 2.6;
+const zoomForExaggeration = (lat: number, e: number) => Math.log2((40_075_016.686 * Math.cos((lat * Math.PI) / 180) * SCREEN_PX) / (512 * LENGTH_M * e));
 
-function riderLayer(state: { current: RiderState }): CustomLayerInterface {
-  let renderer: THREE.WebGLRenderer | null = null;
-  let map: MLMap | null = null;
-  const scene = new THREE.Scene();
-  const camera = new THREE.Camera();
-  const model = buildRider();
-  scene.add(model.root);
+interface HomeState {
+  visible: boolean;
+  lng: number;
+  lat: number;
+  heading: number; // degrees; the house faces the road from the rider's left
+  flip: boolean; // true when the customer's pin is on the rider's right
+  elapsed: number | null; // seconds since the rider stopped at the gate
+  kind: ReceiverKind;
+  seed: string;
+  name: string;
+}
+
+function addLights(scene: THREE.Scene) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6355, 2.0));
   scene.add(new THREE.AmbientLight(0xffffff, 0.35));
   const sun = new THREE.DirectionalLight(0xfff6e5, 2.4);
@@ -131,7 +199,49 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
   const rim = new THREE.DirectionalLight(0xcfe3ff, 0.8);
   rim.position.set(4, 3, 6);
   scene.add(rim);
+}
+
+function riderLayer(state: { current: RiderState }, home: { current: HomeState }): CustomLayerInterface {
+  let renderer: THREE.WebGLRenderer | null = null;
+  let map: MLMap | null = null;
+  const scene = new THREE.Scene();
+  const camera = new THREE.Camera();
+  const model = buildRider();
+  scene.add(model.root);
+  addLights(scene);
+  const homeScene = new THREE.Scene();
+  const house = buildHome();
+  homeScene.add(house.root);
+  addLights(homeScene);
+  let builtKind = '';
+  let builtName = '';
   const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+
+  const drawHome = (mainMatrix: THREE.Matrix4) => {
+    const h = home.current;
+    if (!renderer || !map || !h.visible) return;
+    const e = exaggeration(h.lat, map.getZoom());
+    if (e > HOUSE_MAX_EXAGGERATION) return;
+    if (builtKind !== `${h.kind}|${h.seed}`) {
+      builtKind = `${h.kind}|${h.seed}`;
+      house.setReceiver(h.kind, h.seed);
+    }
+    if (builtName !== h.name) {
+      builtName = h.name;
+      house.setName(h.name);
+    }
+    house.update(h.elapsed, h.flip);
+    const mc = maplibregl.MercatorCoordinate.fromLngLat([h.lng, h.lat], 0);
+    const k = mc.meterInMercatorCoordinateUnits() * e;
+    const world = new THREE.Matrix4()
+      .makeTranslation(mc.x, mc.y, mc.z)
+      .scale(new THREE.Vector3(k, -k, k))
+      .multiply(rotX)
+      .multiply(new THREE.Matrix4().makeRotationY((-(h.heading + (h.flip ? 180 : 0)) * Math.PI) / 180));
+    camera.projectionMatrix = mainMatrix.clone().multiply(world);
+    renderer.resetState();
+    renderer.render(homeScene, camera);
+  };
 
   return {
     id: 'rider-3d',
@@ -145,10 +255,12 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
     },
     render(_gl, args) {
       const s = state.current;
-      if (!renderer || !map || !s.visible) return;
+      if (!renderer || !map) return;
+      const mainMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
+      drawHome(mainMatrix);
+      if (!s.visible) return;
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
-      const metresPerPixel = (40_075_016.686 * Math.cos((s.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
-      const k = mc.meterInMercatorCoordinateUnits() * Math.min(700, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
+      const k = mc.meterInMercatorCoordinateUnits() * exaggeration(s.lat, map.getZoom());
 
       for (const w of model.wheels) w.rotation.x = s.wheel;
       model.lean.rotation.z = s.roll;
@@ -167,12 +279,13 @@ function riderLayer(state: { current: RiderState }): CustomLayerInterface {
         .scale(new THREE.Vector3(k, -k, k))
         .multiply(rotX)
         .multiply(new THREE.Matrix4().makeRotationY((-s.heading * Math.PI) / 180));
-      camera.projectionMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]).multiply(world);
+      camera.projectionMatrix = mainMatrix.multiply(world);
       renderer.resetState();
       renderer.render(scene, camera);
     },
     onRemove() {
       model.dispose();
+      house.dispose();
       // dispose() also detaches three's webglcontextlost listener from MapLibre's canvas.
       renderer?.dispose();
       renderer = null;
@@ -203,6 +316,18 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
+  const [satellite, setSatellite] = useState(loadSatellitePref);
+  const satelliteRef = useRef(satellite);
+  const [receiverChoice, setReceiverChoice] = useState<ReceiverChoice>(loadReceiverChoice);
+  const profileName = useProfile().data?.name ?? null;
+  const firstName = (profileName ?? '').trim().split(/\s+/)[0] ?? '';
+  const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, elapsed: null, kind: 'neutral', seed: '', name: '' });
+  home.current.kind = resolveReceiver(receiverChoice, profileName);
+  home.current.seed = profileName ?? '';
+  home.current.name = firstName ? firstName[0]!.toUpperCase() + firstName.slice(1) : 'Home';
+  const homePin = useRef<HTMLElement | null>(null);
+  const arrivedAt = useRef<number | null>(null); // performance.now() when the rider stopped at the gate
+  const [arrived, setArrived] = useState(false);
 
   const route = tracking.route?.coordinates as LngLat[] | undefined;
   const routeKey = route ? `${route.length}:${route[0]?.join()}:${route.at(-1)?.join()}` : 'none';
@@ -250,13 +375,18 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     m.on('dragstart', stopFollow);
     m.on('rotatestart', stopFollow);
     m.on('load', () => {
+      try {
+        applyBasemap(m, satelliteRef.current);
+      } catch {
+        /* imagery is optional: the drawn map still works */
+      }
       m.addSource('route', { type: 'geojson', data: EMPTY_LINE });
       m.addSource('travelled', { type: 'geojson', data: EMPTY_LINE });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 11, 'line-opacity': 0.95 } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': SAGE, 'line-width': 6, 'line-dasharray': [1.2, 1.2] } });
       m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': FOREST, 'line-width': 7 } });
       try {
-        m.addLayer(riderLayer(rider));
+        m.addLayer(riderLayer(rider, home));
       } catch {
         setWebglError(true);
       }
@@ -294,7 +424,11 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     const draw = () => {
       (m.getSource('route') as GeoJSONSource | undefined)?.setData({ ...EMPTY_LINE, geometry: { type: 'LineString', coordinates: route ?? [] } });
       if (tracking.restaurant) markers.push(new maplibregl.Marker({ element: pin('restaurant', `Restaurant: ${tracking.restaurant.name}`) }).setLngLat([tracking.restaurant.lng, tracking.restaurant.lat]).addTo(m));
-      if (tracking.destination) markers.push(new maplibregl.Marker({ element: pin('home', 'Your delivery location') }).setLngLat([tracking.destination.lng, tracking.destination.lat]).addTo(m));
+      if (tracking.destination) {
+        const el = pin('home', 'Your delivery location');
+        homePin.current = el;
+        markers.push(new maplibregl.Marker({ element: el }).setLngLat([tracking.destination.lng, tracking.destination.lat]).addTo(m));
+      }
       const pts: LngLat[] = route?.length ? route : [tracking.restaurant, tracking.destination].filter(Boolean).map((p) => [p!.lng, p!.lat] as LngLat);
       const moving = live.current.state === 'in_transit' || live.current.state === 'arriving';
       if (pts.length >= 2 && !(moving && followRef.current)) {
@@ -304,7 +438,10 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     };
     if (ready.current) draw();
     else m.once('twiggy:ready', draw);
-    return () => markers.forEach((mk) => mk.remove());
+    return () => {
+      markers.forEach((mk) => mk.remove());
+      homePin.current = null;
+    };
     // routeKey stands for the route geometry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey, tracking.restaurant?.lat, tracking.destination?.lat, mapGen]);
@@ -319,6 +456,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     let wasMoving = false;
     let lastNow = 0;
     let lastKm = 0;
+    let homeFor: LngLat[] | undefined;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const m = map.current;
@@ -328,6 +466,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       const s = rider.current;
       const target = r && r.length > 1 ? liveProgress(t, offset.current) : null;
       if (target === null || !r) {
+        home.current.visible = false;
         if (s.visible) {
           s.visible = false;
           (m.getSource('travelled') as GeoJSONSource | undefined)?.setData(EMPTY_LINE);
@@ -341,6 +480,27 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         cumFor = r;
       }
       const totalKm = cum.at(-1) ?? 0;
+      // The house stands where the road route ends, facing the road, on the side of the customer's pin.
+      if (homeFor !== r) {
+        homeFor = r;
+        const end = r.at(-1)!;
+        const hd = headingBetween(along(r, cum, totalKm > 0 ? Math.max(0, (totalKm - 0.025) / totalKm) : 0).point, end);
+        let flip = false;
+        const d = t.destination;
+        if (d) {
+          const dx = (d.lng - end[0]) * 111_320 * Math.cos((end[1] * Math.PI) / 180);
+          const dy = (d.lat - end[1]) * 110_540;
+          // Cross product of the road direction with the pin offset: negative means the pin is on the right.
+          if (Math.hypot(dx, dy) > 2) flip = Math.sin((hd * Math.PI) / 180) * dy - Math.cos((hd * Math.PI) / 180) * dx < 0;
+        }
+        Object.assign(home.current, { lng: end[0], lat: end[1], heading: hd, flip });
+      }
+      home.current.visible = true;
+      // Close in, the 3D house replaces the flat home pin.
+      if (homePin.current) {
+        const v = exaggeration(home.current.lat, m.getZoom()) > HOUSE_MAX_EXAGGERATION ? 'visible' : 'hidden';
+        if (homePin.current.style.visibility !== v) homePin.current.style.visibility = v;
+      }
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);
       // Ease toward the target so reconnects and catch-ups glide instead of jumping.
       s.progress = s.visible && !reducedMotion() ? s.progress + (target - s.progress) * 0.12 : target;
@@ -383,18 +543,56 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         m.jumpTo({ center: here.point, bearing: angleLerp(m.getBearing(), s.heading, 0.025) });
       }
       wasMoving = moving;
+
+      // At the gate: the door opens and someone walks out for the order. A fresh arrival plays in
+      // real time (joining part-way if the page opened late); an old delivery shows the settled scene.
+      const atDoor = (t.state === 'delivered' || (t.state === 'arriving' && target >= 1)) && s.progress > 0.995;
+      if (atDoor && arrivedAt.current === null) {
+        const deliveredMs = t.delivered_at ? Date.parse(t.delivered_at) : NaN;
+        const age = Number.isFinite(deliveredMs) ? Date.now() + offset.current - deliveredMs : 0;
+        arrivedAt.current = age > 90_000 || reducedMotion() ? -Infinity : now - Math.max(0, age);
+        setArrived(true);
+        if (followRef.current) doorView(m, 2600);
+      }
+      home.current.elapsed = arrivedAt.current === null ? null : (now - arrivedAt.current) / 1000;
       m.triggerRepaint();
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  /** Close-up looking from the road at the house, the rider at the gate in the foreground. */
+  function doorView(m: MLMap, duration: number) {
+    const h = home.current;
+    const towardHouse = h.heading + (h.flip ? 90 : -90);
+    const centre = offsetMetres([h.lng, h.lat], towardHouse, 5.5 * DOOR_VIEW_EXAGGERATION);
+    m.flyTo({ center: centre, zoom: zoomForExaggeration(h.lat, DOOR_VIEW_EXAGGERATION), pitch: 58, bearing: towardHouse, duration: reducedMotion() ? 0 : duration, essential: true });
+  }
+
+  useEffect(() => {
+    satelliteRef.current = satellite;
+    try {
+      localStorage.setItem(SATELLITE_KEY, satellite ? 'on' : 'off');
+    } catch {
+      /* storage blocked */
+    }
+    const m = map.current;
+    if (m && ready.current) {
+      try {
+        applyBasemap(m, satellite);
+      } catch {
+        /* style not ready */
+      }
+    }
+  }, [satellite, mapGen]);
+
   const recentre = () => {
     followRef.current = true;
     setFollow(true);
     const m = map.current;
     const s = rider.current;
-    if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
+    if (m && arrivedAt.current !== null) doorView(m, 1200);
+    else if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
 
@@ -404,15 +602,43 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   return (
     <div className="relative size-full">
       <div ref={box} className="size-full" aria-label="Delivery map" role="region" />
-      {moving && !follow && (
+      {(moving || arrived) && !follow && (
         <button
           type="button"
           onClick={recentre}
           className="absolute right-3 bottom-10 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
         >
-          <LocateFixed className="size-3.5" />Follow rider
+          <LocateFixed className="size-3.5" />{arrived ? 'View the door' : 'Follow rider'}
         </button>
       )}
+      <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSatellite((v) => !v)}
+          aria-pressed={satellite}
+          className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle"
+        >
+          <Layers className="size-3.5" />{satellite ? 'Map view' : 'Satellite'}
+        </button>
+        <label className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 py-1 pr-2 pl-3 text-xs text-ink shadow ring-1 ring-line" title="Who comes out to take the order. Auto goes by your first name, otherwise a neutral figure.">
+          <House className="size-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">At the door</span>
+          <select
+            value={receiverChoice}
+            onChange={(e) => {
+              const c = e.target.value as ReceiverChoice;
+              setReceiverChoice(c);
+              saveReceiverChoice(c);
+            }}
+            aria-label="Who comes out to take the order"
+            className="cursor-pointer rounded bg-transparent py-0.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            <option value="auto">Auto</option>
+            <option value="man">Man</option>
+            <option value="woman">Woman</option>
+          </select>
+        </label>
+      </div>
     </div>
   );
 }

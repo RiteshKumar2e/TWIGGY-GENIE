@@ -567,8 +567,27 @@ npm run build
 ```
 
 Test suites currently included:
-- **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`, `backend/tests/unit/ambient-group.test.ts` (IST meal moments, weather classification, suggestions, group display names)
-- **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`, `backend/tests/integration/groups.test.ts` (guest join, item ownership, host-only checkout, diet refusal, locked basket)
+- **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`, `backend/tests/unit/ambient-group.test.ts` (IST meal moments, weather classification, suggestions, group display names), `backend/tests/unit/pricing.test.ts` (subtotal, fees, configured tax, no invented discounts, integer paise)
+- **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`, `backend/tests/integration/groups.test.ts` (guest join, item ownership, host-only checkout, diet refusal, locked basket), `backend/tests/integration/checkout.test.ts` (UPI/Card/COD demo checkout, payment records, price mismatch, expiry, replay, changed cart, idempotent retries, rollback of a failed simulation, data isolation, admin payments, SSE tracking)
+
+### Integration tests on a disposable database
+
+Integration tests create users, orders and payments, and some tests in `checkout.test.ts` briefly close a restaurant or disable a dish. Run them against a throwaway libSQL server, never the production database in `.env`. The row-changing tests refuse to run unless `DATABASE_URL` points at `127.0.0.1` or `localhost`.
+
+```bash
+docker run -d --name twiggy-test-db -p 127.0.0.1:8089:8080 ghcr.io/tursodatabase/libsql-server:latest
+cd backend
+export DATABASE_URL='libsql://127.0.0.1:8089?tls=0' DATABASE_AUTH_TOKEN=test
+npx tsx scripts/migrate.ts && npx tsx scripts/seed.ts
+npm test
+docker rm -f twiggy-test-db   # when done
+```
+
+Restaurants keep their real opening hours (most close at 23:00 IST), and some catalogue tests expect an open restaurant. After 23:00 IST those tests fail with `RESTAURANT_CLOSED`; run them during opening hours.
+
+### Checkout and demo payments
+
+All three payment methods are demos: **UPI (demo)** shows a QR that completes itself after 5 seconds, **Card (demo)** asks for no card details, and **Cash on Delivery (demo)** stays `PAYMENT_DUE`. The QR holds a plain-text note, not a `upi://` link, so a real UPI app cannot pay it. Orders and their `payments` row are written in one transaction with the confirmation ID, so a failed simulation leaves nothing behind. MCP and Genie orders use the unchanged `place_order` contract and are recorded as Cash on Delivery (demo). Admin → Payments (demo) shows every record; collected revenue is always ₹0.
 
 ---
 

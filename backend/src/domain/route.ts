@@ -101,7 +101,7 @@ const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
  * and stop. The frontend has an identical copy (frontend/src/lib/route.ts) so the map matches.
  */
 const ACCEL_SHARE = 0.06; // share of ride time spent speeding up at the start (and slowing at the end)
-const BEND_WINDOW_KM = 0.04;
+const BEND_WINDOW_KM = 0.06;
 
 const turnDeg = (a: number, b: number) => Math.abs(((b - a + 540) % 360) - 180);
 
@@ -124,7 +124,9 @@ export function timeProfile(route: LngLat[], cum: number[]): number[] {
   const t = [0];
   for (let i = 1; i < n; i++) {
     const seg = cum[i]! - cum[i - 1]!;
-    t.push(t[i - 1]! + (seg > 0 ? seg / speedAt((cum[i]! + cum[i - 1]!) / 2) : 0));
+    // Slowest of the segment's start, middle and end, so a corner slows the road on both sides of it.
+    const v = seg > 0 ? Math.min(speedAt(cum[i - 1]!), speedAt((cum[i]! + cum[i - 1]!) / 2), speedAt(cum[i]!)) : 1;
+    t.push(t[i - 1]! + (seg > 0 ? seg / v : 0));
   }
   const end = t[n - 1]!;
   return t.map((x) => x / end);

@@ -104,6 +104,7 @@ export function summarizeOutput(tool: string, data: unknown): string {
     case 'preview_order':
       return `Preview ₹${(d.preview as Json)?.total}; awaiting confirmation${d.requires_high_value_ack ? ' (high value)' : ''}`;
     case 'place_order':
+      return `Order ${d.order_id}: ${d.status}; payment ${(d.payment as Json)?.method ?? 'none'} ${(d.payment as Json)?.status ?? ''}`.trim();
     case 'track_order':
     case 'cancel_order':
       return `Order ${d.order_id}: ${d.status}`;

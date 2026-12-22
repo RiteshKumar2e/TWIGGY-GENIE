@@ -16,6 +16,8 @@ import { hashPassword } from '../auth/password.js';
 import { canTransition } from '../services/order.service.js';
 import { login, logout } from '../services/user.service.js';
 import { flaggedDescriptions, guardrailMonitor, liveDeliveries, reviewDescription } from '../services/adminMonitor.service.js';
+import { adminPayments } from '../services/payment.service.js';
+import { PAYMENT_METHODS, PAYMENT_STATUSES } from '../db/schema.js';
 
 const LoginBody = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -103,6 +105,8 @@ const OrderQuery = PageQuery.extend({
   restaurant_id: z.string().trim().max(80).optional(),
   date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isDateOnly, 'Use a valid YYYY-MM-DD date.').optional(),
   date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isDateOnly, 'Use a valid YYYY-MM-DD date.').optional(),
+  payment_method: z.enum(PAYMENT_METHODS).optional(),
+  payment_status: z.enum(PAYMENT_STATUSES).optional(),
 });
 
 function isDateOnly(value: string) {
@@ -179,6 +183,19 @@ export function adminRouter(): Router {
     const row = await db.select({ id: schema.users.id, email: schema.users.email, role: schema.users.role })
       .from(schema.users).where(eq(schema.users.id, currentUser(_req).id)).get();
     res.json({ admin: row });
+  });
+
+  /** Demo payment records. Every amount is a simulation: collected revenue is always ₹0. */
+  r.get('/payments', async (req, res) => {
+    const q = parse(z.object({
+      page: z.coerce.number().int().min(1).max(100_000).default(1),
+      page_size: z.coerce.number().int().min(1).max(100).default(25),
+      method: z.enum(PAYMENT_METHODS).optional(),
+      status: z.enum(PAYMENT_STATUSES).optional(),
+      search: z.string().trim().max(160).optional(),
+      days: z.coerce.number().int().min(1).max(365).optional(),
+    }), req.query);
+    res.json(await adminPayments({ page: q.page, pageSize: q.page_size, method: q.method, status: q.status, search: q.search || undefined, days: q.days }));
   });
 
   r.get('/deliveries/live', async (_req, res) => {
@@ -625,6 +642,8 @@ export function adminRouter(): Router {
     if (q.restaurant_id) filters.push(eq(schema.orders.restaurantId, q.restaurant_id));
     if (q.date_from) filters.push(gte(schema.orders.createdAt, new Date(`${q.date_from}T00:00:00.000Z`).getTime()));
     if (q.date_to) filters.push(lte(schema.orders.createdAt, new Date(`${q.date_to}T23:59:59.999Z`).getTime()));
+    if (q.payment_method) filters.push(eq(schema.payments.method, q.payment_method));
+    if (q.payment_status) filters.push(eq(schema.payments.status, q.payment_status));
     const where = filters.length ? and(...filters) : undefined;
     const [rows, count] = await Promise.all([
       db.select({
@@ -633,21 +652,25 @@ export function adminRouter(): Router {
         restaurantId: schema.restaurants.id, restaurantName: schema.restaurants.name,
         restaurantCity: schema.restaurants.city, userEmail: schema.users.email,
         userName: schema.userProfiles.displayName,
+        paymentMethod: schema.payments.method, paymentStatus: schema.payments.status, paymentSimulated: schema.payments.isSimulated,
       }).from(schema.orders)
         .innerJoin(schema.restaurants, eq(schema.restaurants.id, schema.orders.restaurantId))
         .innerJoin(schema.users, eq(schema.users.id, schema.orders.userId))
         .leftJoin(schema.userProfiles, eq(schema.userProfiles.userId, schema.users.id))
+        .leftJoin(schema.payments, eq(schema.payments.orderId, schema.orders.id))
         .where(where).orderBy(desc(schema.orders.createdAt)).limit(q.page_size).offset((q.page - 1) * q.page_size),
       db.select({ value: sql<number>`count(*)` }).from(schema.orders)
         .innerJoin(schema.restaurants, eq(schema.restaurants.id, schema.orders.restaurantId))
         .innerJoin(schema.users, eq(schema.users.id, schema.orders.userId))
-        .leftJoin(schema.userProfiles, eq(schema.userProfiles.userId, schema.users.id)).where(where).get(),
+        .leftJoin(schema.userProfiles, eq(schema.userProfiles.userId, schema.users.id))
+        .leftJoin(schema.payments, eq(schema.payments.orderId, schema.orders.id)).where(where).get(),
     ]);
     res.json({
       orders: rows.map((o) => ({
         id: o.id, status: o.status, total: o.total, created_at: new Date(o.createdAt).toISOString(),
         city: o.city ?? o.restaurantCity, restaurant_id: o.restaurantId, restaurant: o.restaurantName,
         customer_email: o.userEmail, customer_name: o.userName,
+        payment: o.paymentMethod ? { method: o.paymentMethod, status: o.paymentStatus, simulated: o.paymentSimulated } : null,
       })),
       ...pageResult(q.page, q.page_size, Number(count?.value ?? 0)),
     });

@@ -198,9 +198,11 @@ export async function runGenieTurn(params: {
         emit({ type: 'order', order });
         const items = Array.isArray(order.items) ? (order.items as Array<{ name: string; quantity: number }>) : [];
         const r = order.restaurant as { name?: string } | null;
+        const pay = order.payment as { method_label?: string; status_message?: string } | null | undefined;
         const msg =
           `Your order is placed! 🎉\n\n**${items.map((i) => `${i.quantity} × ${i.name}`).join(', ')}** from **${r?.name ?? 'the restaurant'}**, total **₹${order.total}**` +
           (order.eta_minutes ? `, arriving in about **${order.eta_minutes} min**.` : '.') +
+          (pay?.method_label ? `\n\nPayment: **${pay.method_label}**. ${pay.status_message ?? ''}` : '') +
           `\n\nYou can track it live from the order card, or just ask me "where's my order?".`;
         emit({ type: 'text', delta: msg });
         await finish(msg);

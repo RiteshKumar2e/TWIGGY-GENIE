@@ -59,6 +59,14 @@ const EnvSchema = z.object({
   SIMULATOR_ENABLED: bool.default(true),
   SIMULATOR_STEP_SECONDS: z.coerce.number().int().min(1).default(45),
   SIMULATOR_TICK_SECONDS: z.coerce.number().int().min(1).default(5),
+  // Delivery tracking (simulated rider). The OUT_FOR_DELIVERY leg lasts this long; the rider's
+  // position is a pure function of time along the road route, so it is the same on every instance.
+  DELIVERY_LEG_SECONDS: z.coerce.number().int().min(10).max(3600).default(180),
+  // OSRM-compatible routing server. The public demo server is fine for light use; set your own for load.
+  ROUTING_BASE_URL: z.string().url().default('https://router.project-osrm.org'),
+  ROUTING_TIMEOUT_MS: z.coerce.number().int().min(500).max(20000).default(6000),
+  // A saved delivery point further than this from the restaurant is treated as invalid for tracking.
+  TRACKING_MAX_ROUTE_KM: z.coerce.number().positive().default(40),
 
   // Rate limits (per IP per minute unless stated)
   RATE_LIMIT_API_PER_MIN: z.coerce.number().int().positive().default(240),

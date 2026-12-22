@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, MapPin, Radio } from 'lucide-react';
+import { ArrowLeft, Clock, Map as MapIcon, MapPin, Radio } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import { qk } from '../lib/queries';
@@ -50,7 +50,14 @@ export function OrderPage() {
           <h1 className="text-2xl text-ink">{STATUS_LABEL[o.status]}</h1>
           <p className="mt-1 text-sm text-muted">{o.restaurant?.name} · placed {dateTime(o.placed_at)}</p>
         </div>
-        {live && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && <span className="inline-flex items-center gap-1.5 text-xs text-success"><Radio className="size-3.5" />Live updates</span>}
+        <div className="flex items-center gap-3">
+          {live && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && <span className="inline-flex items-center gap-1.5 text-xs text-success"><Radio className="size-3.5" />Live updates</span>}
+          {o.status !== 'CANCELLED' && (
+            <Link to={`/orders/${o.order_id}/track`} className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-deep">
+              <MapIcon className="size-4" />{o.status === 'DELIVERED' ? 'View route' : 'Track on map'}
+            </Link>
+          )}
+        </div>
       </div>
 
       <div className="mt-6 grid gap-6 md:grid-cols-[1fr_1.1fr]">

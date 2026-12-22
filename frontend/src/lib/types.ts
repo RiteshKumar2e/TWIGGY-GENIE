@@ -247,3 +247,25 @@ export interface GenieSuggestions {
   weather: { city: string; temperature_c: number; kind: 'rain' | 'hot' | 'cold' | 'pleasant'; summary: string } | null;
   suggestions: string[];
 }
+
+export type TrackingState = 'awaiting_dispatch' | 'in_transit' | 'arriving' | 'delivered' | 'cancelled' | 'unavailable';
+
+/** Server-computed delivery tracking. `mode` is always 'simulated': this is not rider GPS. */
+export interface Tracking {
+  order_id: string;
+  status: OrderStatus;
+  state: TrackingState;
+  mode: 'simulated';
+  restaurant: { name: string; lat: number; lng: number } | null;
+  destination: { lat: number; lng: number } | null;
+  route: { source: 'osrm'; distance_km: number; coordinates: Array<[number, number]> } | null;
+  notice: string | null;
+  needs_location: boolean;
+  rider: { lat: number; lng: number; bearing: number; progress: number } | null;
+  remaining_distance_km: number | null;
+  eta_minutes: number | null;
+  dispatched_at: string | null;
+  estimated_arrival_at: string | null;
+  delivered_at: string | null;
+  computed_at: string;
+}

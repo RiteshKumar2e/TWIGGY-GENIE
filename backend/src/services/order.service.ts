@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import type { OrderStatus } from '../db/schema.js';
 import { env } from '../config/env.js';
@@ -364,14 +364,21 @@ export async function cancelOrder(userId: string, orderId: string, reason?: stri
 }
 
 /** One simulator pass: advance every order whose current status is older than the step time. */
-export async function advanceDueOrders(stepMs = env.SIMULATOR_STEP_SECONDS * 1000, onlyOrderIds?: string[]): Promise<number> {
+export async function advanceDueOrders(
+  stepMs = env.SIMULATOR_STEP_SECONDS * 1000,
+  onlyOrderIds?: string[],
+  // OUT_FOR_DELIVERY → DELIVERED waits for the simulated rider to finish the road route
+  // (tracking.service computes the rider from the same dispatch time and leg length).
+  legMs = stepMs === env.SIMULATOR_STEP_SECONDS * 1000 ? env.DELIVERY_LEG_SECONDS * 1000 : stepMs,
+): Promise<number> {
+  const nowMs = Date.now();
   const due = await db
     .select({ id: schema.orders.id, status: schema.orders.status })
     .from(schema.orders)
     .where(
       and(
         notInArray(schema.orders.status, [...TERMINAL]),
-        lte(schema.orders.updatedAt, Date.now() - stepMs),
+        sql`(${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - legMs})`,
         onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined,
       ),
     )

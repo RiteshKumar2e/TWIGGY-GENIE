@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import { cumulativeKm, legProgress, parseOsrmRoute, pointAlong, simplifyRoute, type LngLat } from '../../src/domain/route.js';
+import { computeTracking, trackingEvents, type TrackingInputs } from '../../src/services/tracking.service.js';
+
+// A small L-shaped road in Bengaluru: east, then north.
+const ROUTE: LngLat[] = [
+  [77.59, 12.97],
+  [77.6, 12.97],
+  [77.6, 12.98],
+];
+const T0 = Date.parse('2026-12-22T12:00:00Z');
+const LEG = 180_000;
+
+const inputs = (over: Partial<TrackingInputs> = {}): TrackingInputs => ({
+  orderId: 'ord_test0001',
+  status: 'OUT_FOR_DELIVERY',
+  dispatchedAtMs: T0,
+  deliveredAtMs: null,
+  restaurant: { name: 'Test Kitchen', lat: 12.97, lng: 77.59 },
+  destination: { lat: 12.98, lng: 77.6 },
+  destProblem: null,
+  needsLocation: false,
+  route: ROUTE,
+  routeKm: cumulativeKm(ROUTE).at(-1)!,
+  routeProblem: null,
+  legMs: LEG,
+  ...over,
+});
+
+describe('route geometry', () => {
+  const cum = cumulativeKm(ROUTE);
+
+  it('measures the route along its segments', () => {
+    expect(cum[0]).toBe(0);
+    expect(cum[1]!).toBeGreaterThan(1.0);
+    expect(cum[2]!).toBeCloseTo(cum[1]! + 1.11, 1);
+  });
+
+  it('places a point on the route, never off it, and clamps at both ends', () => {
+    const mid = pointAlong(ROUTE, cum, cum[1]! / 2);
+    expect(mid.lat).toBeCloseTo(12.97, 6); // still on the first (east-west) segment
+    expect(mid.lng).toBeGreaterThan(77.59);
+    expect(mid.lng).toBeLessThan(77.6);
+    expect(Math.round(mid.bearing)).toBe(90); // heading east
+    expect(pointAlong(ROUTE, cum, -5)).toMatchObject({ lat: 12.97, lng: 77.59 });
+    expect(pointAlong(ROUTE, cum, 999)).toMatchObject({ lat: 12.98, lng: 77.6 });
+    const second = pointAlong(ROUTE, cum, cum[1]! + 0.1);
+    expect(Math.round(second.bearing)).toBe(0); // heading north on the second segment
+  });
+
+  it('computes progress from dispatch time only', () => {
+    expect(legProgress(null, LEG, T0 + 60_000)).toBe(0);
+    expect(legProgress(T0, LEG, T0 - 1000)).toBe(0);
+    expect(legProgress(T0, LEG, T0 + 90_000)).toBe(0.5);
+    expect(legProgress(T0, LEG, T0 + 10 * LEG)).toBe(1);
+  });
+
+  it('keeps the first and last points when simplifying', () => {
+    const long: LngLat[] = Array.from({ length: 1001 }, (_, i) => [77.5 + i / 10000, 12.9]);
+    const s = simplifyRoute(long, 100);
+    expect(s).toHaveLength(100);
+    expect(s[0]).toEqual(long[0]);
+    expect(s.at(-1)).toEqual(long.at(-1));
+  });
+});
+
+describe('OSRM response validation', () => {
+  const ok = { code: 'Ok', routes: [{ distance: 2300, geometry: { coordinates: ROUTE } }] };
+
+  it('accepts a well-formed route', () => {
+    const r = parseOsrmRoute(ok, 40);
+    expect('error' in r).toBe(false);
+    if (!('error' in r)) expect(r.distanceKm).toBeCloseTo(2.3);
+  });
+
+  it('rejects errors, bad coordinates and implausible lengths', () => {
+    expect(parseOsrmRoute({ code: 'NoRoute', routes: [] }, 40)).toHaveProperty('error');
+    expect(parseOsrmRoute({ code: 'Ok', routes: [{ distance: 2300, geometry: { coordinates: [[77.5, 12.9], [500, 12.9]] } }] }, 40)).toHaveProperty('error');
+    expect(parseOsrmRoute({ code: 'Ok', routes: [{ distance: 900_000, geometry: { coordinates: ROUTE } }] }, 40)).toHaveProperty('error');
+    expect(parseOsrmRoute(null, 40)).toHaveProperty('error');
+  });
+});
+
+describe('rider simulation', () => {
+  it('has no rider before dispatch', () => {
+    const v = computeTracking(inputs({ status: 'PREPARING', dispatchedAtMs: null }), T0);
+    expect(v.state).toBe('awaiting_dispatch');
+    expect(v.rider).toBeNull();
+    expect(v.route).not.toBeNull(); // the planned route can still be previewed
+  });
+
+  it('is deterministic and moves along the route with distance and ETA falling', () => {
+    const a = computeTracking(inputs(), T0 + 30_000);
+    const again = computeTracking(inputs(), T0 + 30_000);
+    const b = computeTracking(inputs(), T0 + 120_000);
+    expect(again).toEqual(a);
+    expect(a.state).toBe('in_transit');
+    expect(b.rider!.progress).toBeGreaterThan(a.rider!.progress);
+    expect(b.remaining_distance_km!).toBeLessThan(a.remaining_distance_km!);
+    expect(b.eta_minutes!).toBeLessThan(a.eta_minutes!);
+    expect(a.mode).toBe('simulated');
+  });
+
+  it('stops at the destination when the leg is over, even before the status flips', () => {
+    const v = computeTracking(inputs(), T0 + LEG + 60_000);
+    expect(v.state).toBe('arriving');
+    expect(v.rider).toMatchObject({ lat: 12.98, lng: 77.6, progress: 1 });
+    expect(v.remaining_distance_km).toBe(0);
+    expect(v.eta_minutes).toBe(0);
+  });
+
+  it('does not move after delivery or cancellation', () => {
+    const delivered = computeTracking(inputs({ status: 'DELIVERED', deliveredAtMs: T0 + LEG }), T0 + 10 * LEG);
+    expect(delivered.state).toBe('delivered');
+    expect(delivered.rider).toMatchObject({ lat: 12.98, lng: 77.6, progress: 1 });
+    const cancelled = computeTracking(inputs({ status: 'CANCELLED', dispatchedAtMs: null }), T0 + 60_000);
+    expect(cancelled.state).toBe('cancelled');
+    expect(cancelled.rider).toBeNull();
+  });
+
+  it('shows no route or rider without validated coordinates', () => {
+    const v = computeTracking(inputs({ destination: null, destProblem: 'Save your location', needsLocation: true }), T0 + 30_000);
+    expect(v.state).toBe('unavailable');
+    expect(v.rider).toBeNull();
+    expect(v.route).toBeNull();
+    expect(v.needs_location).toBe(true);
+  });
+
+  it('keeps ETA but draws no rider when routing failed', () => {
+    const v = computeTracking(inputs({ route: null, routeKm: null, routeProblem: 'route unavailable' }), T0 + 30_000);
+    expect(v.state).toBe('in_transit');
+    expect(v.rider).toBeNull();
+    expect(v.eta_minutes).toBe(3);
+  });
+
+  it('tracks two orders independently', () => {
+    const one = computeTracking(inputs({ orderId: 'ord_aaaa0001', dispatchedAtMs: T0 }), T0 + 90_000);
+    const two = computeTracking(inputs({ orderId: 'ord_bbbb0002', dispatchedAtMs: T0 + 60_000 }), T0 + 90_000);
+    expect(one.rider!.progress).toBe(0.5);
+    expect(two.rider!.progress).toBeCloseTo(1 / 6, 4);
+  });
+});
+
+describe('tracking events', () => {
+  it('emits DELIVERY_STARTED once, then location and ETA updates only when they change', () => {
+    const before = computeTracking(inputs({ status: 'PREPARING', dispatchedAtMs: null }), T0);
+    const t1 = computeTracking(inputs(), T0 + 1000);
+    const first = trackingEvents(before, t1).map((e) => e.type);
+    expect(first).toEqual(['DELIVERY_STARTED', 'RIDER_LOCATION_UPDATED', 'ETA_UPDATED']);
+    expect(trackingEvents(t1, t1)).toEqual([]); // same moment again: no duplicates
+    const t2 = computeTracking(inputs(), T0 + 5000);
+    expect(trackingEvents(t1, t2).map((e) => e.type)).toEqual(['RIDER_LOCATION_UPDATED']);
+  });
+
+  it('emits DELIVERY_COMPLETED and DELIVERY_CANCELLED once', () => {
+    const moving = computeTracking(inputs(), T0 + 1000);
+    const done = computeTracking(inputs({ status: 'DELIVERED', deliveredAtMs: T0 + LEG }), T0 + LEG);
+    expect(trackingEvents(moving, done).map((e) => e.type)).toEqual(['DELIVERY_COMPLETED']);
+    expect(trackingEvents(done, done)).toEqual([]);
+    const cancelled = computeTracking(inputs({ status: 'CANCELLED', dispatchedAtMs: null }), T0);
+    expect(trackingEvents(null, cancelled).map((e) => e.type)).toEqual(['DELIVERY_CANCELLED']);
+  });
+});

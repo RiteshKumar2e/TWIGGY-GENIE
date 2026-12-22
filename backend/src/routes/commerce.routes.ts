@@ -7,6 +7,7 @@ import { addToCart, clearCart, viewCart } from '../services/cart.service.js';
 import { acknowledgeHighValueOrder, advanceDueOrders, cancelOrder, lazySimulator, getOrderForUser, listEventsSince, listOrders, placeOrder, previewOrder } from '../services/order.service.js';
 import { preferenceInsights } from '../services/insights.service.js';
 import { reorder } from '../services/reorder.service.js';
+import { computeTracking, getTracking, loadTrackingInputs, persistPosition, trackingEvents, type TrackingInputs, type TrackingView } from '../services/tracking.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
 
@@ -91,6 +92,11 @@ export function commerceRouter(): Router {
     res.json(await reorder(currentUser(req).id, String(req.params.id), { replaceCart: b.replace_cart }));
   });
 
+  /** Delivery tracking snapshot (simulated rider). Owner only; other users get 404 like unknown ids. */
+  r.get('/orders/:id/tracking', async (req, res) => {
+    res.json(await getTracking(currentUser(req).id, String(req.params.id)));
+  });
+
   /** Live order tracking (SSE). Backed by the order_events table, so it works across instances. */
   r.get('/orders/:id/stream', async (req: Request, res: Response) => {
     const userId = currentUser(req).id;
@@ -99,6 +105,25 @@ export function commerceRouter(): Router {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     send('snapshot', initial);
+    // ?tracking=1 adds typed delivery events (DELIVERY_STARTED, RIDER_LOCATION_UPDATED, ETA_UPDATED,
+    // DELIVERY_COMPLETED, DELIVERY_CANCELLED) to the same authenticated stream: no second channel.
+    const withTracking = req.query.tracking === '1';
+    let tInputs: TrackingInputs | null = null;
+    let tPrev: TrackingView | null = null;
+    const emitTracking = async (reload: boolean) => {
+      if (!withTracking) return;
+      if (reload || !tInputs) tInputs = await loadTrackingInputs(userId, orderId);
+      const view = computeTracking(tInputs, Date.now());
+      if (!tPrev) send('tracking', { type: 'SNAPSHOT', tracking: view });
+      for (const ev of trackingEvents(tPrev, view)) send('tracking', ev);
+      tPrev = view;
+      await persistPosition(view);
+    };
+    try {
+      await emitTracking(true);
+    } catch {
+      send('error', { message: 'Tracking is temporarily unavailable.' });
+    }
     if (['DELIVERED', 'CANCELLED'].includes(initial.status)) {
       send('end', { order_id: orderId });
       res.end();
@@ -115,6 +140,9 @@ export function commerceRouter(): Router {
           since = Math.max(since, e.createdAt);
           send('status', { order_id: orderId, status: e.status, at: new Date(e.createdAt).toISOString(), note: e.note });
         }
+        // A status change reloads tracking inputs (dispatch time, destination freeze); between
+        // changes the rider is recomputed from the cached route with no database reads.
+        await emitTracking(events.length > 0);
         if (events.length && ['DELIVERED', 'CANCELLED'].includes(events.at(-1)!.status)) {
           send('end', { order_id: orderId });
           res.end();

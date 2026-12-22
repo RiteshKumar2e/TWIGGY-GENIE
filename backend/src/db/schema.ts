@@ -374,3 +374,30 @@ export const groupOrderItems = sqliteTable(
     check('group_order_items_qty_ck', sql`${t.quantity} > 0`),
   ],
 );
+
+/**
+ * Delivery tracking for one order (simulated rider). The rider's position is computed from the
+ * order's OUT_FOR_DELIVERY time and the stored road route, so this row holds only what must not
+ * change mid-delivery (destination snapshot, route) plus a throttled copy of the last position.
+ */
+export const deliveryTracking = sqliteTable('delivery_tracking', {
+  orderId: text('order_id')
+    .primaryKey()
+    .references(() => orders.id, { onDelete: 'cascade' }),
+  destLat: real('dest_lat'),
+  destLng: real('dest_lng'),
+  /** 'saved_coordinates' when usable; otherwise why there is no destination. */
+  destSource: text('dest_source').notNull(),
+  /** JSON [lng, lat][] road geometry, or null when routing has not succeeded. */
+  routeJson: text('route_json'),
+  routeSource: text('route_source', { enum: ['osrm', 'unavailable'] }).notNull(),
+  routeDistanceM: integer('route_distance_m'),
+  routeError: text('route_error'),
+  routeAttemptedAt: integer('route_attempted_at'),
+  lastLat: real('last_lat'),
+  lastLng: real('last_lng'),
+  lastProgress: real('last_progress'),
+  lastUpdateAt: integer('last_update_at'),
+  createdAt: integer('created_at').notNull().default(now),
+  updatedAt: integer('updated_at').notNull().default(now),
+});

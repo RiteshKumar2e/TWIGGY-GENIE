@@ -9,6 +9,7 @@ import {
   CircleDashed,
   Clock,
   Hourglass,
+  Map as MapIcon,
   MessageSquareText,
   RotateCcw,
   Search,
@@ -324,8 +325,9 @@ export function ActiveOrder({ orderId }: { orderId: string | undefined }) {
 }
 
 function LiveOrderBody({ id }: { id: string }) {
-  const { order, live } = useLiveOrder(id);
+  const { order, live, tracking } = useLiveOrder(id, { tracking: true });
   const o = order.data;
+  const t = tracking.data;
   if (order.isLoading) return <Spinner label="Loading order…" />;
   if (order.error || !o) return <ErrorNote>{errorMessage(order.error)}</ErrorNote>;
   const final = o.status === 'DELIVERED' || o.status === 'CANCELLED';
@@ -354,12 +356,26 @@ function LiveOrderBody({ id }: { id: string }) {
           <span>Total paid</span>
           <span className="tabular-nums">{inr(o.total)}</span>
         </div>
-        {!final && o.estimated_delivery_at && (
+        {!final && (t?.eta_minutes != null || o.estimated_delivery_at) && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
             <Clock className="size-3.5" aria-hidden="true" />
-            Estimated arrival around {time(o.estimated_delivery_at)}
+            {t?.eta_minutes != null
+              ? <>Arriving in about {t.eta_minutes} min{t.remaining_distance_km != null && <> · {t.remaining_distance_km.toFixed(1)} km left</>}</>
+              : <>Estimated arrival around {time(o.estimated_delivery_at!)}</>}
           </p>
         )}
+        {o.status !== 'CANCELLED' && (
+          <Link
+            to={`/orders/${o.order_id}/track`}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-[6px] bg-brand px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-deep"
+          >
+            <MapIcon className="size-3.5" aria-hidden="true" />
+            {o.status === 'DELIVERED' ? 'View delivery route' : o.status === 'OUT_FOR_DELIVERY' ? 'Track rider on map' : 'Track on map'}
+          </Link>
+        )}
+        {t?.state === 'in_transit' || t?.state === 'arriving' ? (
+          <p className="mt-1 text-[11px] text-muted">Rider position is simulated, not live GPS.</p>
+        ) : null}
         {!final && (
           <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted">
             <span className={`size-1.5 rounded-full ${live ? 'bg-success' : 'bg-warning'}`} aria-hidden="true" />

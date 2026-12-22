@@ -400,9 +400,17 @@ function Thinking() {
 
 /** G3: the order's live status, pushed over SSE straight into the chat. */
 function LiveOrderCard({ id }: { id: string }) {
-  const { order, live } = useLiveOrder(id);
+  const { order, live, tracking } = useLiveOrder(id, { tracking: true });
   const qc = useQueryClient();
   const o = order.data;
+  const t = tracking.data;
+  // Chat-style updates, one per real status event (deduped by status), plus 'approaching' from the simulation.
+  const updates = (o?.events ?? []).filter((e, i, all) => all.findIndex((x) => x.status === e.status) === i && GENIE_UPDATE[e.status]).map((e) => ({ key: e.status, at: e.at, text: GENIE_UPDATE[e.status]! }));
+  if (t?.state === 'arriving' || (t?.state === 'in_transit' && t.remaining_distance_km != null && t.remaining_distance_km < 0.5)) {
+    const dIdx = updates.findIndex((u) => u.key === 'DELIVERED');
+    const msg = { key: 'APPROACHING', at: t.computed_at, text: 'Your rider is almost there. Keep your phone handy.' };
+    if (dIdx === -1) updates.push(msg);
+  }
   // Cancelling is a plain API call, so it works even when the AI service is down.
   const cancel = useMutation({
     mutationFn: () => api<Order>(`/api/orders/${id}/cancel`, { method: 'POST', json: {} }),
@@ -425,20 +433,34 @@ function LiveOrderCard({ id }: { id: string }) {
         </ol>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-        <span>{o?.restaurant?.name}{o?.estimated_delivery_at && !finished ? ` · arriving around ${time(o.estimated_delivery_at)}` : ''}</span>
+        <span>{o?.restaurant?.name}{!finished && t?.eta_minutes != null ? ` · about ${t.eta_minutes} min away` : o?.estimated_delivery_at && !finished ? ` · arriving around ${time(o.estimated_delivery_at)}` : ''}</span>
         <span className="flex items-center gap-3">
           {o?.cancellable && (
             <button type="button" onClick={() => { if (confirm('Cancel this order?')) cancel.mutate(); }} disabled={cancel.isPending} className="font-medium text-danger hover:underline disabled:opacity-50">
               {cancel.isPending ? 'Cancelling…' : 'Cancel order'}
             </button>
           )}
+          {o && o.status !== 'CANCELLED' && <Link to={`/orders/${id}/track`} className="font-medium text-brand hover:underline">{o.status === 'DELIVERED' ? 'View route' : 'Track on map'}</Link>}
           <Link to={`/orders/${id}`} className="font-medium text-brand hover:underline">Order details →</Link>
         </span>
       </div>
+      {updates.length > 0 && (
+        <ul className="space-y-1 border-t border-line pt-2 text-xs text-ink-soft" aria-live="polite" aria-label="Order updates">
+          {updates.map((u) => <li key={u.key}><span className="text-muted tabular-nums">{time(u.at)}</span> · {u.text}</li>)}
+        </ul>
+      )}
       {cancel.error && <ErrorNote>{errorMessage(cancel.error)}</ErrorNote>}
     </div>
   );
 }
+
+const GENIE_UPDATE: Partial<Record<Order['status'], string>> = {
+  ACCEPTED: 'The restaurant accepted your order.',
+  PREPARING: 'Your food is being prepared.',
+  OUT_FOR_DELIVERY: 'Your order is out for delivery. Track the rider on the map.',
+  DELIVERED: 'Delivered. Enjoy your meal!',
+  CANCELLED: 'This order was cancelled.',
+};
 
 function Drawer({ side, title, onClose, children }: { side: 'left' | 'right'; title: string; onClose: () => void; children: React.ReactNode }) {
   useEffect(() => {

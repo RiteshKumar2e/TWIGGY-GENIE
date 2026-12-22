@@ -5,7 +5,8 @@ import { parse } from '../middleware/validate.js';
 import { requireAuth, currentUser } from '../middleware/auth.js';
 import { authLimiter, evalTokenLimiter } from '../middleware/rateLimit.js';
 import { createEvalUser, demoLogin, getProfile, login, logout, signup, updateProfile } from '../services/user.service.js';
-import { normalizeCity, SUPPORTED_CITIES } from '../domain/eta.js';
+import { CITY_REFERENCE_POINTS, haversineKm, normalizeCity, SUPPORTED_CITIES } from '../domain/eta.js';
+import { AppError } from '../lib/errors.js';
 
 const allergens = z.array(z.string().trim().min(2).max(40)).max(15);
 const city = z.string().trim().min(2).max(60);
@@ -104,6 +105,17 @@ export function authRouter(): Router {
 
   r.patch('/me', requireAuth, async (req, res) => {
     const b = parse(ProfilePatch, req.body);
+    // A delivery pin must come as a pair and sit inside the chosen (or saved) city, so tracking
+    // never routes a rider to a location in another city.
+    if ((b.delivery_lat == null) !== (b.delivery_lng == null)) throw new AppError('VALIDATION_ERROR', 'delivery_lat and delivery_lng must be set together.');
+    if (b.delivery_lat != null && b.delivery_lng != null) {
+      const city = b.city !== undefined ? normalizeCity(b.city) : (await getProfile(currentUser(req).id)).city;
+      const ref = city ? CITY_REFERENCE_POINTS[city.toLowerCase()] : undefined;
+      if (!ref) throw new AppError('VALIDATION_ERROR', 'Choose a supported city before saving a delivery location.');
+      if (haversineKm(ref, { lat: b.delivery_lat, lng: b.delivery_lng }) > 60) {
+        throw new AppError('VALIDATION_ERROR', `That location is not in ${city}. Pick a point in ${city} or change your city.`);
+      }
+    }
     const p = await updateProfile(currentUser(req).id, {
       displayName: b.name, city: b.city === undefined ? undefined : normalizeCity(b.city), deliveryAddress: b.delivery_address,
       deliveryLat: b.delivery_lat, deliveryLng: b.delivery_lng, diet: b.diet, allergens: b.allergens, defaultBudget: b.budget,

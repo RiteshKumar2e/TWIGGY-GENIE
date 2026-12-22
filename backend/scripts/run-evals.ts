@@ -315,7 +315,10 @@ const metrics = {
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 const report = { generated_at: new Date().toISOString(), base_url: BASE, model: modelSeen, metrics, results };
-fs.writeFileSync(path.join(OUT_DIR, 'report.json'), JSON.stringify(report, null, 2));
+// A partial run (--ids or --limit) never overwrites the full-suite report that the README quotes.
+const partial = intents.length < allIntents.length;
+const stem = partial ? 'report.partial' : 'report';
+fs.writeFileSync(path.join(OUT_DIR, `${stem}.json`), JSON.stringify(report, null, 2));
 
 const md = `# Twiggy Genie evaluation report
 
@@ -346,5 +349,5 @@ ${metrics.failed_intents.length ? metrics.failed_intents.map((f) => `- **#${f.id
 |---|---|---|---|---|---|
 ${results.map((r) => `| ${r.id} | ${r.text} | ${r.passed ? 'PASS' : 'FAIL'} | ${Object.entries(r.checks).map(([k, v]) => `${k}:${v ? '✓' : '✗'}`).join(' ')} | ${r.tool_calls} | ${r.latency_ms} ms |`).join('\n')}
 `;
-fs.writeFileSync(path.join(OUT_DIR, 'REPORT.md'), md);
+fs.writeFileSync(path.join(OUT_DIR, partial ? 'REPORT.partial.md' : 'REPORT.md'), md);
 console.log(`\n${metrics.passed}/${metrics.executed} passed (${metrics.task_success_rate}%). Violations: ${metrics.constraint_violations}. Report: eval-results/REPORT.md`);

@@ -111,7 +111,7 @@ export function GroupOrderPage() {
 
   const share = async () => {
     const text = `Join my Twiggy group order from ${g.restaurant.name}: add what you want before I check out.`;
-    if (navigator.share) {
+    if (typeof navigator.share === 'function') {
       try { await navigator.share({ title: 'Twiggy group order', text, url: shareUrl }); return; } catch { /* fall back to copy */ }
     }
     await navigator.clipboard?.writeText(shareUrl);
@@ -146,7 +146,7 @@ export function GroupOrderPage() {
           <div className="flex flex-col gap-2 rounded-lg border border-line bg-subtle/50 p-3 sm:flex-row sm:items-center">
             <input readOnly value={shareUrl} onFocus={(e) => e.currentTarget.select()} className="input min-w-0 flex-1 text-sm" aria-label="Share link" />
             <Button variant="secondary" onClick={() => void share()} className="max-sm:w-full">
-              {copied ? <><Check className="size-4" />Copied</> : navigator.share ? <><Share2 className="size-4" />Share link</> : <><Copy className="size-4" />Copy link</>}
+              {copied ? <><Check className="size-4" />Copied</> : typeof navigator.share === 'function' ? <><Share2 className="size-4" />Share link</> : <><Copy className="size-4" />Copy link</>}
             </Button>
           </div>
         )}

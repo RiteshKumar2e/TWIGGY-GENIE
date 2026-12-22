@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, CheckCircle2, Clock, MessageSquarePlus, Mic, PanelLeft, ShoppingBag, Trash2, X } from 'lucide-react';
+import { ArrowUp, CheckCircle2, Clock, CloudRain, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Sun, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { LogoMark } from '../brand/Logo';
 import { useReveal } from '../animations/hooks/useReveal';
 import { api, errorMessage, streamSse } from '../lib/api';
 import { qk, useCart, useProfile } from '../lib/queries';
-import type { Cart, Conversation, GenieMessage, ToolTrace as Trace } from '../lib/types';
-import { allergenLabel, DIET_LABEL, inr } from '../lib/format';
+import type { Cart, Conversation, GenieMessage, GenieSuggestions, ToolTrace as Trace } from '../lib/types';
+import { allergenLabel, DIET_LABEL, inr, STATUS_FLOW, STATUS_LABEL, time } from '../lib/format';
+import { useLiveOrder } from '../lib/useLiveOrder';
 import { Markdown } from '../components/Markdown';
 import { ToolTrace } from '../components/ToolTrace';
 import { PreviewCard } from '../components/PreviewCard';
@@ -41,6 +42,29 @@ const placedOrderId = (traces: Trace[]) => {
   return t?.output ? /Order (ord_[a-f0-9]+)/.exec(t.output)?.[1] ?? null : null;
 };
 
+/** Voice out: replies read aloud with the browser's speech synthesis, Indian English voice when available. */
+const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+const VOICE_PREF = 'twiggy-genie-voice';
+const speakable = (md: string) =>
+  md
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_#`>|]/g, '')
+    .replace(/₹\s?([\d,]+)/g, '$1 rupees')
+    .replace(/\s+/g, ' ')
+    .trim();
+function speak(text: string) {
+  if (!canSpeak || !text.trim()) return;
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(speakable(text));
+  const voices = synth.getVoices();
+  const voice = voices.find((v) => v.lang === 'en-IN') ?? voices.find((v) => v.lang === 'hi-IN') ?? voices.find((v) => v.lang.startsWith('en'));
+  if (voice) u.voice = voice;
+  u.lang = voice?.lang ?? 'en-IN';
+  u.rate = 1.02;
+  synth.speak(u);
+}
+
 type SpeechRec = { lang: string; interimResults: boolean; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
 const SpeechRecognitionCtor = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }).SpeechRecognition
   ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRec }).webkitSpeechRecognition;
@@ -62,6 +86,20 @@ export function GeniePage() {
   const [showList, setShowList] = useState(false);
   const [showCart, setShowCart] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(() => canSpeak && localStorage.getItem(VOICE_PREF) === 'on');
+  // Speech in → speech out: a message dictated with the mic gets its reply read aloud.
+  const dictatedRef = useRef(false);
+  const voiceOnRef = useRef(voiceOn);
+  voiceOnRef.current = voiceOn;
+  const toggleVoice = () => {
+    const next = !voiceOn;
+    setVoiceOn(next);
+    localStorage.setItem(VOICE_PREF, next ? 'on' : 'off');
+    if (!next && canSpeak) window.speechSynthesis.cancel();
+  };
+  useEffect(() => () => { if (canSpeak) window.speechSynthesis.cancel(); }, []);
+  const ambient = useQuery({ queryKey: ['genie-suggestions'], queryFn: () => api<GenieSuggestions>('/api/genie/suggestions'), staleTime: 10 * 60_000, retry: false });
+  const suggestions = ambient.data?.suggestions.length ? ambient.data.suggestions : SUGGESTIONS;
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -82,6 +120,9 @@ export function GeniePage() {
       const text = textRaw.trim();
       if (!text || busy) return;
       setInput('');
+      const readAloud = voiceOnRef.current || dictatedRef.current;
+      dictatedRef.current = false;
+      if (canSpeak) window.speechSynthesis.cancel();
       let id = conversationId;
       if (!id) {
         const c = await api<Conversation>('/api/genie/conversations', { method: 'POST', json: {} });
@@ -118,6 +159,7 @@ export function GeniePage() {
                 return { ...base, messages: [...base.messages, userMsg, msg] };
               });
               setDraft(null);
+              if (readAloud) speak(msg.content);
             }
           },
         });
@@ -148,7 +190,7 @@ export function GeniePage() {
     const rec = new SpeechRecognitionCtor();
     rec.lang = 'en-IN';
     rec.interimResults = false;
-    rec.onresult = (ev) => setInput((v) => `${v ? `${v} ` : ''}${ev.results[0]?.[0]?.transcript ?? ''}`);
+    rec.onresult = (ev) => { dictatedRef.current = true; setInput((v) => `${v ? `${v} ` : ''}${ev.results[0]?.[0]?.transcript ?? ''}`); };
     rec.onend = () => setListening(false);
     setListening(true);
     rec.start();
@@ -219,7 +261,12 @@ export function GeniePage() {
               {p.budget != null && <Badge tone="warning">≤ {inr(p.budget)}</Badge>}
             </div>
           )}
-          <button className="ml-auto rounded-lg p-1.5 text-ink-soft hover:bg-subtle sm:ml-2 xl:hidden max-lg:p-2" onClick={() => setShowCart(true)} aria-label="Cart">
+          {canSpeak && (
+            <button onClick={toggleVoice} aria-pressed={voiceOn} aria-label={voiceOn ? 'Stop reading replies aloud' : 'Read replies aloud'} title={voiceOn ? 'Voice replies on' : 'Voice replies off'} className={`ml-auto rounded-lg p-1.5 hover:bg-subtle sm:ml-2 max-lg:p-2 ${voiceOn ? 'text-brand' : 'text-ink-soft'}`}>
+              {voiceOn ? <Volume2 className="size-5" /> : <VolumeX className="size-5" />}
+            </button>
+          )}
+          <button className={`rounded-lg p-1.5 text-ink-soft hover:bg-subtle xl:hidden max-lg:p-2 ${canSpeak ? 'ml-1' : 'ml-auto sm:ml-2'}`} onClick={() => setShowCart(true)} aria-label="Cart">
             <span className="relative block"><ShoppingBag className="size-5" />{(cart.data?.item_count ?? 0) > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] text-surface">{cart.data?.item_count}</span>}</span>
           </button>
         </div>
@@ -232,9 +279,15 @@ export function GeniePage() {
                 <div>
                   <h2 className="text-xl text-ink md:text-2xl">What are you in the mood for{p?.name ? `, ${p.name.split(' ')[0]}` : ''}?</h2>
                   <p className="mt-2 text-sm text-muted">Genie searches real menus in {p?.city ?? 'your city'}, respects your diet and allergies, and only orders when you say yes.</p>
+                  {ambient.data && (
+                    <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs text-ink-soft">
+                      {ambient.data.weather?.kind === 'rain' ? <CloudRain className="size-3.5" /> : <Sun className="size-3.5" />}
+                      {ambient.data.local_time.replace(/^\w+ /, '')} · {ambient.data.moment}{ambient.data.weather ? ` · ${ambient.data.weather.summary} in ${ambient.data.weather.city}` : ''}
+                    </p>
+                  )}
                 </div>
                 <div className="mx-auto grid max-w-xl gap-2 sm:grid-cols-2">
-                  {SUGGESTIONS.map((s) => (
+                  {suggestions.map((s) => (
                     <button key={s} onClick={() => void send(s)} className="rounded-lg border border-line bg-surface px-4 py-3 text-left text-sm text-ink-soft transition-colors hover:border-brand/40 hover:text-ink">{s}</button>
                   ))}
                 </div>
@@ -249,9 +302,9 @@ export function GeniePage() {
               ) : (
                 <div key={m.id} className="space-y-3">
                   {m.tool_trace.length > 0 && <ToolTrace traces={m.tool_trace} />}
-                  {m.content && <AgentText text={m.content} />}
+                  {m.content && <AgentText text={m.content} onSpeak={canSpeak ? () => speak(m.content) : undefined} />}
                   {m.preview && <PreviewCard preview={m.preview} active={previewActive(i)} onConfirm={() => void send('Yes, place my order.')} onChange={() => inputRef.current?.focus()} />}
-                  {placedOrderId(m.tool_trace) && <OrderLink id={placedOrderId(m.tool_trace)!} />}
+                  {placedOrderId(m.tool_trace) && <LiveOrderCard id={placedOrderId(m.tool_trace)!} />}
                 </div>
               ),
             )}
@@ -263,7 +316,7 @@ export function GeniePage() {
                   {draft.traces.length > 0 && <ToolTrace traces={draft.traces} defaultOpen />}
                   {draft.text ? <AgentText text={draft.text} streaming /> : !draft.error && <Thinking />}
                   {draft.preview && <PreviewCard preview={draft.preview} active={false} onConfirm={() => undefined} onChange={() => undefined} />}
-                  {placedOrderId(draft.traces) && <OrderLink id={placedOrderId(draft.traces)!} />}
+                  {placedOrderId(draft.traces) && <LiveOrderCard id={placedOrderId(draft.traces)!} />}
                   {draft.error && <ErrorNote>{draft.error} <button className="underline" onClick={() => { const t = draft.user; setDraft(null); void send(t); }}>Retry</button></ErrorNote>}
                 </div>
               </>
@@ -315,10 +368,13 @@ function UserBubble({ text }: { text: string }) {
   );
 }
 
-function AgentText({ text, streaming }: { text: string; streaming?: boolean }) {
+function AgentText({ text, streaming, onSpeak }: { text: string; streaming?: boolean; onSpeak?: () => void }) {
   return (
     <div data-reveal>
-      <div className="mb-1 text-xs font-medium text-brand-deep">Genie</div>
+      <div className="mb-1 flex items-center gap-1 text-xs font-medium text-brand-deep">
+        Genie
+        {onSpeak && <button type="button" onClick={onSpeak} aria-label="Read this reply aloud" className="grid size-7 place-items-center rounded text-muted hover:bg-subtle hover:text-ink"><Volume2 className="size-3.5" /></button>}
+      </div>
       <div className="text-[15px] leading-relaxed text-ink-soft">
         <Markdown text={text} />
         {streaming && <span className="ml-0.5 inline-block h-4 w-px translate-y-0.5 bg-brand" aria-hidden />}
@@ -336,13 +392,31 @@ function Thinking() {
   );
 }
 
-function OrderLink({ id }: { id: string }) {
+/** G3: the order's live status, pushed over SSE straight into the chat. */
+function LiveOrderCard({ id }: { id: string }) {
+  const { order, live } = useLiveOrder(id);
+  const o = order.data;
+  const step = o ? STATUS_FLOW.indexOf(o.status as (typeof STATUS_FLOW)[number]) : -1;
+  const finished = o?.status === 'DELIVERED' || o?.status === 'CANCELLED';
   return (
-    <Link to={`/orders/${id}`} className="card flex items-center gap-3 p-3 transition-shadow hover:shadow-[var(--shadow-lift)]">
-      <Clock className="size-4 text-success" />
-      <span className="flex-1 text-sm text-ink">Track order {id.slice(-8)} live</span>
-      <span className="text-xs font-medium text-brand">Open →</span>
-    </Link>
+    <div className="card space-y-3 p-4" data-reveal>
+      <div className="flex items-center gap-2">
+        <Clock className={`size-4 ${o?.status === 'CANCELLED' ? 'text-danger' : 'text-success'}`} />
+        <span className="flex-1 text-sm font-medium text-ink">{o ? STATUS_LABEL[o.status] : 'Order placed'}</span>
+        {live && !finished && <span className="inline-flex items-center gap-1 text-xs text-success"><Radio className="size-3.5" />Live</span>}
+      </div>
+      {o && o.status !== 'CANCELLED' && (
+        <ol className="flex gap-1" aria-label="Order progress">
+          {STATUS_FLOW.map((st, i) => (
+            <li key={st} title={STATUS_LABEL[st]} className={`h-1.5 flex-1 rounded-full transition-colors duration-500 ${i <= step ? 'bg-success' : 'bg-line'}`} />
+          ))}
+        </ol>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>{o?.restaurant?.name}{o?.estimated_delivery_at && !finished ? ` · arriving around ${time(o.estimated_delivery_at)}` : ''}</span>
+        <Link to={`/orders/${id}`} className="font-medium text-brand hover:underline">Order details →</Link>
+      </div>
+    </div>
   );
 }
 

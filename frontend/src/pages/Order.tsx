@@ -8,6 +8,7 @@ import { qk } from '../lib/queries';
 import type { Order, ReorderResult } from '../lib/types';
 import { allergenLabel, dateTime, DIET_LABEL, inr, STATUS_LABEL, time } from '../lib/format';
 import { OrderTimeline } from '../components/OrderTimeline';
+import { PayAtDoor } from '../components/PayAtDoor';
 import { Badge, Button, ErrorNote, Spinner, VegMark } from '../components/ui';
 import { useRef } from 'react';
 import { CheckCircle2 } from 'lucide-react';
@@ -89,7 +90,7 @@ export function OrderPage() {
               <div className="text-xs text-muted">about {o.eta_minutes} min from placing · estimate, not a guarantee</div>
             </div>
           )}
-          <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
+          <OrderTimeline status={o.status} events={o.events} payment={o.payment} /><PayAtDoor order={o} />
           {(o.status === 'DELIVERED' || o.status === 'CANCELLED') && (
             <div className="border-t border-line pt-4">
               <Button variant="secondary" className="w-full" loading={reorder.isPending} onClick={() => reorder.mutate()}><RotateCcw className="size-4" />Reorder</Button>

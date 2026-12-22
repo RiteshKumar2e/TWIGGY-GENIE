@@ -7,14 +7,15 @@ import { progressTo } from '../animations/gsap/transitions';
 
 /**
  * The payment step shown after "Delivered". Cash on Delivery settles at the door, so it ticks
- * only once the order is delivered; UPI and Card were simulated at checkout, so they are done
- * from the start. Everything here is a demo: no money moves.
+ * once the rider has delivered and the demo QR at the door has paid itself; UPI and Card were
+ * simulated at checkout, so they are done from the start. Everything here is a demo: no money moves.
  */
-function paymentStep(payment: Payment, delivered: boolean, deliveredAt?: string) {
+function paymentStep(payment: Payment, delivered: boolean) {
   if (payment.method === 'cod_demo') {
+    if (payment.status === 'SIMULATED_SUCCESS') return { done: true, label: 'Paid at the door', note: `${inr(payment.amount)} via demo QR · no real money`, at: payment.updated_at };
     return delivered
-      ? { done: true, label: 'Paid in cash on delivery', note: `${inr(payment.amount)} · demo, no real money`, at: deliveredAt }
-      : { done: false, label: 'Pay on delivery', note: `${inr(payment.amount)} in cash when it arrives · demo`, at: undefined };
+      ? { done: false, label: 'Payment due at the door', note: `${inr(payment.amount)} · scan the demo QR to pay the rider`, at: undefined }
+      : { done: false, label: 'Pay on delivery', note: `${inr(payment.amount)} when the rider arrives · demo`, at: undefined };
   }
   const via = payment.method === 'upi_demo' ? 'UPI' : 'card';
   return { done: true, label: `Paid via ${via}`, note: `${inr(payment.amount)} · simulated, no real money`, at: payment.created_at };
@@ -25,10 +26,10 @@ export function OrderTimeline({ status, events, payment }: { status: OrderStatus
   const rail = useRef<HTMLSpanElement>(null);
   const current = STATUS_FLOW.indexOf(status as (typeof STATUS_FLOW)[number]);
   const delivered = status === 'DELIVERED';
-  const pay = payment && status !== 'CANCELLED' ? paymentStep(payment, delivered, at.get('DELIVERED')) : null;
-  // One extra row after "Delivered" when there is a payment step; the rail reaches it once delivered.
+  const pay = payment && status !== 'CANCELLED' ? paymentStep(payment, delivered) : null;
+  // One extra row after "Delivered" when there is a payment step; the rail reaches it once delivered and paid.
   const lastIndex = STATUS_FLOW.length - 1 + (pay ? 1 : 0);
-  const reached = Math.max(0, current) + (pay && delivered ? 1 : 0);
+  const reached = Math.max(0, current) + (pay?.done && delivered ? 1 : 0);
   // The progress rail grows to the current step whenever a live status event arrives.
   useGSAP(() => progressTo(rail.current, reached / lastIndex), { dependencies: [reached, lastIndex] });
 

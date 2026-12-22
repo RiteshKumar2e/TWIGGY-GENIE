@@ -6,6 +6,7 @@ import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Tracking } from '../lib/types';
 import { STATUS_LABEL, time } from '../lib/format';
 import { OrderTimeline } from '../components/OrderTimeline';
+import { PayAtDoor } from '../components/PayAtDoor';
 import { RideProgress } from '../components/RideProgress';
 import { ErrorNote, Spinner } from '../components/ui';
 
@@ -135,7 +136,7 @@ export function TrackOrderPage() {
             </dl>
           </div>
           <div className="card p-4">
-            <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
+            <OrderTimeline status={o.status} events={o.events} payment={o.payment} /><PayAtDoor order={o} />
           </div>
         </aside>
       </div>

@@ -7,6 +7,7 @@ import { dateTime, inr, STATUS_LABEL, time } from '../lib/format';
 import { ADDRESS_LABEL, METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE, paymentResultMessage } from '../lib/payments';
 import type { PaymentMethod } from '../lib/types';
 import { OrderTimeline } from '../components/OrderTimeline';
+import { PayAtDoor } from '../components/PayAtDoor';
 import { Badge, Button, ErrorNote, Spinner, VegMark } from '../components/ui';
 import { useGSAP } from '../animations/gsap/presets';
 import { successTimeline } from '../animations/gsap/transitions';
@@ -86,7 +87,7 @@ export function OrderConfirmedPage() {
                 </div>
               </div>
             )}
-            <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
+            <OrderTimeline status={o.status} events={o.events} payment={o.payment} /><PayAtDoor order={o} />
           </div>
 
           {showMap && (

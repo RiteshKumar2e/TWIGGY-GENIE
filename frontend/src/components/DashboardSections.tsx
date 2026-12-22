@@ -340,7 +340,7 @@ const CITY_CENTRE: Record<string, { lat: number; lng: number }> = {
 const LocationMap = lazy(() => import('./DeliveryMap').then((m) => ({ default: m.LocationMap })));
 
 /** Before an order exists: show where it will be delivered, so the rider map has a home pin later. */
-function IdleMap() {
+export function IdleMap() {
   const profile = useProfile();
   const p = profile.data;
   if (!p) return null;

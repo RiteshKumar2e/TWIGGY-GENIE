@@ -20,6 +20,7 @@ const ROUTES: [RegExp, Meta][] = [
   [/^\/checkout$/, { title: 'Checkout', noindex: true }],
   [/^\/orders\/[^/]+$/, { title: 'Order status', noindex: true }],
   [/^\/orders\/[^/]+\/track$/, { title: 'Track your order', noindex: true }],
+  [/^\/track$/, { title: 'Track order', noindex: true }],
   [/^\/orders$/, { title: 'Your orders', noindex: true }],
   [/^\/profile$/, { title: 'Account', noindex: true }],
   [/^\/dashboard$/, { title: 'Dashboard', noindex: true }],

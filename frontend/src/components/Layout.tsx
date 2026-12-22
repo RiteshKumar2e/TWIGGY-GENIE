@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Compass,
   LayoutDashboard,
+  Map as MapIcon,
   MapPin,
   MessagesSquare,
   Receipt,
@@ -27,6 +28,9 @@ function customerBreadcrumbs(pathname: string): Crumb[] {
   if (/^\/restaurants\/[^/]+$/.test(pathname))
     return [root, { label: 'Discover restaurants', to: '/restaurants' }, { label: 'Menu' }];
   if (pathname.startsWith('/restaurants')) return [root, { label: 'Discover restaurants' }];
+  if (/^\/orders\/[^/]+\/track$/.test(pathname))
+    return [root, { label: 'Track order', to: '/track' }, { label: 'Live map' }];
+  if (pathname === '/track') return [root, { label: 'Track order' }];
   if (pathname.startsWith('/dashboard/orders/') || pathname.startsWith('/orders/'))
     return [root, { label: 'My orders', to: '/orders' }, { label: 'Order details' }];
   if (pathname.startsWith('/orders') || pathname.startsWith('/dashboard/orders'))
@@ -119,6 +123,7 @@ export function Layout() {
       label: 'Orders',
       items: [
         { to: '/orders', label: 'My orders', icon: Receipt },
+        { to: '/track', label: 'Track order', icon: MapIcon },
         { to: '/cart', label: 'My cart', icon: ShoppingBag, badge: count > 0 ? count : undefined },
       ],
     },

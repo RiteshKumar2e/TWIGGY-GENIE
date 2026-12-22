@@ -401,3 +401,23 @@ export const deliveryTracking = sqliteTable('delivery_tracking', {
   createdAt: integer('created_at').notNull().default(now),
   updatedAt: integer('updated_at').notNull().default(now),
 });
+
+/**
+ * Safety refusals (allergen, diet, budget, confirmation, high-value...) from every channel, for the
+ * admin guardrail monitor. One row per refused call; written by services/guardrailLog.service.ts.
+ */
+export const guardrailEvents = sqliteTable(
+  'guardrail_events',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+    code: text('code').notNull(),
+    /** genie = Genie chat, mcp = an external MCP client, web = the website's REST calls. */
+    channel: text('channel', { enum: ['genie', 'mcp', 'web'] }).notNull(),
+    tool: text('tool'),
+    message: text('message').notNull(),
+    detailsJson: text('details_json'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [index('guardrail_events_created_idx').on(t.createdAt), index('guardrail_events_code_idx').on(t.code, t.createdAt)],
+);

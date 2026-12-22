@@ -15,6 +15,7 @@ import { parse } from '../middleware/validate.js';
 import { hashPassword } from '../auth/password.js';
 import { canTransition } from '../services/order.service.js';
 import { login, logout } from '../services/user.service.js';
+import { flaggedDescriptions, guardrailMonitor, liveDeliveries, reviewDescription } from '../services/adminMonitor.service.js';
 
 const LoginBody = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -178,6 +179,28 @@ export function adminRouter(): Router {
     const row = await db.select({ id: schema.users.id, email: schema.users.email, role: schema.users.role })
       .from(schema.users).where(eq(schema.users.id, currentUser(_req).id)).get();
     res.json({ admin: row });
+  });
+
+  r.get('/deliveries/live', async (_req, res) => {
+    res.json(await liveDeliveries());
+  });
+
+  r.get('/guardrails', async (req, res) => {
+    const q = parse(z.object({
+      days: z.coerce.number().int().min(1).max(90).default(14),
+      code: z.string().trim().max(60).optional(),
+      channel: z.enum(['genie', 'mcp', 'web']).optional(),
+    }), req.query);
+    res.json(await guardrailMonitor(q));
+  });
+
+  r.get('/restaurants/flagged', async (_req, res) => {
+    res.json(await flaggedDescriptions());
+  });
+
+  r.post('/restaurants/:id/description-review', async (req, res) => {
+    const b = parse(z.object({ note: z.string().max(300).optional() }), req.body ?? {});
+    res.json(await reviewDescription(currentUser(req).id, String(req.params.id), b.note));
   });
 
   r.get('/dashboard/overview', async (_req, res) => {

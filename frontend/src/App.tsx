@@ -36,6 +36,7 @@ import {
   AdminActivity,
   AdminSettings,
 } from './pages/Admin';
+import { AdminFlaggedDescriptions, AdminGuardrails, AdminLiveDeliveries } from './pages/AdminMonitor';
 import { PrivacyPage, TermsPage } from './pages/Legal';
 import { RouteMeta } from './components/RouteMeta';
 import { Button } from './components/ui';
@@ -142,6 +143,9 @@ export function App() {
           <Route path="analytics" element={<AdminAnalytics />} />
           <Route path="evaluations" element={<AdminEvaluations />} />
           <Route path="activity" element={<AdminActivity />} />
+          <Route path="live" element={<AdminLiveDeliveries />} />
+          <Route path="guardrails" element={<AdminGuardrails />} />
+          <Route path="flagged" element={<AdminFlaggedDescriptions />} />
           <Route path="settings" element={<AdminSettings />} />
         </Route>
         <Route path="*" element={<NotFound />} />

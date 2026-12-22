@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { isAppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { recordGuardrail } from '../services/guardrailLog.service.js';
 import { TOOLS, type ToolDef } from './tools.js';
 
 export const SERVER_INFO = { name: 'twiggy-mcp', version: '1.0.0' } as const;
@@ -51,6 +52,7 @@ async function execute(def: ToolDef, args: unknown, authInfo: AuthInfo | undefin
   } catch (e) {
     if (isAppError(e)) {
       logger.info('mcp.tool', { tool: def.name, user: userId, ok: false, code: e.code, ms: Date.now() - started });
+      await recordGuardrail({ userId, code: e.code, channel: authInfo?.extra?.client === 'genie' ? 'genie' : 'mcp', tool: def.name, message: e.message, details: e.details });
       return fail(e.code, e.message, e.details);
     }
     logger.error('mcp.tool_crash', { tool: def.name, user: userId, error: e instanceof Error ? e.message : String(e), ms: Date.now() - started });

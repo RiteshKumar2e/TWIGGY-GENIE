@@ -56,7 +56,7 @@ const mcpUrl = () =>
 async function connectMcp(accessToken: string): Promise<Client> {
   const client = new Client({ name: 'genie', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(mcpUrl()), {
-    requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
+    requestInit: { headers: { Authorization: `Bearer ${accessToken}`, 'X-Twiggy-Client': 'genie' } },
   });
   await client.connect(transport);
   return client;

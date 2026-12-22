@@ -38,7 +38,7 @@ function patchStyle(style: StyleSpecification): StyleSpecification {
   return style;
 }
 let stylePromise: Promise<StyleSpecification | string> | null = null;
-function loadStyle(): Promise<StyleSpecification | string> {
+export function loadStyle(): Promise<StyleSpecification | string> {
   stylePromise ??= fetch(STYLE_URL)
     .then((r) => (r.ok ? (r.json() as Promise<StyleSpecification>) : Promise.reject(new Error(String(r.status)))))
     .then(patchStyle)

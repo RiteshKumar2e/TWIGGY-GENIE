@@ -43,6 +43,13 @@
       "when": 1797936305321,
       "tag": "0005_delivery_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797956558198,
+      "tag": "0006_guardrail_events",
+      "breakpoints": true
     }
   ]
 }

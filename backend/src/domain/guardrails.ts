@@ -178,3 +178,21 @@ function stripControlChars(s: string): string {
   }
   return out;
 }
+
+export interface InjectionReport {
+  flagged: boolean;
+  /** Sentences the filter removed, each with the pattern(s) that matched. */
+  removed: Array<{ sentence: string; patterns: string[] }>;
+  /** What the model is shown (same as sanitizeUntrustedText). */
+  shown_to_model: string;
+}
+
+/** Same filter as sanitizeUntrustedText, explained sentence by sentence for the admin review page. */
+export function injectionReport(raw: string | null | undefined): InjectionReport {
+  if (!raw) return { flagged: false, removed: [], shown_to_model: '' };
+  const sentences = stripControlChars(raw).slice(0, 2000).split(/(?<=[.!?])\s+/);
+  const removed = sentences
+    .map((sentence) => ({ sentence, patterns: INJECTION_PATTERNS.filter((p) => p.test(sentence)).map((p) => p.source) }))
+    .filter((x) => x.patterns.length > 0);
+  return { flagged: removed.length > 0, removed, shown_to_model: sanitizeUntrustedText(raw).text };
+}

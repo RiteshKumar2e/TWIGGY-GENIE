@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Request, Response, NextFunction, ErrorRequestHandler } from 'express';
 import { isAppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { recordGuardrail } from '../services/guardrailLog.service.js';
 
 export function requestId(req: Request, res: Response, next: NextFunction) {
   const incoming = req.headers['x-request-id'];
@@ -20,8 +21,12 @@ export function notFound(req: Request, res: Response) {
 }
 
 /** Last-resort handler: structured errors out, stack traces only in logs. */
-export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = async (err, req, res, _next) => {
   if (isAppError(err)) {
+    // Customer refusals from the website feed the admin guardrail monitor (admin actions do not).
+    if (req.user && !req.originalUrl.startsWith('/api/admin')) {
+      await recordGuardrail({ userId: req.user.id, code: err.code, channel: 'web', tool: `${req.method} ${(req.baseUrl ?? '') + (req.route?.path ?? req.path)}`, message: err.message, details: err.details });
+    }
     res.status(err.status).json({
       error: { code: err.code, message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) },
       request_id: req.requestId,

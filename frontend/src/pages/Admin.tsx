@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   BarChart3,
+  Bike,
+  FileWarning,
   ClipboardCheck,
   LayoutDashboard,
   Package,
@@ -11,6 +13,7 @@ import {
   Receipt,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Store,
   Tags,
@@ -276,6 +279,14 @@ const ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
+    label: 'Monitoring',
+    items: [
+      { to: '/admin/live', label: 'Live deliveries', icon: Bike },
+      { to: '/admin/guardrails', label: 'Guardrails', icon: ShieldAlert },
+      { to: '/admin/flagged', label: 'Flagged descriptions', icon: FileWarning },
+    ],
+  },
+  {
     label: 'Insights',
     items: [
       { to: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
@@ -303,6 +314,9 @@ function adminBreadcrumbs(pathname: string): Crumb[] {
     '/admin/analytics': 'Analytics',
     '/admin/evaluations': 'Evaluations',
     '/admin/activity': 'Activity Logs',
+    '/admin/live': 'Live deliveries',
+    '/admin/guardrails': 'Guardrails',
+    '/admin/flagged': 'Flagged descriptions',
     '/admin/settings': 'Settings',
   };
   const label = map[pathname];
@@ -380,7 +394,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="card p-4 sm:p-5">
       <div className="text-xs font-medium text-muted">{label}</div>
@@ -390,7 +404,7 @@ function StatCard({ label, value, hint }: { label: string; value: string; hint?:
   );
 }
 
-function BarSeriesCard({ title, subtitle, items, formatValue, emptyText }: { title: string; subtitle?: string; items: Array<{ label: string; value: number; title: string }>; formatValue: (v: number) => string; emptyText: string }) {
+export function BarSeriesCard({ title, subtitle, items, formatValue, emptyText }: { title: string; subtitle?: string; items: Array<{ label: string; value: number; title: string }>; formatValue: (v: number) => string; emptyText: string }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   const peak = items.length ? Math.max(...items.map((i) => i.value)) : 0;
   const chartHeight = 160;

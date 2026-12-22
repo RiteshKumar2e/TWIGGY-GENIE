@@ -41,7 +41,9 @@ async function mcpAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const token = match[1].trim();
     const user = await authenticate(token);
-    req.auth = { token, clientId: user.id, scopes: ['twiggy:order'], extra: { userId: user.id, kind: user.kind } };
+    // X-Twiggy-Client only labels the admin guardrail monitor (Genie vs. other MCP clients); it grants nothing.
+    const client = req.get('x-twiggy-client') === 'genie' ? 'genie' : 'mcp';
+    req.auth = { token, clientId: user.id, scopes: ['twiggy:order'], extra: { userId: user.id, kind: user.kind, client } };
     next();
   } catch (e) {
     const msg = isAppError(e) ? e.message : 'Invalid token.';

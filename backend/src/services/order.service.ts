@@ -97,6 +97,15 @@ export async function previewOrder(userId: string) {
   };
 }
 
+/**
+ * high_value_ack_at holds the second-approval state of a high-value confirmation:
+ *   null      → never asked;
+ *   negative  → place_order refused it once and asked for the second yes (value = -time of refusal);
+ *   positive  → second approval given (value = time of approval).
+ * Kept in this existing column so the rule needs no extra table or migration.
+ */
+const isAcknowledged = (ackAt: number | null) => ackAt !== null && ackAt > 0;
+
 /** Record a second, explicit high-value approval in the database, never in tool arguments. */
 export async function acknowledgeHighValueOrder(userId: string, confirmationId: string): Promise<void> {
   await db.transaction(async (tx) => {
@@ -106,14 +115,14 @@ export async function acknowledgeHighValueOrder(userId: string, confirmationId: 
     if (!conf.highValue) throw new AppError('VALIDATION_ERROR', 'This order does not require high-value confirmation.');
     if (conf.consumedAt !== null) throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used.');
     if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
-    if (conf.highValueAckAt !== null) return;
+    if (isAcknowledged(conf.highValueAckAt)) return;
 
     const updated = await tx.update(schema.orderConfirmations)
       .set({ highValueAckAt: Date.now() })
       .where(and(
         eq(schema.orderConfirmations.id, confirmationId),
         eq(schema.orderConfirmations.userId, userId),
-        isNull(schema.orderConfirmations.highValueAckAt),
+        sql`(${schema.orderConfirmations.highValueAckAt} IS NULL OR ${schema.orderConfirmations.highValueAckAt} < 0)`,
         isNull(schema.orderConfirmations.consumedAt),
         gt(schema.orderConfirmations.expiresAt, Date.now()),
       ));
@@ -136,14 +145,18 @@ export async function placeOrder(userId: string, input: { confirmationId: string
     throw new AppError('CONFIRMATION_USED', 'This confirmation has already been used. No new order was created.', { order_id: conf.orderId });
   }
   if (conf.expiresAt <= Date.now()) throw new AppError('CONFIRMATION_EXPIRED', 'Confirmation has expired. Call preview_order again.');
-  if (conf.highValue && conf.highValueAckAt === null) {
+  if (conf.highValue && !isAcknowledged(conf.highValueAckAt)) {
     // MCP clients own the conversation with the user. The flag counts only after this confirmation
-    // was refused once (recorded in high_value_prompts), so the client must have asked again.
-    const prompted = await db.select().from(schema.highValuePrompts).where(eq(schema.highValuePrompts.confirmationId, conf.id)).get();
+    // was refused once (a negative high_value_ack_at), so the client must have asked again.
+    const prompted = conf.highValueAckAt !== null && conf.highValueAckAt < 0;
     if (input.highValueConfirmed && prompted) {
       await acknowledgeHighValueOrder(userId, conf.id);
     } else {
-      await db.insert(schema.highValuePrompts).values({ confirmationId: conf.id }).onConflictDoNothing();
+      if (!prompted) {
+        await db.update(schema.orderConfirmations)
+          .set({ highValueAckAt: -Date.now() })
+          .where(and(eq(schema.orderConfirmations.id, conf.id), isNull(schema.orderConfirmations.highValueAckAt)));
+      }
       throw new AppError(
         'HIGH_VALUE_CONFIRMATION_REQUIRED',
         `This order is ₹${conf.total}, above ₹${env.HIGH_VALUE_THRESHOLD_INR}. Tell the user the total and ask them to confirm it once more; after that second yes, call place_order again with high_value_confirmed: true.`,
@@ -175,7 +188,7 @@ export async function placeOrder(userId: string, input: { confirmationId: string
           eq(schema.orderConfirmations.userId, userId),
           isNull(schema.orderConfirmations.consumedAt),
           gt(schema.orderConfirmations.expiresAt, now),
-          conf.highValue ? sql`${schema.orderConfirmations.highValueAckAt} IS NOT NULL` : undefined,
+          conf.highValue ? sql`${schema.orderConfirmations.highValueAckAt} > 0` : undefined,
         ),
       );
     if (consumed.rowsAffected !== 1) {

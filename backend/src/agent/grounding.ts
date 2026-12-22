@@ -76,6 +76,15 @@ export function replyFromSearch(data: Record<string, unknown> | null): string {
       if (typeof d.name === 'string' && typeof d.price === 'number' && !lines.includes(line)) lines.push(line);
     }
   }
+  const hidden = Number(data?.hidden_for_safety ?? 0);
+  if (!lines.length && hidden > 0) {
+    const codes = Array.isArray(data?.hidden_reason_codes) ? (data!.hidden_reason_codes as string[]) : [];
+    const why = [
+      codes.includes('DIET_VIOLATION') ? "they don't fit your diet" : null,
+      codes.some((c) => c.startsWith('ALLERGEN')) ? 'they contain, or may contain, something you are allergic to' : null,
+    ].filter(Boolean).join(', and ');
+    return `Twiggy does have ${hidden === 1 ? 'a matching dish' : 'matching dishes'}, but I've hidden ${hidden === 1 ? 'it' : 'them'} because ${why || 'of your dietary settings'}. Want me to look for a safe alternative?`;
+  }
   if (!lines.length) {
     return "I couldn't confirm those dishes or prices on Twiggy, so I won't quote them. Tell me what you'd like (for example \"spicy paneer under 300\") and I'll search the live menu.";
   }

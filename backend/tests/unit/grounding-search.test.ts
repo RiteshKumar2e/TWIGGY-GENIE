@@ -58,3 +58,11 @@ describe('dish-name grounding', () => {
     expect(ungroundedNames('1. **Veg Chinese Platter** is great tonight', sources)).toEqual(['Veg Chinese Platter']);
   });
 });
+
+describe('fallback reply for hidden dishes', () => {
+  it('says a dish is hidden for the diet, not that it is unavailable', () => {
+    const reply = replyFromSearch({ results: [], hidden_for_safety: 3, hidden_reason_codes: ['DIET_VIOLATION'] });
+    expect(reply).toContain("don't fit your diet");
+    expect(reply).not.toMatch(/couldn't confirm|not available/);
+  });
+});

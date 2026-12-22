@@ -37,7 +37,7 @@ function riderEl(): HTMLElement {
   const el = document.createElement('div');
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', 'Simulated delivery rider');
-  el.className = 'rider-marker relative grid size-12 place-items-center rounded-full shadow-lg';
+  el.className = 'rider-marker grid size-12 place-items-center rounded-full shadow-lg';
   el.style.cssText = `background:#fff;border:3px solid ${FOREST};color:${FOREST}`;
   el.innerHTML = `<span class="rider-pulse" aria-hidden="true"></span>${ICON.rider}`;
   return el;

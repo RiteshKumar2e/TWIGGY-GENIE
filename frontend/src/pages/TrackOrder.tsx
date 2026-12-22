@@ -78,8 +78,14 @@ export function TrackOrderPage() {
           ) : showMap && t ? (
             <>
               <Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense>
-              <div className="pointer-events-none absolute bottom-3 left-3 rounded-md bg-surface/90 px-2.5 py-1 text-xs text-ink-soft shadow">
-                Simulated rider · not live GPS
+              <div className="pointer-events-none absolute top-3 left-3 max-w-[75%] rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow">
+                {t.state === 'awaiting_dispatch'
+                  ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
+                  : t.state === 'in_transit' || t.state === 'arriving'
+                    ? `Rider on the way${t.remaining_distance_km != null ? ` · ${t.remaining_distance_km.toFixed(1)} km left` : ''} · simulated, not GPS`
+                    : t.state === 'delivered'
+                      ? 'Delivered · this is the route your order took (simulated)'
+                      : 'Simulated rider · not live GPS'}
               </div>
             </>
           ) : (

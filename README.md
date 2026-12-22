@@ -278,7 +278,7 @@ curl -X POST http://localhost:8787/mcp \
 | **Confirmation & replay protection** | 256-bit random `confirmation_id`, SHA-256 snapshot hash, `cart_version` match, TTL expiry, atomic consumption, and `orders_confirmation_uq` unique DB constraint. |
 | **Prompt-injection defense** | Restaurant descriptions are isolated as `untrusted_description`, scanned and flagged (`description_flagged`), and never executed as instructions. 8 injected descriptions in the dataset are actively tested. |
 | **Availability checks** | `is_open` is always enforced, and so are IST `open_hours` (overnight windows such as `18:00-02:00` included). There is no switch to turn the hours check off. |
-| **Grounded replies** | Genie's first model step must call a tool (small talk excepted). After the reply, every ₹ amount in it is checked in code against the tool results of the conversation, the user's own words and the trusted prompt. A reply with an amount nothing supports is replaced with one built from the real search results, and the event is logged as `genie.ungrounded_reply`. |
+| **Grounded replies** | Plain greetings get a fixed reply with no model call. After every model reply, code checks two things against the conversation's tool results, the user's own words and the trusted prompt: each ₹ amount (small multiples of a known price allowed), and each dish named in bold on a list line. Before any search has run, a reply may not list dishes at all. A reply that fails is replaced with one built from the real search results (or from the preview, when one is on screen) and logged as `genie.ungrounded_reply`. A reply cut off by a provider error is never saved. Genie does not force `tool_choice: required`, because Groq's `gpt-oss` ignores it and the AI SDK then fails the whole turn. |
 | **High-value confirmation over MCP** | Above ₹2,000, `place_order` refuses the first call with `HIGH_VALUE_CONFIRMATION_REQUIRED` and records the refusal. `high_value_confirmed: true` is only accepted after that refusal, so a client cannot skip the second question by sending the flag up front. |
 | **Input & transport hardening** | Zod validation on all routes/tools, `helmet`, explicit CORS allowlist, per-route rate limiting (`express-rate-limit`), HTTPS redirect in production, and `bcryptjs` hashing with dummy-hash timing protection on login. |
 
@@ -474,7 +474,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `ADMIN_BOOTSTRAP_EMAIL` | Email used by `npm run admin:bootstrap`. | Bootstrap only |
 | `ADMIN_BOOTSTRAP_PASSWORD` | Password (≥ 12 chars) used by `npm run admin:bootstrap`. | Bootstrap only |
 | `LLM_PROVIDER` | `groq` (default) or `google`. | No |
-| `LLM_MODEL` | Optional override (defaults: `openai/gpt-oss-120b` for Groq, `gemini-2.5-flash` for Google). | No |
+| `LLM_MODEL` | Optional override (defaults: `openai/gpt-oss-120b` for Groq, `gemini-3.5-flash-lite` for Google; Google has withdrawn `gemini-2.5-flash` for new keys). | No |
 | `GROQ_API_KEY` | API key for Groq LLM provider. If `LLM_PROVIDER=google`, setting it also enables Groq as the fallback. | For Genie (Groq) |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | API key for Google Generative AI provider. If `LLM_PROVIDER=groq`, setting it also enables Gemini as the fallback when Groq is rate-limited. | For Genie (Google) |
 | `AGENT_MAX_STEPS` | Max tool-calling steps per Genie turn (default `12`). | No |

@@ -1,7 +1,6 @@
 import { Link, Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowRight,
   Compass,
   MapPin,
   MessagesSquare,
@@ -14,11 +13,9 @@ import { api, errorMessage } from '../lib/api';
 import { qk, useCart, useProfile } from '../lib/queries';
 import type { Insights, OrderSummary } from '../lib/types';
 import { PageHeader } from '../components/DashboardShell';
-import { Badge, Button, ErrorNote, Spinner } from '../components/ui';
-import { allergenLabel, dateTime, DIET_LABEL, inr, STATUS_LABEL } from '../lib/format';
-
-const statusTone = (status: string): 'success' | 'danger' | 'warning' =>
-  status === 'DELIVERED' ? 'success' : status === 'CANCELLED' ? 'danger' : 'warning';
+import { Button, ErrorNote, Spinner } from '../components/ui';
+import { allergenLabel, DIET_LABEL, inr, STATUS_LABEL } from '../lib/format';
+import { ActiveOrder, Discovery, GenieActivity, GenieLauncher, LiveCartPreview, RecentOrders } from '../components/DashboardSections';
 
 export function DashboardPage() {
   const profile = useProfile();
@@ -73,7 +70,7 @@ export function DashboardPage() {
 
       {/* Key Metrics Strip */}
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="card p-4 sm:p-5">
+        <Link to="/orders" className="card block p-4 transition-colors hover:border-sage sm:p-5">
           <div className="flex items-center justify-between text-xs font-medium text-muted">
             <span>Orders placed</span>
             <Receipt className="size-4 text-brand" strokeWidth={1.75} aria-hidden="true" />
@@ -82,9 +79,13 @@ export function DashboardPage() {
             {insights.data?.order_count ?? allOrders.length}
           </div>
           <p className="mt-1 text-xs text-muted">
-            {active ? '1 active order in progress' : 'No active order right now'}
+            {active
+              ? `${STATUS_LABEL[active.status]} · ${active.restaurant.name}`
+              : insights.data?.average_order_value != null
+                ? `Average order ${inr(Math.round(insights.data.average_order_value))}`
+                : 'No active order right now'}
           </p>
-        </div>
+        </Link>
 
         <Link to="/cart" className="card block p-4 transition-colors hover:border-sage sm:p-5">
           <div className="flex items-center justify-between text-xs font-medium text-muted">
@@ -95,7 +96,7 @@ export function DashboardPage() {
             {cartCount} {cartCount === 1 ? 'item' : 'items'}
           </div>
           <p className="mt-1 text-xs text-muted tabular-nums">
-            {cartCount > 0 ? `Total ${inr(cart.data?.total ?? 0)}` : 'Your cart is empty'}
+            {cart.isLoading ? 'Loading…' : cartCount > 0 ? `${inr(cart.data?.total ?? 0)} · ${cart.data?.restaurant?.name ?? ''}` : 'Your cart is empty'}
           </p>
         </Link>
 
@@ -134,158 +135,22 @@ export function DashboardPage() {
         </Link>
       </div>
 
+      <GenieLauncher profile={p} hasOrders={allOrders.length > 0} />
+
       {/* Main Content Grid */}
       <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
         {/* Left Column — Active Order & Recent Orders */}
         <div className="space-y-6">
-          <section className="card p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-ink">Active order</h2>
-              {active && (
-                <Link
-                  to={`/orders/${active.order_id}`}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:text-brand-deep"
-                >
-                  Live tracking
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-              )}
-            </div>
-
-            {active ? (
-              <Link
-                to={`/orders/${active.order_id}`}
-                className="block rounded-[6px] border border-line bg-bg p-4 transition-colors hover:border-sage"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-semibold text-ink">{active.restaurant.name}</div>
-                    <div className="mt-1 text-xs text-muted">
-                      Placed {dateTime(active.placed_at)} ·{' '}
-                      <span className="font-mono">{active.order_id.slice(-8)}</span>
-                    </div>
-                  </div>
-                  <Badge tone="warning">{STATUS_LABEL[active.status]}</Badge>
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-sm">
-                  <span className="font-medium tabular-nums text-ink">{inr(active.total)}</span>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-brand">
-                    View details
-                    <ArrowRight className="size-3.5" aria-hidden="true" />
-                  </span>
-                </div>
-              </Link>
-            ) : (
-              <div className="rounded-[6px] border border-dashed border-line bg-bg/60 px-4 py-8 text-center">
-                <p className="text-sm font-medium text-ink">No active order right now</p>
-                <p className="mt-1 text-xs text-muted">
-                  Browse local menus or ask Genie for dishes matching your preferences.
-                </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <Link to="/restaurants">
-                    <Button size="sm" variant="secondary" className="rounded-[6px]">
-                      Explore restaurants
-                    </Button>
-                  </Link>
-                  <Link to="/genie">
-                    <Button size="sm" className="rounded-[6px]">
-                      Start Genie chat
-                    </Button>
-                  </Link>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="card overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <h2 className="text-base font-semibold text-ink">Recent orders</h2>
-              <Link
-                to="/orders"
-                className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:text-brand-deep"
-              >
-                View all
-                <ArrowRight className="size-3.5" aria-hidden="true" />
-              </Link>
-            </div>
-
-            {allOrders.length > 0 ? (
-              <>
-                {/* Mobile card list */}
-                <div className="divide-y divide-line sm:hidden">
-                  {allOrders.slice(0, 6).map((o) => (
-                    <Link
-                      key={o.order_id}
-                      to={`/orders/${o.order_id}`}
-                      className="block px-5 py-4 transition-colors hover:bg-bg/70"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-ink">{o.restaurant.name}</div>
-                          <div className="mt-0.5 text-xs text-muted">{dateTime(o.placed_at)}</div>
-                        </div>
-                        <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
-                      </div>
-                      <div className="mt-2 flex items-center justify-between">
-                        <span className="font-mono text-xs text-muted">{o.order_id.slice(-8)}</span>
-                        <span className="text-sm font-medium tabular-nums text-ink">{inr(o.total)}</span>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-                {/* Desktop table */}
-                <div className="hidden overflow-x-auto sm:block">
-                  <table className="w-full min-w-[580px] text-left text-sm">
-                    <thead className="border-b border-line bg-bg text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
-                      <tr>
-                        <th className="px-5 py-2.5">Order ID</th>
-                        <th className="px-4 py-2.5">Restaurant</th>
-                        <th className="px-4 py-2.5">Date</th>
-                        <th className="px-4 py-2.5 text-right">Total</th>
-                        <th className="px-4 py-2.5">Status</th>
-                        <th className="px-5 py-2.5 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {allOrders.slice(0, 6).map((o) => (
-                        <tr key={o.order_id} className="transition-colors hover:bg-bg/70">
-                          <td className="px-5 py-3 font-mono text-xs text-muted">
-                            {o.order_id.slice(-8)}
-                          </td>
-                          <td className="px-4 py-3 font-medium text-ink">{o.restaurant.name}</td>
-                          <td className="px-4 py-3 text-xs text-muted">{dateTime(o.placed_at)}</td>
-                          <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">
-                            {inr(o.total)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status]}</Badge>
-                          </td>
-                          <td className="px-5 py-3 text-right">
-                            <Link
-                              to={`/orders/${o.order_id}`}
-                              className="text-xs font-medium text-brand hover:text-brand-deep hover:underline"
-                            >
-                              View details
-                            </Link>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            ) : (
-              <div className="px-5 py-10 text-center text-sm text-muted">
-                You have not placed any orders yet.
-              </div>
-            )}
-          </section>
+          <ActiveOrder orderId={active?.order_id} />
+          <RecentOrders orders={allOrders} />
         </div>
 
         {/* Right Column — Preferences, Address, Favourites */}
         <div className="space-y-6">
+          <LiveCartPreview />
+          <GenieActivity />
           <section className="card p-5">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-1 flex items-center justify-between">
               <h2 className="text-base font-semibold text-ink">Food preferences</h2>
               <Link
                 to="/dashboard/preferences"
@@ -294,6 +159,9 @@ export function DashboardPage() {
                 Edit
               </Link>
             </div>
+            <p className="mb-3 text-xs text-muted">
+              Genie uses your food preferences to help filter recommendations and validate your orders.
+            </p>
             <dl className="divide-y divide-line text-sm">
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="text-muted">Diet</dt>
@@ -304,6 +172,10 @@ export function DashboardPage() {
                 <dd className="font-medium tabular-nums text-ink">
                   {p.budget ? inr(p.budget) : 'No limit'}
                 </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-muted">City</dt>
+                <dd className="font-medium text-ink">{p.city ?? 'Not set'}</dd>
               </div>
               <div className="py-2.5">
                 <dt className="mb-1.5 text-muted">Excluded allergens</dt>
@@ -370,6 +242,8 @@ export function DashboardPage() {
           )}
         </div>
       </div>
+
+      <Discovery profile={p} favouriteCuisines={insights.data?.favourite_cuisines.map((c) => c.cuisine) ?? []} />
     </div>
   );
 }

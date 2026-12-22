@@ -389,6 +389,12 @@ function LiveOrderBody({ id }: { id: string }) {
             </span>
             <Link to={`/orders/${o.order_id}/track`} className="font-medium text-brand hover:underline">Full screen →</Link>
           </div>
+          {t.notice && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-warning-soft px-3 py-2 text-xs text-ink-soft">
+              <span>{t.notice}</span>
+              {t.needs_location && !final && <Link to="/profile" className="font-medium text-brand hover:underline">Save location</Link>}
+            </div>
+          )}
         </div>
       ) : t.notice ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-dashed border-line bg-bg/60 px-3 py-2 text-xs text-muted">

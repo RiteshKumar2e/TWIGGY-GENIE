@@ -13,7 +13,7 @@ import { db, schema } from '../db/client.js';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { haversineKm, validCoord } from '../domain/eta.js';
+import { CITY_REFERENCE_POINTS, haversineKm, validCoord } from '../domain/eta.js';
 import { cumulativeKm, legProgress, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
 import type { OrderStatus } from '../db/schema.js';
 import { getOrderForUser } from './order.service.js';
@@ -50,6 +50,8 @@ export interface TrackingInputs {
   restaurant: { name: string; lat: number; lng: number } | null;
   destination: { lat: number; lng: number } | null;
   destProblem: string | null;
+  /** Shown alongside a working map, e.g. when the drop point is only the city centre. */
+  destNote?: string | null;
   needsLocation: boolean;
   route: LngLat[] | null;
   routeKm: number | null;
@@ -69,7 +71,7 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     restaurant: i.restaurant,
     destination: i.destination,
     route: i.route && i.routeKm ? { source: 'osrm', distance_km: round(i.routeKm), coordinates: i.route } : null,
-    notice: i.destProblem ?? i.routeProblem,
+    notice: i.destProblem ?? i.routeProblem ?? i.destNote ?? null,
     needs_location: i.needsLocation,
     rider: null,
     remaining_distance_km: null,
@@ -195,12 +197,19 @@ export async function fetchRoadRoute(from: { lat: number; lng: number }, to: { l
   }
 }
 
-function destinationFor(profile: { deliveryLat: number | null; deliveryLng: number | null } | undefined, restaurant: { lat: number; lng: number } | null) {
-  if (!profile || !validCoord(profile.deliveryLat, profile.deliveryLng)) return { source: 'missing_coordinates' as const, lat: null, lng: null };
+function destinationFor(profile: { deliveryLat: number | null; deliveryLng: number | null } | undefined, restaurant: { lat: number; lng: number } | null, city: string | null) {
+  if (!profile || !validCoord(profile.deliveryLat, profile.deliveryLng)) {
+    // No saved pin: fall back to the delivery city's centre, labelled as approximate, so the map still works.
+    const centre = city ? CITY_REFERENCE_POINTS[city.toLowerCase()] : undefined;
+    if (centre && (!restaurant || haversineKm(restaurant, centre) <= env.TRACKING_MAX_ROUTE_KM)) return { source: 'city_centre' as const, ...centre };
+    return { source: 'missing_coordinates' as const, lat: null, lng: null };
+  }
   const dest = { lat: profile.deliveryLat!, lng: profile.deliveryLng! };
   if (restaurant && haversineKm(restaurant, dest) > env.TRACKING_MAX_ROUTE_KM) return { source: 'too_far' as const, lat: null, lng: null };
   return { source: 'saved_coordinates' as const, ...dest };
 }
+
+const CITY_CENTRE_NOTE = 'Approximate drop point: your city centre. Save your exact location in Profile for an accurate route.';
 
 const DEST_NOTICE: Record<string, string> = {
   missing_coordinates: 'Live tracking needs your exact delivery location. Save it in Profile to see the rider on the map.',
@@ -230,10 +239,10 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
   let dirty = false;
   // The destination is snapshotted once and frozen at dispatch. Before dispatch a customer who has
   // just saved their location gets it picked up; after dispatch the route no longer changes.
-  if (!row || (row.destSource !== 'saved_coordinates' && !terminal && order.status !== 'OUT_FOR_DELIVERY')) {
+  if (!row || (!terminal && (row.destSource === 'missing_coordinates' || (row.destSource !== 'saved_coordinates' && order.status !== 'OUT_FOR_DELIVERY')))) {
     const profile = await db.select({ deliveryLat: schema.userProfiles.deliveryLat, deliveryLng: schema.userProfiles.deliveryLng })
       .from(schema.userProfiles).where(eq(schema.userProfiles.userId, userId)).get();
-    const d = restaurant ? destinationFor(profile, restaurant) : { source: 'restaurant_coordinates_invalid' as const, lat: null, lng: null };
+    const d = restaurant ? destinationFor(profile, restaurant, order.delivery_city ?? null) : { source: 'restaurant_coordinates_invalid' as const, lat: null, lng: null };
     if (!row || d.source !== row.destSource) {
       row = {
         orderId, destLat: d.lat, destLng: d.lng, destSource: d.source, routeJson: null, routeSource: 'unavailable', routeDistanceM: null,
@@ -243,7 +252,7 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
       dirty = true;
     }
   }
-  const destination = row.destSource === 'saved_coordinates' && validCoord(row.destLat, row.destLng) ? { lat: row.destLat!, lng: row.destLng! } : null;
+  const destination = (row.destSource === 'saved_coordinates' || row.destSource === 'city_centre') && validCoord(row.destLat, row.destLng) ? { lat: row.destLat!, lng: row.destLng! } : null;
 
   // Road route: fetched once, retried at most once a minute while it is unavailable.
   if (restaurant && destination && row.routeSource !== 'osrm' && !terminal && (row.routeAttemptedAt === null || nowMs - row.routeAttemptedAt > ROUTE_RETRY_MS)) {
@@ -272,7 +281,8 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
     restaurant,
     destination,
     destProblem: destination ? null : (DEST_NOTICE[row.destSource] ?? DEST_NOTICE.missing_coordinates!),
-    needsLocation: row.destSource === 'missing_coordinates' || row.destSource === 'too_far',
+    destNote: destination && row.destSource === 'city_centre' ? CITY_CENTRE_NOTE : null,
+    needsLocation: row.destSource === 'missing_coordinates' || row.destSource === 'too_far' || row.destSource === 'city_centre',
     route: routeCoords,
     routeKm: routeCoords && row.routeDistanceM ? row.routeDistanceM / 1000 : null,
     routeProblem: destination && !routeCoords ? 'The road route is not available right now. Order status and arrival time are still live.' : null,

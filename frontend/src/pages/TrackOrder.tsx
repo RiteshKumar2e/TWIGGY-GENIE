@@ -110,7 +110,12 @@ export function TrackOrderPage() {
                 hint={t?.route ? `route ${t.route.distance_km.toFixed(1)} km by road` : undefined}
               />
             </div>
-            {t?.notice && showMap && <p className="flex items-start gap-1.5 text-xs text-muted"><RouteIcon className="mt-0.5 size-3.5 shrink-0" />{t.notice}</p>}
+            {t?.notice && showMap && (
+              <p className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-2 text-xs text-ink-soft">
+                <RouteIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>{t.notice}{t.needs_location && !terminal && <> <Link to="/profile" className="font-medium text-brand hover:underline">Save location</Link></>}</span>
+              </p>
+            )}
             <dl className="space-y-1 border-t border-line pt-3 text-xs text-muted">
               <div className="flex justify-between"><dt>Tracking mode</dt><dd className="text-ink-soft">Simulated (not GPS)</dd></div>
               {t?.dispatched_at && <div className="flex justify-between"><dt>Picked up</dt><dd className="text-ink-soft">{time(t.dispatched_at)}</dd></div>}

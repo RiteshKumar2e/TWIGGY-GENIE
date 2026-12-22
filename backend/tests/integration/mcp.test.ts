@@ -7,7 +7,9 @@ const EXPECTED = ['search_restaurants', 'get_menu', 'add_to_cart', 'view_cart', 
 type Structured = Record<string, unknown> & { ok?: boolean; error?: { code: string; message: string } };
 async function call(c: Client, name: string, args: Record<string, unknown> = {}) {
   const r = await c.callTool({ name, arguments: args });
-  return { isError: r.isError === true, data: r.structuredContent as Structured };
+  // Successful results are structured; errors arrive as JSON text (see fail() in src/mcp/server.ts).
+  const text = (r.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
+  return { isError: r.isError === true, data: (r.structuredContent ?? JSON.parse(text)) as Structured };
 }
 
 describe.skipIf(!hasDb)('MCP server (Streamable HTTP, bearer auth)', () => {

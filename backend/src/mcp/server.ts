@@ -26,9 +26,14 @@ function ok(data: unknown): CallToolResult {
   };
 }
 
+/**
+ * Tool errors carry the payload as text only. structuredContent must match the tool's
+ * outputSchema, and an error is not that shape: MCP clients (the official SDK, Inspector,
+ * Claude Desktop) reject a mismatch as a protocol error, which would hide the refusal.
+ */
 function fail(code: string, message: string, details?: unknown): CallToolResult {
   const payload = { ok: false, error: { code, message, ...(details !== undefined ? { details } : {}) } };
-  return { isError: true, content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify(payload) }] };
 }
 
 async function execute(def: ToolDef, args: unknown, authInfo: AuthInfo | undefined): Promise<CallToolResult> {

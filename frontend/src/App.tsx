@@ -38,10 +38,13 @@ import { Button } from './components/ui';
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
   const adminToken = useAdminAuth((s) => s.token);
+  const signedOut = useAuth((s) => s.signedOut);
   const loc = useLocation();
   // An administrator session always wins: admins are never shown the customer dashboard.
   if (adminToken) return <Navigate to="/admin" replace />;
-  return token ? <>{children}</> : <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
+  if (token) return <>{children}</>;
+  // A deliberate sign-out lands on the home page; an expired session or a deep link goes to login.
+  return signedOut ? <Navigate to="/" replace /> : <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
 }
 
 function RequireAdmin({ children }: { children: ReactNode }) {

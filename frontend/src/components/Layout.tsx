@@ -44,7 +44,7 @@ function customerBreadcrumbs(pathname: string): Crumb[] {
 
 export function Layout() {
   const signedIn = Boolean(useAuth((s) => s.token));
-  const setToken = useAuth((s) => s.setToken);
+  const signOut = useAuth((s) => s.signOut);
   const qc = useQueryClient();
   const nav = useNavigate();
   const cart = useCart();
@@ -68,7 +68,7 @@ export function Layout() {
 
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-    setToken(null);
+    signOut();
     qc.clear();
     nav('/', { replace: true });
   };

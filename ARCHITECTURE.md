@@ -80,7 +80,7 @@ sequenceDiagram
     G-->>U: Display summary & ask for explicit confirmation
     U->>G: "yes"
     alt Built-in Genie (server-side confirmGate.ts)
-        G->>M: place_order({ confirmation_id, high_value_acknowledged })
+        G->>M: place_order({ confirmation_id })
     end
     M->>S: Verify ownership, expiry, unused, cart_version & snapshotHash
     S->>DB: Atomically consume confirmation + insert order (unique confirmation_id)
@@ -88,7 +88,8 @@ sequenceDiagram
 ```
 
 - **Why the confirmation ID lives in code:** If an LLM could call `place_order` freely, a prompt injection or misread message could submit an unauthorized order. The `order_confirmations` row is bound to `(user_id, cart_id, cart_version, snapshot_hash)` with a TTL and single-use unique index (`orders_confirmation_uq`).
-- **High-value orders (> ₹2,000):** `confirmGate.ts` tracks `highValueFirstAckTurn` in server-owned conversation state and requires a **second** explicit approval turn before passing `high_value_acknowledged: true`.
+- **A "yes" answers only the message right before it.** `decide()` approves only if the preview was shown in the previous turn (or, for a high-value order, the double-check was). Any other user message cancels the pending preview first, so "make it ten" → "raise the budget?" → "yes" can never place the older preview. Unit test: `a "yes" to a later question never places an older preview`.
+- **High-value orders (> ₹2,000):** in Genie, the first "yes" records the server-side acknowledgement (`acknowledgeHighValueOrder`) and asks again; only a second "yes" in the next turn places it. Over MCP, `place_order` is refused once with `HIGH_VALUE_CONFIRMATION_REQUIRED` and the total; the client must ask the user again and call it with `high_value_confirmed: true`, which records the acknowledgement before the atomic placement.
 - **Direct LLM `place_order` blocking:** Inside Genie's tool wrapper (`backend/src/agent/genie.ts`), any direct model-initiated call to `place_order` is blocked and logged as `status: "blocked"` in the tool trace.
 
 ---

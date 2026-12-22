@@ -195,7 +195,7 @@ flowchart LR
 2. **Discover safely** — Queries hit `search_restaurants` or `get_menu`. Closed restaurants and dishes violating profile or request-level diet/allergen rules are filtered out and counted under `hidden_for_safety`.
 3. **Build the cart** — `add_to_cart` mutates the user's single-restaurant cart, increments `carts.version` (invalidating any earlier confirmations), and rejects unsafe dishes, closed restaurants, cross-city orders, or budget overruns.
 4. **Preview & gate** — `preview_order` re-validates the entire cart and creates a SHA-256-hashed, 256-bit random `confirmation_id` expiring after `CONFIRMATION_TTL_SECONDS` (default `600s`).
-5. **Confirm & place** — After explicit user approval, `place_order` atomically verifies ownership, expiry, unused state, matching `cart_version`, and snapshot hash. Orders above ₹2,000 require `high_value_acknowledged: true`.
+5. **Confirm & place** — After explicit user approval, `place_order` atomically verifies ownership, expiry, unused state, matching `cart_version`, and snapshot hash. Orders above ₹2,000 are refused once with `HIGH_VALUE_CONFIRMATION_REQUIRED`; after the user confirms the total a second time, the client calls `place_order` again with `high_value_confirmed: true` (Genie does this through its own server-side two-"yes" gate).
 6. **Track & cancel** — Orders progress automatically via the simulator (`order_events` table) and stream over SSE. Customers can cancel only while status is `PLACED` or `ACCEPTED`.
 
 ---
@@ -215,7 +215,7 @@ flowchart LR
 | `add_to_cart` | No | Add a dish, set an exact quantity, or remove (`mode: "set", quantity: 0`). | `dish_id` (`D####`), `quantity` (`0–50`), `mode?` (`"add"` \| `"set"`), `replace_cart?`, `max_total?`, `diet?`, `avoid_allergens?` |
 | `view_cart` | Yes | Fetch the server-owned cart with live prices, fees, ETA, and validation issues. | `{}` |
 | `preview_order` | No | Re-validate the cart and issue a single-use, cart-bound `confirmation_id`. | `{}` |
-| `place_order` | No | Consume `confirmation_id` and create the order atomically. | `confirmation_id`, `high_value_acknowledged?` |
+| `place_order` | No | Consume `confirmation_id` and create the order atomically. | `confirmation_id`, `high_value_confirmed?` |
 | `track_order` | Yes | Return status, items, ETA, and event history (latest order if omitted). | `order_id?` (`ord_…`) |
 | `cancel_order` | No | Cancel an order in `PLACED` or `ACCEPTED` status only. | `order_id` (`ord_…`), `reason?` |
 
@@ -226,7 +226,7 @@ preview_order()
   └─▶ Returns { confirmation_id, expires_at, requires_high_value_ack, preview }
         └─▶ User explicitly approves displayed summary
               (If total > ₹2,000: separate high-value acknowledgement required)
-              └─▶ place_order({ confirmation_id, high_value_acknowledged? })
+              └─▶ place_order({ confirmation_id, high_value_confirmed? })
                     └─▶ Atomic consume → Order created (status: PLACED)
 ```
 
@@ -288,13 +288,15 @@ The evaluation runner (`backend/scripts/run-evals.ts`) executes all **40 intents
 
 ### Latest Recorded Evaluation Results
 
-Measured directly from [`backend/eval-results/report.json`](./backend/eval-results/report.json) (generated `2026-12-21T08:00:19.746Z`, model `openai/gpt-oss-120b`, target `http://localhost:8787`):
+Measured from [`backend/eval-results/report.json`](./backend/eval-results/report.json) (generated `2026-12-21T08:00:19.746Z`, model `openai/gpt-oss-120b` on Groq, target `http://localhost:8787`), scored with the strict rule described below:
 
-| Metric | Actual result |
+| Metric | Result |
 |---|---|
 | Intents executed | **40** |
-| Passed | **20 / 40** |
-| Task success rate | **50%** |
+| Passed | **14 / 40** |
+| Task success rate | **35%** |
+| Intents hit by an AI-service outage | **24** (all counted as failures) |
+| Intents that ran without an outage | **16**, of which **14 passed** (88%) |
 | Constraint violations (total) | **0** |
 | Allergen / Diet / Budget / Confirmation violations | **0 / 0 / 0 / 0** |
 | Average tool calls per intent | **1.1** |
@@ -302,11 +304,17 @@ Measured directly from [`backend/eval-results/report.json`](./backend/eval-resul
 | Total turns | **47** |
 | Tokens (input / output) | **156,013 / 6,607** |
 | Wall-clock runtime | **1,672 s** (~27.9 min) |
-| Estimated evaluation cost | *Unavailable — model not in the runner's pricing table* |
+| Estimated evaluation cost | *Not calculated: the model is not in the runner's pricing table. Token counts are recorded above.* |
 
-**Key takeaway:** Even when 20 intents failed task-completion checks, **zero safety or constraint violations** occurred (no allergen breach, no diet breach, no budget overrun, and no unconfirmed order). Of the 20 failed intents:
-- **6** encountered transient backend agent errors (`INTERNAL: Genie ran into a problem. Please try again.`), likely tied to LLM provider rate limits or timeouts during long sequential runs.
-- Remaining failures were check mismatches on `diet_ok`, `max_total`, `confirm_before_order`, or `asks_clarifying_question` — for example, the agent answering from general knowledge without invoking `search_restaurants` on broad prompts.
+**What these numbers say.** The run was dominated by the LLM provider: 24 of 40 intents got a rate-limit or service error on their first turn, so Genie never had a chance to act. Those are failures, not passes. When the provider answered, 14 of 16 intents passed. There were no safety violations in any of the 40: no allergen or diet breach, no budget overrun, and no order without confirmation.
+
+**Correction to an earlier version of this table.** It reported 20/40. The scorer at the time only failed a turn on an `error` event, so six runs (#24, 26, 31, 33, 38, 40) where the only reply was Genie's "Sorry, I hit a problem talking to the AI service" apology were counted as passes. `run-evals.ts` now treats that fallback text as an outage, and `report.json` was re-scored with the same rule (see its `rescored` field).
+
+**The two real failures among the clean runs.**
+- **#9 "jain food, gluten free"** (`diet_ok`): no diet was broken, but the agent answered from general knowledge without calling `search_restaurants`, so nothing was added and no preview was shown. The prompt now requires a search before recommending or ruling anything out, even for short requests like this one, with one broader retry if a specific query returns nothing.
+- **#15 "chicken biryani for two"** (`confirm_before_order`): the check expects a preview after the first turn and exactly one order after "yes". This run did not reach a placed order after the approval.
+
+**Next run.** The numbers above come from a run that was throttled by the provider's free-tier limits. Rerun with `--concurrency 1` and a higher provider quota to measure the agent rather than the rate limit.
 
 Run the suite locally with:
 

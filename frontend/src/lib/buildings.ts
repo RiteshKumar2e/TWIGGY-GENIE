@@ -1,0 +1,110 @@
+import maplibregl, { type Map as MLMap } from 'maplibre-gl';
+import { Protocol } from 'pmtiles';
+
+/**
+ * Real building footprints for the whole map from Overture Maps (open data: OpenStreetMap plus
+ * building outlines traced from imagery by Google Open Buildings and Microsoft). It covers most of
+ * India, where OpenStreetMap alone has few buildings mapped, so every area reads as a 3D city.
+ *
+ * Overture keeps each release for about 60 days, so the latest release is looked up from its public
+ * catalog when the map opens. VITE_BUILDINGS_PMTILES pins a URL, or turns the layer off with "off".
+ */
+const OVERRIDE = (import.meta.env.VITE_BUILDINGS_PMTILES as string | undefined)?.trim();
+const CATALOG = 'https://stac.overturemaps.org/catalog.json';
+const CACHE_KEY = 'twiggy:buildings:url';
+export const BUILDINGS_SOURCE = 'overture';
+export const BUILDINGS_LAYER = 'overture-buildings';
+
+let registered = false;
+function registerProtocol() {
+  if (registered) return;
+  registered = true;
+  maplibregl.addProtocol('pmtiles', new Protocol().tile);
+}
+
+let pending: Promise<string | null> | null = null;
+
+/** The newest Overture buildings archive, or null when it can't be found (the map then keeps OpenStreetMap buildings). */
+export function buildingsUrl(): Promise<string | null> {
+  if (OVERRIDE) return Promise.resolve(OVERRIDE === 'off' ? null : OVERRIDE);
+  pending ??= (async () => {
+    try {
+      const cached = sessionStorage.getItem(CACHE_KEY);
+      if (cached) return cached;
+    } catch {
+      /* storage blocked */
+    }
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 5000);
+      const res = await fetch(CATALOG, { signal: ctl.signal });
+      clearTimeout(timer);
+      const cat = (await res.json()) as { links?: Array<{ rel: string; href: string }> };
+      const releases = (cat.links ?? []).filter((l) => l.rel === 'child').map((l) => l.href.split('/').at(-2) ?? '').filter((r) => /^\d{4}-\d{2}-\d{2}/.test(r)).sort();
+      const latest = releases.at(-1);
+      if (!latest) return null;
+      const url = `https://tiles.overturemaps.org/${latest}/buildings.pmtiles`;
+      try {
+        sessionStorage.setItem(CACHE_KEY, url);
+      } catch {
+        /* storage blocked */
+      }
+      return url;
+    } catch {
+      pending = null; // try again next time a map opens
+      return null;
+    }
+  })();
+  return pending;
+}
+
+/*
+ * Heights: the mapped height, else floors × 3.2 m, else an estimate of 1–4 floors spread by the
+ * building's id (a real building's height is unknown here, so neighbours get believable variety).
+ * Colours: the mapped roof colour, else plastered-house tones picked the same way.
+ */
+const HEX = '0123456789abcdef';
+const idDigit = (i: number) => ['max', 0, ['index-of', ['slice', ['downcase', ['to-string', ['get', 'id']]], i, i + 1], HEX]];
+const estimate = ['+', 3.4, ['*', 0.62, idDigit(1)]]; // 3.4 m … 12.7 m
+const height = ['coalesce', ['get', 'height'], ['*', 3.2, ['get', 'num_floors']], estimate];
+const base = ['coalesce', ['get', 'min_height'], 0];
+const TONES = ['#efe6d6', '#e8dcc6', '#f3efe8', '#e9d3c2', '#dcd6cc', '#f0e2c4', '#d9c8b4', '#e6e1d8'];
+const tone = ['match', ['%', idDigit(2), TONES.length], ...TONES.flatMap((c, i) => (i < TONES.length - 1 ? [i, c] : [])), TONES.at(-1)];
+
+/** Add the Overture buildings in 3D below `beforeId`, and hide the style's own (OpenStreetMap) buildings they include. */
+export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boolean> {
+  const url = await buildingsUrl();
+  if (!url || !m.getStyle()) return false;
+  registerProtocol();
+  if (!m.getSource(BUILDINGS_SOURCE)) {
+    m.addSource(BUILDINGS_SOURCE, {
+      type: 'vector',
+      url: `pmtiles://${url}`,
+      attribution: 'Buildings © <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> (OpenStreetMap, Google Open Buildings, Microsoft)',
+    });
+  }
+  if (!m.getLayer(BUILDINGS_LAYER)) {
+    m.addLayer(
+      {
+        id: BUILDINGS_LAYER,
+        type: 'fill-extrusion',
+        source: BUILDINGS_SOURCE,
+        'source-layer': 'building',
+        minzoom: 13,
+        filter: ['!=', ['get', 'is_underground'], true],
+        paint: {
+          'fill-extrusion-color': ['to-color', ['get', 'roof_color'], tone],
+          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 14.5, height],
+          'fill-extrusion-base': base,
+          'fill-extrusion-opacity': 0.95,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      } as unknown as maplibregl.AddLayerObject,
+      beforeId && m.getLayer(beforeId) ? beforeId : undefined,
+    );
+  }
+  for (const l of m.getStyle().layers) {
+    if (l.type === 'fill-extrusion' && l.id !== BUILDINGS_LAYER) m.setLayoutProperty(l.id, 'visibility', 'none');
+  }
+  return true;
+}

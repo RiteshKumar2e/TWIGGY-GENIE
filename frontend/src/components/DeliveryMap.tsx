@@ -9,6 +9,7 @@ import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
 import { AvatarPreferenceSelect } from './AvatarPreference';
+import { BUILDINGS_LAYER, addRealBuildings } from '../lib/buildings';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
 import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
@@ -19,7 +20,7 @@ import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, 
  */
 const SATELLITE_TILES = (import.meta.env.VITE_SATELLITE_TILES as string | undefined) || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const SATELLITE_KEY = 'twiggy:map:satellite';
-const OWN_LAYERS = new Set(['satellite', 'route-casing', 'route', 'travelled', 'rider-3d']);
+const OWN_LAYERS = new Set(['satellite', 'route-casing', 'route', 'route-centre', 'travelled', 'rider-3d', BUILDINGS_LAYER]);
 
 function loadSatellitePref(): boolean {
   try {
@@ -134,6 +135,13 @@ function teardown(m: MLMap) {
 
 const FOREST = '#3D4B41';
 const SAGE = '#A8B9A3';
+const ASPHALT = '#4b4f52';
+const ROAD_M = 7; // carriageway width drawn once zoomed in
+/** Line width for the road at `scale` × its real width, never thinner than a readable band (+`extraPx`). */
+function roadWidth(scale: number, extraPx: number) {
+  const px = (zoom: number) => (ROAD_M * scale * 512 * 2 ** zoom) / (40_075_016.686 * 0.9); // ~cos(25°) for India
+  return ['interpolate', ['exponential', 2], ['zoom'], 12, 5 * scale + extraPx, 16, Math.max(7 * scale + extraPx, px(16)), 22, px(22) + extraPx] as unknown as number;
+}
 const EMPTY_LINE = { type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: [] as LngLat[] } };
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -177,7 +185,7 @@ interface RiderState {
 }
 
 const LENGTH_M = 1.9;
-const SCREEN_PX = 64; // the scooter stays about this long on screen at any zoom
+const SCREEN_PX = 44; // the scooter stays about this long on screen at any zoom (small enough to sit among the buildings)
 /**
  * Exaggeration of model size over real size at this zoom (1 = true scale), shared by rider, house and
  * people. Zoomed out it keeps the scooter readable; from zoom 19 to 21 it settles to true scale, so
@@ -220,7 +228,8 @@ interface StreetState {
 
 /** Real-building footprints (local-metre boxes) from the loaded map tiles, so street houses never cover one. */
 function mappedBuildings(m: MLMap, toLocal: (lng: number, lat: number) => [number, number]): Array<[number, number, number, number]> {
-  const layer = m.getStyle().layers.find((l) => l.type === 'fill-extrusion') as { source?: string; 'source-layer'?: string } | undefined;
+  // The buildings on show: Overture's when loaded (the style's own are hidden then), else OpenStreetMap's.
+  const layer = m.getStyle().layers.find((l) => l.type === 'fill-extrusion' && m.getLayoutProperty(l.id, 'visibility') !== 'none') as { source?: string; 'source-layer'?: string } | undefined;
   if (!layer?.source || !layer['source-layer']) return [];
   const out: Array<[number, number, number, number]> = [];
   for (const f of m.querySourceFeatures(layer.source, { sourceLayer: layer['source-layer'] })) {
@@ -497,9 +506,14 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       m.addSource('route', { type: 'geojson', data: EMPTY_LINE });
       m.addSource('travelled', { type: 'geojson', data: EMPTY_LINE });
-      m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 11, 'line-opacity': 0.95 } });
-      m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': SAGE, 'line-width': 6, 'line-dasharray': [1.2, 1.2] } });
-      m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': FOREST, 'line-width': 7 } });
+      // The route drawn as a road: asphalt about 7 m wide once zoomed in (a readable band further
+      // out), a highlight edge so it stands out on the photo, a centre line, and the part already
+      // ridden tinted. From zoom 16.5 the 3D street adds its own centre markings, so the 2D one stops.
+      const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
+      m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['interpolate', ['linear'], ['zoom'], 17, SAGE, 19, '#cfcabe'], 'line-width': roadWidth(1.3, 6), 'line-opacity': 0.95 } });
+      m.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ASPHALT, 'line-width': roadWidth(1, 0) } });
+      m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: round, paint: { 'line-color': FOREST, 'line-opacity': 0.55, 'line-width': roadWidth(1, 0) } });
+      m.addLayer({ id: 'route-centre', type: 'line', source: 'route', maxzoom: 16.5, layout: round, paint: { 'line-color': '#f4f1e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 1.4], 'line-dasharray': [3, 3] } });
       try {
         m.addLayer(riderLayer(rider, home, street));
       } catch {
@@ -507,6 +521,10 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       ready.current = true;
       m.fire('twiggy:ready');
+      // Real building footprints everywhere (Overture Maps), in 3D under the route and the rider.
+      addRealBuildings(m, 'route-casing').then((ok) => ok && !cancelled && m.triggerRepaint()).catch(() => {
+        /* keep the style's own buildings */
+      });
     });
     // Too many maps or a GPU reset can drop the context: rebuild instead of showing a blank box.
     m.on('webglcontextlost', () => {
@@ -819,8 +837,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
             <Info className="size-3.5" aria-hidden="true" />What's real?
           </summary>
           <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
-            <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets and mapped buildings (OpenStreetMap), the road route and your delivery pin.</p>
-            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, the people, your house model, houses along the route where the map has none, and street details (markings, lights, trees, parked cars).</p>
+            <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets (OpenStreetMap), building outlines (Overture Maps), the road route and your delivery pin.</p>
+            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights where none are mapped, the people, your house model, houses along the route where the map has none, and street details (markings, lights, trees, parked cars).</p>
           </div>
         </details>
         <button

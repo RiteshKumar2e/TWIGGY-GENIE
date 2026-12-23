@@ -220,6 +220,8 @@ export function buildRider(): RiderModel {
   const builtIn = [...body.children];
   let seated: Human | null = null;
   const grip = new THREE.Vector3();
+  const axisX = new THREE.Vector3();
+  const origin = new THREE.Vector3();
   const SIT_HIP = 0.59; // pelvis height in the sitting clip
   const seat = (h: Human | null) => {
     if (seated) {
@@ -231,7 +233,7 @@ export function buildRider(): RiderModel {
     if (!h) return;
     // The person faces +Z; the scooter faces −Z.
     h.root.rotation.set(0, Math.PI, 0);
-    h.root.position.set(0, 0.97 - SIT_HIP, 0.32);
+    h.root.position.set(0, 0.97 - SIT_HIP, 0.14);
     h.shadow.visible = false;
     body.add(h.root);
     h.pose([{ clip: 'sit_chair_idle_neutral', time: 0, weight: 1 }]);
@@ -246,6 +248,8 @@ export function buildRider(): RiderModel {
     const h = seated;
     if (!h || !body.visible) return;
     h.pose([{ clip: 'sit_chair_idle_neutral', time: seconds, weight: 1 }]);
+    // Lean the upper body forward over the handlebar, as a scooter rider sits (about 26°).
+    h.turn('Bip01 Spine', lean.localToWorld(axisX.set(1, 0, 0)).sub(lean.localToWorld(origin.set(0, 0, 0))).normalize(), -0.45);
     // Facing −Z, the person's left hand is on the −X grip.
     for (const [side, x] of [['L', -0.33], ['R', 0.33]] as const) {
       lean.localToWorld(grip.set(x, 1.1, -0.6));

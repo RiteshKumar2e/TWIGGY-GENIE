@@ -158,6 +158,16 @@ export class Human {
     this.hip.position.z = 0;
   }
 
+  /** Turn a skeleton node by `angle` (radians) about a world-space `axis`, on top of its current pose. */
+  turn(name: string, axis: THREE.Vector3, angle: number) {
+    const b = this.bone(name);
+    this.root.updateMatrixWorld(true);
+    _q.setFromAxisAngle(axis, angle);
+    b.getWorldQuaternion(_wq);
+    b.parent!.getWorldQuaternion(_pq);
+    b.quaternion.copy(_pq.invert().multiply(_q.multiply(_wq)));
+  }
+
   /**
    * Bend an arm so the hand reaches `target` (world coordinates): a few CCD passes over the forearm
    * and upper arm, enough for hands on a handlebar.

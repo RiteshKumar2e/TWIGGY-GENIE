@@ -440,6 +440,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   home.current.name = firstName ? firstName[0]!.toUpperCase() + firstName.slice(1) : 'Home';
   const street = useRef<StreetState>({ version: 0, lots: [], dressing: NO_DRESSING, route: [], lng0: 0, lat0: 0, ghost: false });
   const homePin = useRef<HTMLElement | null>(null);
+  const realBuildings = useRef<'pending' | 'on' | 'off'>('pending'); // Overture 3D buildings
   const arrivedRef = useRef(false); // the rider has reached the door (hand-over under way or done)
   const [arrived, setArrived] = useState(false);
 
@@ -522,9 +523,14 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       ready.current = true;
       m.fire('twiggy:ready');
       // Real building footprints everywhere (Overture Maps), in 3D under the route and the rider.
-      addRealBuildings(m, 'route-casing').then((ok) => ok && !cancelled && m.triggerRepaint()).catch(() => {
-        /* keep the style's own buildings */
-      });
+      addRealBuildings(m, 'route-casing')
+        .then((ok) => {
+          realBuildings.current = ok ? 'on' : 'off';
+        })
+        .catch(() => {
+          realBuildings.current = 'off'; // keep the style's own buildings
+        })
+        .finally(() => !cancelled && m.triggerRepaint());
     });
     // Too many maps or a GPU reset can drop the context: rebuild instead of showing a blank box.
     m.on('webglcontextlost', () => {
@@ -579,8 +585,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey, tracking.restaurant?.lat, tracking.destination?.lat, mapGen]);
 
-  // Houses along the whole route: real mapped buildings where the map has them, generated houses in
-  // the gaps. Re-planned as more of the map loads, so a house never sits on a real building.
+  // Along the whole route: street details everywhere, plus generated houses in the gaps when real
+  // building data could not load. Re-planned as more of the map loads, so a house never sits on a real building.
   useEffect(() => {
     const m = map.current;
     if (!m || !route || route.length < 2) {
@@ -589,7 +595,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     }
     const frame = streetFrame(route[0]![0], route[0]![1]);
     const local = route.map(([lng, lat]) => frame.toLocal(lng, lat));
-    let known = -1;
+    let known = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
     const plan = () => {
       if (!ready.current) return;
@@ -599,12 +605,17 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       } catch {
         /* style without building data: plan without it */
       }
-      if (occupied.length === known) return;
-      known = occupied.length;
+      // Generated houses only stand in when real building data is unavailable: with Overture's
+      // footprints the map already shows the real houses, and a generated row would also line
+      // parks and open ground. None are drawn while that data is still being looked up.
+      const generate = realBuildings.current === 'off';
+      const key = `${occupied.length}|${realBuildings.current}`;
+      if (key === known) return;
+      known = key;
       street.current = {
         ...street.current,
         version: street.current.version + 1,
-        lots: planLots(local, occupied, { clearStart: 30, clearEnd: 75 }),
+        lots: generate ? planLots(local, occupied, { clearStart: 30, clearEnd: 75 }) : [],
         dressing: planDressing(local, occupied, { lite: liteDevice() }),
         route: local,
         lng0: frame.lng0,
@@ -838,7 +849,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           </summary>
           <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
             <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets (OpenStreetMap), building outlines (Overture Maps), the road route and your delivery pin.</p>
-            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights where none are mapped, the people, your house model, houses along the route where the map has none, and street details (markings, lights, trees, parked cars).</p>
+            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights where none are mapped, the people, your house model, houses along the route only if real building data can't load, and street details (markings, lights, trees, parked cars).</p>
           </div>
         </details>
         <button

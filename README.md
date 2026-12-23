@@ -501,6 +501,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `VITE_SITE_URL` | Deployed frontend origin for `sitemap.xml`, `robots.txt`, and OG tags. | Production |
 | `VITE_CONTACT_EMAIL` | Optional contact address displayed on Privacy and Terms pages. | No |
 | `VITE_MAP_STYLE_URL` | MapLibre style for the tracking map (default OpenFreeMap Liberty, no key). | No |
+| `VITE_BUILDINGS_PMTILES` | Overture buildings PMTiles URL for the 3D city (default: newest release, found at runtime). `off` uses OpenStreetMap buildings only. | No |
 | `VITE_SATELLITE_TILES` | Raster tile URL template for the map's satellite view (default Esri World Imagery, no key). Use imagery you are licensed to show. | No |
 
 ---
@@ -614,7 +615,9 @@ The simulator writes `DELIVERED` only once the hand-over has ended, and the stre
 
 | Real | Simulated |
 |---|---|
-| Satellite imagery (Esri World Imagery), streets and mapped buildings (OpenStreetMap via OpenFreeMap), the OSRM road route, the customer's saved pin | The rider's position and timing, the delivery partner and customer, the customer's house model, houses along the route where OpenStreetMap has no buildings, street details (centre-line markings, footpaths, streetlights, trees, parked cars, people on foot) |
+| Satellite imagery (Esri World Imagery), streets (OpenStreetMap via OpenFreeMap), building outlines across the whole map (Overture Maps: OpenStreetMap, Google Open Buildings and Microsoft footprints), the OSRM road route, the customer's saved pin | The rider's position and timing, building heights where none are mapped (1–4 floors, varied per building), the delivery partner and customer, the customer's house model, houses along the route where no building is mapped, street details (centre-line markings, footpaths, streetlights, trees, parked cars, people on foot) |
+
+**A 3D city everywhere.** Most Indian areas have few buildings in OpenStreetMap, so the map loads Overture Maps' building footprints (PMTiles, no key) and extrudes them in 3D over the satellite photo. Overture keeps each release for about 60 days, so the map looks up the newest one from Overture's public catalog when it opens; `VITE_BUILDINGS_PMTILES` pins an archive URL, or `off` falls back to OpenStreetMap buildings. The route is drawn as a road: an asphalt band about 7 m wide when zoomed in, with a highlighted edge and centre line, and the part already ridden tinted. The scooter is kept small enough to sit among the buildings.
 
 All 3D models are built in code (three.js, `homeModel.ts`, `streetModel.ts`, `riderModel.ts`). No third-party models or textures are downloaded, and no API keys are needed. The street details are instanced meshes drawn only from the zoom where they can be made out, with fewer people and trees on phones. The scene is true to scale in the door close-up. Lighting and sky switch to an evening look between 18:00 and 06:00 on the device's clock. Without WebGL the page keeps the live status, ETA and timeline.
 

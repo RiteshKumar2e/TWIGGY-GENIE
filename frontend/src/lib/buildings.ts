@@ -61,13 +61,14 @@ export function buildingsUrl(): Promise<string | null> {
 /*
  * Heights: the mapped height, else floors × 3.2 m, else an estimate of 1–4 floors spread by the
  * building's id (a real building's height is unknown here, so neighbours get believable variety).
- * Colours: the mapped roof colour, else plastered-house tones picked the same way.
+ * Colours: plastered-house tones picked the same way.
  */
 const HEX = '0123456789abcdef';
 const idDigit = (i: number) => ['max', 0, ['index-of', ['slice', ['downcase', ['to-string', ['get', 'id']]], i, i + 1], HEX]];
 const estimate = ['+', 3.4, ['*', 0.62, idDigit(1)]]; // 3.4 m … 12.7 m
-const height = ['coalesce', ['get', 'height'], ['*', 3.2, ['get', 'num_floors']], estimate];
-const base = ['coalesce', ['get', 'min_height'], 0];
+// Arithmetic on a missing value is an error (not null) in MapLibre, so test for each field first.
+const height = ['case', ['has', 'height'], ['to-number', ['get', 'height'], 6], ['has', 'num_floors'], ['*', 3.2, ['to-number', ['get', 'num_floors'], 2]], estimate];
+const base = ['case', ['has', 'min_height'], ['to-number', ['get', 'min_height'], 0], 0];
 const TONES = ['#efe6d6', '#e8dcc6', '#f3efe8', '#e9d3c2', '#dcd6cc', '#f0e2c4', '#d9c8b4', '#e6e1d8'];
 const tone = ['match', ['%', idDigit(2), TONES.length], ...TONES.flatMap((c, i) => (i < TONES.length - 1 ? [i, c] : [])), TONES.at(-1)];
 
@@ -93,7 +94,7 @@ export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boo
         minzoom: 13,
         filter: ['!=', ['get', 'is_underground'], true],
         paint: {
-          'fill-extrusion-color': ['to-color', ['get', 'roof_color'], tone],
+          'fill-extrusion-color': tone, // mapped roof colours are often pure 'red' or 'blue' tags: plaster tones read truer
           'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 14.5, height],
           'fill-extrusion-base': base,
           'fill-extrusion-opacity': 0.95,

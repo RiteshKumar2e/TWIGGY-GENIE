@@ -831,7 +831,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           <LocateFixed className="size-3.5" />{arrived ? 'View the door' : 'Follow rider'}
         </button>
       )}
-      <div className="absolute bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
+      <div className="absolute right-36 bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
         <details className="relative">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle [&::-webkit-details-marker]:hidden">
             <Info className="size-3.5" aria-hidden="true" />What's real?

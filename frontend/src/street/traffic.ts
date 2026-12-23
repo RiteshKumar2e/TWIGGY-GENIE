@@ -8,9 +8,10 @@
 import * as THREE from 'three';
 import { prepare, type AssetId, type Prepared } from './assets';
 import { rng } from './builder';
+import { procVehicle, varyProc, type ProcKind } from './vehicles';
 import { at, cumulative, signalState, type Lane, type Network, type V2 } from './network';
 
-interface Kind { id: AssetId; length: number; weight: number; mainOnly?: boolean; wheelAxis: 'x' | 'z'; wheelR: number; maxV: number }
+interface Kind { id: AssetId | ProcKind; length: number; weight: number; mainOnly?: boolean; wheelAxis: 'x' | 'z'; wheelR: number; maxV: number }
 const KINDS: Kind[] = [
   { id: 'car-sedan', length: 4.4, weight: 22, wheelAxis: 'x', wheelR: 0.31, maxV: 1 },
   { id: 'car-hatchback-sports', length: 3.9, weight: 20, wheelAxis: 'x', wheelR: 0.3, maxV: 1 },
@@ -21,7 +22,12 @@ const KINDS: Kind[] = [
   { id: 'car-truck', length: 7.2, weight: 5, mainOnly: true, wheelAxis: 'x', wheelR: 0.48, maxV: 0.75 },
   { id: 'car-garbage-truck', length: 7.5, weight: 2, mainOnly: true, wheelAxis: 'x', wheelR: 0.48, maxV: 0.7 },
   { id: 'bus', length: 11, weight: 6, mainOnly: true, wheelAxis: 'z', wheelR: 0.5, maxV: 0.8 },
+  // Two-wheelers and autos: most of the traffic on an Indian street (procedural, vehicles.ts).
+  { id: 'proc-scooter', length: 1.8, weight: 34, wheelAxis: 'x', wheelR: 0.24, maxV: 0.85 },
+  { id: 'proc-motorcycle', length: 2.0, weight: 26, wheelAxis: 'x', wheelR: 0.3, maxV: 1 },
+  { id: 'proc-auto', length: 2.7, weight: 18, wheelAxis: 'x', wheelR: 0.22, maxV: 0.7 },
 ];
+const isProc = (id: string): id is ProcKind => id.startsWith('proc-');
 
 // Intelligent Driver Model parameters.
 const A = 1.6;
@@ -94,9 +100,13 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
   const main = (l: Lane) => l.road.cls === 'trunk' || l.road.cls === 'primary' || l.road.cls === 'secondary' || l.road.isRoute;
 
   // Prepared models (shared geometry; each vehicle is a light clone).
-  const models = new Map<AssetId, Prepared>();
+  const models = new Map<AssetId | ProcKind, Pick<Prepared, 'object'>>();
   await Promise.all(
     KINDS.map(async (k) => {
+      if (isProc(k.id)) {
+        models.set(k.id, { object: procVehicle(k.id) });
+        return;
+      }
       try {
         models.set(k.id, await prepare(k.id, { length: k.length, faceZ: true }));
       } catch {
@@ -120,6 +130,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     let pick = r() * kinds.reduce((a, k) => a + k.weight, 0);
     const kind = kinds.find((k) => (pick -= k.weight) < 0) ?? kinds[0]!;
     const obj = models.get(kind.id)!.object.clone(true);
+    if (isProc(kind.id)) varyProc(obj, kind.id, r);
     const wheels: THREE.Object3D[] = [];
     obj.traverse((o) => {
       if (/wheel/i.test(o.name)) wheels.push(o);
@@ -132,6 +143,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
         if (m.isMesh && /body/i.test(m.name)) {
           m.material = (m.material as THREE.MeshStandardMaterial).clone();
           (m.material as THREE.MeshStandardMaterial).color.copy(tint);
+          (m.material as THREE.Material).userData.perVehicle = true;
         }
       });
     }
@@ -286,7 +298,8 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     dispose: () => {
       group.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (m.isMesh && /body/i.test(m.name)) (m.material as THREE.Material).dispose();
+        // Only per-vehicle colour clones: the shared model and procedural templates are reused.
+        if (m.isMesh && (m.material as THREE.Material).userData.perVehicle) (m.material as THREE.Material).dispose();
       });
       connectorCache.clear();
     },

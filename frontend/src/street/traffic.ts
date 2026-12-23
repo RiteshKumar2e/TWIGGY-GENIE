@@ -1,0 +1,262 @@
+/**
+ * Simulated traffic on the real road network. Every vehicle drives a lane (keep left), follows the car
+ * ahead with the Intelligent Driver Model, stops at red and amber signals, and carries on into a
+ * connected lane at the end of its road (with a smooth turn), or turns back where the corridor ends.
+ * Nothing here is live data: positions are a simulation seeded per order, so a visit always starts the
+ * same way.
+ */
+import * as THREE from 'three';
+import { prepare, type AssetId, type Prepared } from './assets';
+import { rng } from './builder';
+import { at, cumulative, signalState, type Lane, type Network, type V2 } from './network';
+
+interface Kind { id: AssetId; length: number; weight: number; mainOnly?: boolean; wheelAxis: 'x' | 'z'; wheelR: number; maxV: number }
+const KINDS: Kind[] = [
+  { id: 'car-sedan', length: 4.4, weight: 22, wheelAxis: 'x', wheelR: 0.31, maxV: 1 },
+  { id: 'car-hatchback-sports', length: 3.9, weight: 20, wheelAxis: 'x', wheelR: 0.3, maxV: 1 },
+  { id: 'car-suv', length: 4.6, weight: 14, wheelAxis: 'x', wheelR: 0.36, maxV: 1 },
+  { id: 'car-taxi', length: 4.4, weight: 10, wheelAxis: 'x', wheelR: 0.31, maxV: 1 },
+  { id: 'car-van', length: 4.9, weight: 7, wheelAxis: 'x', wheelR: 0.33, maxV: 0.9 },
+  { id: 'car-delivery', length: 6, weight: 6, wheelAxis: 'x', wheelR: 0.4, maxV: 0.85 },
+  { id: 'car-truck', length: 7.2, weight: 5, mainOnly: true, wheelAxis: 'x', wheelR: 0.48, maxV: 0.75 },
+  { id: 'car-garbage-truck', length: 7.5, weight: 2, mainOnly: true, wheelAxis: 'x', wheelR: 0.48, maxV: 0.7 },
+  { id: 'bus', length: 11, weight: 6, mainOnly: true, wheelAxis: 'z', wheelR: 0.5, maxV: 0.8 },
+];
+
+// Intelligent Driver Model parameters.
+const A = 1.6;
+const B = 3;
+const T = 1.3;
+const S0 = 2.5;
+
+/** A path a vehicle can be on: a lane, or a short connector curve between two lanes. */
+interface Path { pts: V2[]; cum: number[]; len: number; lane: Lane | null; to: Lane | null }
+
+interface Vehicle {
+  kind: Kind;
+  obj: THREE.Object3D;
+  wheels: THREE.Object3D[];
+  path: Path;
+  s: number;
+  v: number;
+  next: Lane;
+  r: () => number;
+  spin: number;
+}
+
+export interface Traffic {
+  group: THREE.Group;
+  /** Advance the simulation. `t` is the server clock in seconds (signal phases), dt in seconds. */
+  update: (dt: number, t: number, focus: THREE.Vector3, rider: { lane: Lane | null; s: number } | null) => void;
+  count: () => number;
+  dispose: () => void;
+}
+
+const connectorCache = new Map<string, Path>();
+function connector(a: Lane, b: Lane): Path {
+  const key = `${a.id}>${b.id}`;
+  let p = connectorCache.get(key);
+  if (p) return p;
+  const e = a.pts[a.pts.length - 1]!;
+  const s = b.pts[0]!;
+  const ea = at(a.pts, a.cum, a.len - 0.3);
+  const sb = at(b.pts, b.cum, 0.3);
+  const gap = Math.hypot(s[0] - e[0], s[1] - e[1]);
+  const pts: V2[] = [];
+  if (gap < 0.5) pts.push(e, s);
+  else {
+    // Cubic Bézier along both lanes' directions: a smooth turn (or a U-turn at a dead end).
+    const k = Math.max(2, gap * 0.55);
+    const c1: V2 = [e[0] + ea.dx * k, e[1] + ea.dz * k];
+    const c2: V2 = [s[0] - sb.dx * k, s[1] - sb.dz * k];
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      const u = 1 - t;
+      pts.push([
+        u * u * u * e[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * s[0],
+        u * u * u * e[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * s[1],
+      ]);
+    }
+  }
+  const cum = cumulative(pts);
+  p = { pts, cum, len: cum[cum.length - 1] ?? 0, lane: null, to: b };
+  connectorCache.set(key, p);
+  return p;
+}
+const lanePath = (l: Lane): Path => ({ pts: l.pts, cum: l.cum, len: l.len, lane: l, to: null });
+
+export async function buildTraffic(net: Network, seed: number, lite: boolean, isAlive: () => boolean): Promise<Traffic> {
+  connectorCache.clear();
+  const group = new THREE.Group();
+  group.name = 'traffic';
+  const r = rng(seed ^ 0x51f15e);
+  const lanes = net.lanes.filter((l) => l.len > 15);
+  const main = (l: Lane) => l.road.cls === 'trunk' || l.road.cls === 'primary' || l.road.cls === 'secondary' || l.road.isRoute;
+
+  // Prepared models (shared geometry; each vehicle is a light clone).
+  const models = new Map<AssetId, Prepared>();
+  await Promise.all(
+    KINDS.map(async (k) => {
+      try {
+        models.set(k.id, await prepare(k.id, { length: k.length, faceZ: true }));
+      } catch {
+        /* missing model: that kind is skipped */
+      }
+    }),
+  );
+  if (!isAlive()) return { group, update: () => {}, count: () => 0, dispose: () => {} };
+  const kinds = KINDS.filter((k) => models.has(k.id));
+
+  const vehicles: Vehicle[] = [];
+  const cap = lite ? 70 : 180;
+  const spacing = (l: Lane) => (main(l) ? 38 : 60) * (lite ? 1.6 : 1);
+  for (const lane of lanes) {
+    if (vehicles.length >= cap || !kinds.length) break;
+    let s = 5 + r() * spacing(lane);
+    while (s < lane.len - 8 && vehicles.length < cap) {
+      const pool = kinds.filter((k) => !k.mainOnly || main(lane));
+      let pick = r() * pool.reduce((a, k) => a + k.weight, 0);
+      const kind = pool.find((k) => (pick -= k.weight) < 0) ?? pool[0]!;
+      const obj = models.get(kind.id)!.object.clone(true);
+      const wheels: THREE.Object3D[] = [];
+      obj.traverse((o) => {
+        if (/wheel/i.test(o.name)) wheels.push(o);
+      });
+      // Body colour variety on the plain cars (Kenney models share one palette texture: tint instead).
+      if (kind.id === 'car-sedan' || kind.id === 'car-hatchback-sports' || kind.id === 'car-suv') {
+        const tint = new THREE.Color().setHSL(r(), 0.15 + r() * 0.35, 0.45 + r() * 0.4);
+        obj.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && /body/i.test(m.name)) {
+            m.material = (m.material as THREE.MeshStandardMaterial).clone();
+            (m.material as THREE.MeshStandardMaterial).color.copy(tint);
+          }
+        });
+      }
+      group.add(obj);
+      const vr = rng(Math.floor(r() * 1e9));
+      vehicles.push({ kind, obj, wheels, path: lanePath(lane), s, v: lane.v0 * kind.maxV * (0.6 + r() * 0.3), next: pickNext(lane, vr), r: vr, spin: 0 });
+      s += Math.max(kind.length + 6, spacing(lane) * (0.6 + r() * 0.8));
+    }
+  }
+
+  function pickNext(l: Lane, vr: () => number): Lane {
+    const opts = l.next.length ? l.next : [l];
+    return opts[Math.floor(vr() * opts.length)]!;
+  }
+
+  // Per-path occupancy, rebuilt each frame for leader search.
+  const onPath = new Map<Path, Vehicle[]>();
+  const tmp = new THREE.Vector3();
+
+  const update: Traffic['update'] = (dt, t, focus, rider) => {
+    if (dt <= 0) return;
+    onPath.clear();
+    for (const v of vehicles) {
+      const l = onPath.get(v.path);
+      if (l) l.push(v);
+      else onPath.set(v.path, [v]);
+    }
+    for (const list of onPath.values()) list.sort((a, b) => a.s - b.s);
+
+    for (const v of vehicles) {
+      const v0 = (v.path.lane?.v0 ?? v.next.v0) * v.kind.maxV;
+      // Gap to the nearest obstacle ahead: a vehicle, a red light, or the delivery rider.
+      let gap = Infinity;
+      let dv = 0;
+      const list = onPath.get(v.path)!;
+      const i = list.indexOf(v);
+      const ahead = list[i + 1];
+      if (ahead) {
+        gap = ahead.s - v.s - (ahead.kind.length + v.kind.length) / 2;
+        dv = v.v - ahead.v;
+      } else {
+        // Look into the next path.
+        const nextPath = v.path.lane ? connector(v.path.lane, v.next) : sharedLanePath(v.path.to!);
+        const first = onPath.get(nextPath)?.[0];
+        if (first && first !== v) {
+          gap = v.path.len - v.s + first.s - (first.kind.length + v.kind.length) / 2;
+          dv = v.v - first.v;
+        }
+      }
+      if (v.path.lane) {
+        for (const stop of v.path.lane.stops) {
+          if (stop.s < v.s - 0.5) continue;
+          const st = signalState(stop.junction, stop.phaseA, t);
+          const d = stop.s - v.s - v.kind.length / 2;
+          // Amber: stop only if there is room to stop comfortably.
+          if (st === 'red' || (st === 'amber' && d > (v.v * v.v) / (2 * B))) {
+            if (d < gap) {
+              gap = d;
+              dv = v.v;
+            }
+          }
+          break;
+        }
+        if (rider && rider.lane === v.path.lane) {
+          const d = rider.s - v.s - (v.kind.length + 2) / 2;
+          if (d > -1 && d < gap) {
+            gap = Math.max(0.1, d);
+            dv = v.v - 6;
+          }
+        }
+      }
+      // Slow for the curve of a connector (turns), not only for traffic.
+      const vLimit = v.path.lane ? v0 : Math.min(v0, 5);
+      const sStar = S0 + Math.max(0, v.v * T + (v.v * dv) / (2 * Math.sqrt(A * B)));
+      const acc = A * (1 - Math.pow(v.v / Math.max(0.1, vLimit), 4) - (Number.isFinite(gap) ? Math.pow(sStar / Math.max(0.1, gap), 2) : 0));
+      v.v = Math.max(0, v.v + Math.max(-8, acc) * dt);
+      const ds = v.v * dt;
+      v.s += ds;
+      v.spin += ds / v.kind.wheelR;
+
+      while (v.s > v.path.len) {
+        v.s -= v.path.len;
+        if (v.path.lane) {
+          v.path = connector(v.path.lane, v.next);
+        } else {
+          const lane = v.path.to!;
+          v.path = lanePath(lane);
+          v.next = pickNext(lane, v.r);
+        }
+      }
+      // Keep one shared Path object per lane, so leader search finds vehicles on the same lane.
+      if (v.path.lane) v.path = sharedLanePath(v.path.lane);
+
+      const p = at(v.path.pts, v.path.cum, v.s);
+      const near = Math.hypot(p.x - focus.x, p.z - focus.z) < (lite ? 170 : 260);
+      v.obj.visible = near;
+      if (!near) continue;
+      v.obj.position.set(p.x, 0, p.z);
+      // Heading from a short look-ahead, so turns are smooth.
+      const q = at(v.path.pts, v.path.cum, Math.min(v.path.len, v.s + 1.5));
+      tmp.set(q.x - p.x, 0, q.z - p.z);
+      if (tmp.lengthSq() > 1e-6) v.obj.rotation.y = Math.atan2(tmp.x, tmp.z);
+      for (const w of v.wheels) {
+        if (v.kind.wheelAxis === 'x') w.rotation.x = v.spin;
+        else w.rotation.z = -v.spin;
+      }
+    }
+  };
+
+  const shared = new Map<Lane, Path>();
+  function sharedLanePath(l: Lane): Path {
+    let p = shared.get(l);
+    if (!p) shared.set(l, (p = lanePath(l)));
+    return p;
+  }
+  for (const v of vehicles) if (v.path.lane) v.path = sharedLanePath(v.path.lane);
+
+  return {
+    group,
+    update,
+    count: () => vehicles.filter((v) => v.obj.visible).length,
+    dispose: () => {
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && /body/i.test(m.name)) (m.material as THREE.Material).dispose();
+      });
+      connectorCache.clear();
+    },
+  };
+}

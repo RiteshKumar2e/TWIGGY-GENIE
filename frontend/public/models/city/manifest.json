@@ -1,0 +1,542 @@
+{
+  "generated": "2026-12-23",
+  "note": "Every asset is CC0 or MIT. No attribution is legally required; sources are credited anyway.",
+  "models": [
+    {
+      "name": "island_tree_01",
+      "category": "tree",
+      "source": "https://polyhaven.com/a/island_tree_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "path": "models/city/island_tree_01.glb",
+      "dimensions_m": {
+        "x": 4.74,
+        "y": 5.02,
+        "z": 4.82
+      },
+      "triangles": 55251,
+      "animations": [],
+      "bytes": 1587544
+    },
+    {
+      "name": "island_tree_02",
+      "category": "tree",
+      "source": "https://polyhaven.com/a/island_tree_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "path": "models/city/island_tree_02.glb",
+      "dimensions_m": {
+        "x": 4.21,
+        "y": 3.4,
+        "z": 4.07
+      },
+      "triangles": 42690,
+      "animations": [],
+      "bytes": 1306748
+    },
+    {
+      "name": "shrub_01",
+      "category": "bush",
+      "source": "https://polyhaven.com/a/shrub_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "path": "models/city/shrub_01.glb",
+      "dimensions_m": {
+        "x": 2.59,
+        "y": 0.4,
+        "z": 0.22
+      },
+      "triangles": 38927,
+      "animations": [],
+      "bytes": 443136
+    },
+    {
+      "name": "shrub_02",
+      "category": "bush",
+      "source": "https://polyhaven.com/a/shrub_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "path": "models/city/shrub_02.glb",
+      "dimensions_m": {
+        "x": 6.05,
+        "y": 1.7,
+        "z": 2.29
+      },
+      "triangles": 10888,
+      "animations": [],
+      "bytes": 160852
+    },
+    {
+      "name": "shrub_04",
+      "category": "bush",
+      "source": "https://polyhaven.com/a/shrub_04",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "path": "models/city/shrub_04.glb",
+      "dimensions_m": {
+        "x": 0.58,
+        "y": 0.22,
+        "z": 0.15
+      },
+      "triangles": 10894,
+      "animations": [],
+      "bytes": 163376
+    },
+    {
+      "name": "grass_medium_01",
+      "category": "grass",
+      "source": "https://polyhaven.com/a/grass_medium_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "path": "models/city/grass_medium_01.glb",
+      "dimensions_m": {
+        "x": 5.6,
+        "y": 0.34,
+        "z": 0.33
+      },
+      "triangles": 7419,
+      "animations": [],
+      "bytes": 148136
+    },
+    {
+      "name": "street_lamp_01",
+      "category": "street furniture",
+      "source": "https://polyhaven.com/a/street_lamp_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Josh Dean"
+      ],
+      "path": "models/city/street_lamp_01.glb",
+      "dimensions_m": {
+        "x": 0.7,
+        "y": 3.87,
+        "z": 0.39
+      },
+      "triangles": 15305,
+      "animations": [],
+      "bytes": 120656
+    },
+    {
+      "name": "modular_electricity_poles",
+      "category": "street furniture",
+      "source": "https://polyhaven.com/a/modular_electricity_poles",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "path": "models/city/modular_electricity_poles.glb",
+      "dimensions_m": {
+        "x": 13.12,
+        "y": 7,
+        "z": 1.96
+      },
+      "triangles": 59710,
+      "animations": [],
+      "bytes": 1019432
+    },
+    {
+      "name": "metal_trash_can",
+      "category": "street furniture",
+      "source": "https://polyhaven.com/a/metal_trash_can",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "GurJas Studios"
+      ],
+      "path": "models/city/metal_trash_can.glb",
+      "dimensions_m": {
+        "x": 1.78,
+        "y": 0.91,
+        "z": 0.55
+      },
+      "triangles": 6978,
+      "animations": [],
+      "bytes": 142536
+    },
+    {
+      "name": "plastic_crate_01",
+      "category": "market",
+      "source": "https://polyhaven.com/a/plastic_crate_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "PierreB3D"
+      ],
+      "path": "models/city/plastic_crate_01.glb",
+      "dimensions_m": {
+        "x": 0.3,
+        "y": 0.26,
+        "z": 0.41
+      },
+      "triangles": 10348,
+      "animations": [],
+      "bytes": 172152
+    },
+    {
+      "name": "planter_box_01",
+      "category": "yard",
+      "source": "https://polyhaven.com/a/planter_box_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "path": "models/city/planter_box_01.glb",
+      "dimensions_m": {
+        "x": 0.91,
+        "y": 0.42,
+        "z": 0.41
+      },
+      "triangles": 4046,
+      "animations": [],
+      "bytes": 71728
+    },
+    {
+      "name": "car-sedan",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-sedan.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.3,
+        "z": 2.55
+      },
+      "triangles": 2032,
+      "animations": [],
+      "bytes": 28400
+    },
+    {
+      "name": "car-hatchback-sports",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-hatchback-sports.glb",
+      "dimensions_m": {
+        "x": 1.3,
+        "y": 1.1,
+        "z": 2.85
+      },
+      "triangles": 2088,
+      "animations": [],
+      "bytes": 28860
+    },
+    {
+      "name": "car-suv",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-suv.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.3,
+        "z": 2.7
+      },
+      "triangles": 2474,
+      "animations": [],
+      "bytes": 35388
+    },
+    {
+      "name": "car-taxi",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-taxi.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.5,
+        "z": 2.75
+      },
+      "triangles": 2072,
+      "animations": [],
+      "bytes": 29740
+    },
+    {
+      "name": "car-van",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-van.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.35,
+        "z": 2.75
+      },
+      "triangles": 2082,
+      "animations": [],
+      "bytes": 28908
+    },
+    {
+      "name": "car-truck",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-truck.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.3,
+        "z": 2.95
+      },
+      "triangles": 2082,
+      "animations": [],
+      "bytes": 28876
+    },
+    {
+      "name": "car-delivery",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-delivery.glb",
+      "dimensions_m": {
+        "x": 1.5,
+        "y": 1.65,
+        "z": 3.25
+      },
+      "triangles": 2476,
+      "animations": [],
+      "bytes": 32188
+    },
+    {
+      "name": "car-garbage-truck",
+      "category": "vehicle",
+      "source": "https://kenney.nl/assets/car-kit (mirror https://opengameart.org/content/car-kit)",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Kenney"
+      ],
+      "path": "models/city/car-garbage-truck.glb",
+      "dimensions_m": {
+        "x": 1.6,
+        "y": 1.6,
+        "z": 3.45
+      },
+      "triangles": 3124,
+      "animations": [],
+      "bytes": 41580
+    },
+    {
+      "name": "bus",
+      "category": "vehicle",
+      "source": "https://opengameart.org/content/lowpoly-public-transport",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Quaternius"
+      ],
+      "path": "models/city/bus.glb",
+      "dimensions_m": {
+        "x": 4.09,
+        "y": 1.68,
+        "z": 1.74
+      },
+      "triangles": 1526,
+      "animations": [],
+      "bytes": 17400
+    },
+    {
+      "name": "traffic-light",
+      "category": "traffic signal",
+      "source": "https://opengameart.org/content/lowpoly-modular-street-pack",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Quaternius"
+      ],
+      "path": "models/city/traffic-light.glb",
+      "dimensions_m": {
+        "x": 0.12,
+        "y": 0.87,
+        "z": 0.09
+      },
+      "triangles": 352,
+      "animations": [],
+      "bytes": 8120
+    },
+    {
+      "name": "streetlight",
+      "category": "street furniture",
+      "source": "https://opengameart.org/content/lowpoly-modular-street-pack",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Quaternius"
+      ],
+      "path": "models/city/streetlight.glb",
+      "dimensions_m": {
+        "x": 0.13,
+        "y": 1.09,
+        "z": 0.13
+      },
+      "triangles": 1028,
+      "animations": [],
+      "bytes": 16416
+    }
+  ],
+  "textures": [
+    {
+      "name": "asphalt_02",
+      "use": "road surface",
+      "source": "https://polyhaven.com/a/asphalt_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "path": "textures/city/asphalt_02_{diff,nor,rough}.webp",
+      "real_world_size_m": 3,
+      "bytes": 183368
+    },
+    {
+      "name": "hexagonal_concrete_paving",
+      "use": "sidewalk pavers",
+      "source": "https://polyhaven.com/a/hexagonal_concrete_paving",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Stephan Seeliger"
+      ],
+      "path": "textures/city/hexagonal_concrete_paving_{diff,nor,rough}.webp",
+      "real_world_size_m": 1.6,
+      "bytes": 86370
+    },
+    {
+      "name": "concrete_pavement_02",
+      "use": "kerb",
+      "source": "https://polyhaven.com/a/concrete_pavement_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "path": "textures/city/concrete_pavement_02_{diff,nor,rough}.webp",
+      "real_world_size_m": 1.8,
+      "bytes": 97060
+    },
+    {
+      "name": "white_plaster_rough_01",
+      "use": "house wall (tinted per building)",
+      "source": "https://polyhaven.com/a/white_plaster_rough_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "path": "textures/city/white_plaster_rough_01_{diff,nor,rough}.webp",
+      "real_world_size_m": 1,
+      "bytes": 125494
+    },
+    {
+      "name": "painted_plaster_wall",
+      "use": "house wall",
+      "source": "https://polyhaven.com/a/painted_plaster_wall",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "path": "textures/city/painted_plaster_wall_{diff,nor,rough}.webp",
+      "real_world_size_m": 2,
+      "bytes": 19144
+    },
+    {
+      "name": "red_brick_plaster_patch_02",
+      "use": "older wall",
+      "source": "https://polyhaven.com/a/red_brick_plaster_patch_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "path": "textures/city/red_brick_plaster_patch_02_{diff,nor,rough}.webp",
+      "real_world_size_m": 1.5,
+      "bytes": 144732
+    },
+    {
+      "name": "concrete_wall_006",
+      "use": "apartment wall",
+      "source": "https://polyhaven.com/a/concrete_wall_006",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Dario Barresi",
+        "Charlotte Baglioni"
+      ],
+      "path": "textures/city/concrete_wall_006_{diff,nor,rough}.webp",
+      "real_world_size_m": 2,
+      "bytes": 77008
+    },
+    {
+      "name": "painted_metal_shutter",
+      "use": "shop shutter",
+      "source": "https://polyhaven.com/a/painted_metal_shutter",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Dario Barresi",
+        "Rico Cilliers",
+        "Charlotte Baglioni"
+      ],
+      "path": "textures/city/painted_metal_shutter_{diff,nor,rough}.webp",
+      "real_world_size_m": 2,
+      "bytes": 35102
+    },
+    {
+      "name": "dirty_concrete",
+      "use": "flat roof",
+      "source": "https://polyhaven.com/a/dirty_concrete",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "path": "textures/city/dirty_concrete_{diff,nor,rough}.webp",
+      "real_world_size_m": 3,
+      "bytes": 109604
+    },
+    {
+      "name": "sparse_grass",
+      "use": "yard ground",
+      "source": "https://polyhaven.com/a/sparse_grass",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "path": "textures/city/sparse_grass_{diff,nor,rough}.webp",
+      "real_world_size_m": 2,
+      "bytes": 135998
+    },
+    {
+      "name": "red_laterite_soil_stones",
+      "use": "verge soil",
+      "source": "https://polyhaven.com/a/red_laterite_soil_stones",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "path": "textures/city/red_laterite_soil_stones_{diff,nor,rough}.webp",
+      "real_world_size_m": 2,
+      "bytes": 163762
+    }
+  ]
+}

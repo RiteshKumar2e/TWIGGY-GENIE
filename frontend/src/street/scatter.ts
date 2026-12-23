@@ -1,0 +1,198 @@
+/**
+ * Vegetation and street furniture, placed from the street layout (never on a carriageway, never in a
+ * building, never in a junction mouth) with a seeded generator: the same street looks the same on
+ * every visit. Placement is simulated: open data does not map individual trees or poles here.
+ */
+import * as THREE from 'three';
+import { instanced, prepare, type AssetId } from './assets';
+import { rng } from './builder';
+import { at, inCut, type Network } from './network';
+import { openSpans, KERB } from './roads';
+import type { BuildingsResult } from './buildings';
+
+export class SolidGrid {
+  private cells = new Map<string, number[]>();
+  constructor(private readonly solids: BuildingsResult['solids'], private readonly cell = 30) {
+    solids.forEach((s, i) => {
+      for (let gx = Math.floor(s.minX / cell); gx <= Math.floor(s.maxX / cell); gx++)
+        for (let gz = Math.floor(s.minZ / cell); gz <= Math.floor(s.maxZ / cell); gz++) {
+          const k = `${gx},${gz}`;
+          const l = this.cells.get(k);
+          if (l) l.push(i);
+          else this.cells.set(k, [i]);
+        }
+    });
+  }
+  /** Building top if (x, z) is inside a footprint grown by `pad` metres, else null. */
+  hit(x: number, z: number, pad = 0): number | null {
+    const l = this.cells.get(`${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`);
+    if (!l) return null;
+    for (const i of l) {
+      const s = this.solids[i]!;
+      if (x < s.minX - pad || x > s.maxX + pad || z < s.minZ - pad || z > s.maxZ + pad) continue;
+      if (inside(s.ring, x, z) || (pad > 0 && edgeDist(s.ring, x, z) < pad)) return s.top;
+    }
+    return null;
+  }
+}
+
+function inside(r: Array<[number, number]>, x: number, z: number) {
+  let c = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, zi] = r[i]!;
+    const [xj, zj] = r[j]!;
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi || 1e-9) + xi) c = !c;
+  }
+  return c;
+}
+function edgeDist(r: Array<[number, number]>, x: number, z: number) {
+  let best = Infinity;
+  for (let i = 0; i < r.length; i++) {
+    const [ax, az] = r[i]!;
+    const [bx, bz] = r[(i + 1) % r.length]!;
+    const ex = bx - ax;
+    const ez = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+    best = Math.min(best, Math.hypot(ax + t * ex - x, az + t * ez - z));
+  }
+  return best;
+}
+
+type Placement = { id: AssetId; x: number; y: number; z: number; rot: number; scale: number };
+
+export interface ScatterPlan {
+  items: Placement[];
+  /** Points where props stand (for pedestrians and the camera to keep clear of). */
+  blockers: Array<[number, number, number]>;
+}
+
+export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid, seed: number, lite: boolean): ScatterPlan {
+  const r = rng(seed);
+  const items: Placement[] = [];
+  const blockers: Array<[number, number, number]> = [];
+  const nearShop = (x: number, z: number, d: number) => b.shopFronts.some((s) => Math.hypot(s.x - x, s.z - z) < d);
+  const free = (x: number, z: number, pad: number) => solids.hit(x, z, pad) === null && net.roadClearance(x, z) > pad * 0.5;
+  const density = lite ? 0.55 : 1;
+
+  for (const road of net.roads) {
+    const spans = openSpans(road, 6);
+    const main = road.cls === 'trunk' || road.cls === 'primary' || road.cls === 'secondary';
+    for (const [s0, s1] of spans) {
+      for (const side of [1, -1] as const) {
+        // Street trees in the back of the sidewalk (or on the verge where there is none).
+        let s = s0 + 4 + r() * 8;
+        while (s < s1 - 4) {
+          const p = at(road.pts, road.cum, s);
+          const lat = road.hw + Math.max(1, road.sw) - 0.55;
+          const x = p.x + p.dz * side * lat;
+          const z = p.z - p.dx * side * lat;
+          if (r() < 0.7 * density && free(x, z, 1.4) && !nearShop(x, z, 5) && !inCut(road, s, 4)) {
+            const id: AssetId = r() < 0.5 ? 'island_tree_01' : 'island_tree_02';
+            items.push({ id, x, y: road.sw > 0 ? KERB : 0, z, rot: r() * Math.PI * 2, scale: 0.8 + r() * 0.45 });
+            blockers.push([x, z, 0.6]);
+          }
+          s += 14 + r() * 14;
+        }
+        // Bushes and grass between the sidewalk and the buildings.
+        s = s0 + r() * 6;
+        while (s < s1) {
+          const p = at(road.pts, road.cum, s);
+          const lat = road.hw + road.sw + 0.9 + r() * 1.6;
+          const x = p.x + p.dz * side * lat;
+          const z = p.z - p.dx * side * lat;
+          if (free(x, z, 0.8) && !nearShop(x, z, 3)) {
+            const k = r();
+            if (k < 0.35 * density) items.push({ id: (['shrub_01', 'shrub_02', 'shrub_04'] as const)[Math.floor(r() * 3)]!, x, y: 0, z, rot: r() * 6.28, scale: 0.7 + r() * 0.5 });
+            else if (k < 0.75 * density) items.push({ id: 'grass_medium_01', x, y: 0, z, rot: r() * 6.28, scale: 0.8 + r() * 0.6 });
+          }
+          s += 3 + r() * 5;
+        }
+      }
+      // Electricity poles along one kerb, street lamps along the other on main roads.
+      for (let s = s0 + 6; s < s1 - 3; s += 32 + r() * 8) {
+        const p = at(road.pts, road.cum, s);
+        const lat = road.hw + 0.45;
+        const x = p.x + p.dz * lat;
+        const z = p.z - p.dx * lat;
+        if (!free(x, z, 0.5) || nearShop(x, z, 2.5)) continue;
+        items.push({ id: 'modular_electricity_poles', x, y: road.sw > 0 ? KERB : 0, z, rot: Math.atan2(p.dx, p.dz), scale: 1 });
+        blockers.push([x, z, 0.4]);
+      }
+      if (main) {
+        for (let s = s0 + 15; s < s1 - 3; s += 30) {
+          const p = at(road.pts, road.cum, s);
+          const lat = -(road.hw + 0.45);
+          const x = p.x + p.dz * lat;
+          const z = p.z - p.dx * lat;
+          if (!free(x, z, 0.5) || nearShop(x, z, 2.5)) continue;
+          items.push({ id: 'street_lamp_01', x, y: KERB, z, rot: Math.atan2(-p.dz, p.dx), scale: 1 });
+          blockers.push([x, z, 0.3]);
+        }
+      }
+    }
+  }
+  // Market fronts: crates of produce on the pavement, and a bin now and then.
+  for (const f of b.shopFronts) {
+    if (f.kind === 2 || r() < 0.3) {
+      const n = 2 + Math.floor(r() * 4);
+      for (let i = 0; i < n; i++) {
+        const along = (i - n / 2) * 0.62;
+        const x = f.x - f.nx * 0.9 + f.nz * along;
+        const z = f.z - f.nz * 0.9 - f.nx * along;
+        items.push({ id: 'plastic_crate_01', x, y: KERB + (i % 3 === 2 ? 0.32 : 0), z, rot: Math.atan2(f.nx, f.nz) + (r() - 0.5) * 0.2, scale: 1 });
+        blockers.push([x, z, 0.4]);
+      }
+    } else if (r() < 0.35) {
+      const x = f.x + f.nz * (f.width / 2 - 0.4);
+      const z = f.z - f.nx * (f.width / 2 - 0.4);
+      items.push({ id: 'metal_trash_can', x, y: KERB, z, rot: r() * 6.28, scale: 1 });
+      blockers.push([x, z, 0.4]);
+    } else if (r() < 0.3) {
+      items.push({ id: 'planter_box_01', x: f.x - f.nx * 0.5, y: KERB, z: f.z - f.nz * 0.5, rot: Math.atan2(f.nx, f.nz), scale: 1 });
+    }
+  }
+  return { items, blockers };
+}
+
+/** Real-world sizes the models are scaled to (metres). */
+const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
+  island_tree_01: { height: 8.5 },
+  island_tree_02: { height: 7.5 },
+  shrub_01: { height: 1.1 },
+  shrub_02: { height: 0.9 },
+  shrub_04: { height: 0.8 },
+  grass_medium_01: { height: 0.45 },
+  modular_electricity_poles: { height: 9 },
+  street_lamp_01: { height: 7.5 },
+  metal_trash_can: { height: 0.95 },
+  plastic_crate_01: { height: 0.3 },
+  planter_box_01: { height: 0.6 },
+};
+
+/** Load the models in the plan and add them as instanced meshes (progressively, as each loads). */
+export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive: () => boolean, lite: boolean): Promise<string[]> {
+  const byId = new Map<AssetId, Placement[]>();
+  for (const it of plan.items) {
+    const l = byId.get(it.id);
+    if (l) l.push(it);
+    else byId.set(it.id, [it]);
+  }
+  const missing: string[] = [];
+  await Promise.all(
+    [...byId].map(async ([id, list]) => {
+      try {
+        const p = await prepare(id, { ...SIZE[id], shadows: !lite || id.includes('tree') });
+        if (!isAlive()) return;
+        const m = new THREE.Matrix4();
+        const q = new THREE.Quaternion();
+        const mats = list.map((it) => m.clone().compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.rot).clone(), new THREE.Vector3(it.scale, it.scale, it.scale)));
+        const g = instanced(p, mats, { castShadow: !lite || id.includes('tree') || id.includes('pole') });
+        g.name = id;
+        parent.add(g);
+      } catch {
+        missing.push(id);
+      }
+    }),
+  );
+  return missing;
+}

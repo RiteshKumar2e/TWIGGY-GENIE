@@ -18,7 +18,6 @@ import { WALKER_IDS, customerHumanId, loadHuman, preloadHumans, warmUp, type Hum
 // The delivery partner is in every tracking view: start fetching as soon as the map code loads.
 preloadHumans(['partner']);
 import { buildStreet, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
-import { GOOGLE_TILES_KEY } from '../lib/googleTiles';
 
 /**
  * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
@@ -570,7 +569,8 @@ const angleLerp = (a: number, b: number, t: number) => a + ((((b - a) % 360) + 5
  * route), evaluated every frame, so it moves continuously and matches what the server reports.
  */
 /** Street-level view on Google's real 3D city: its own chunk, loaded only when opened. */
-const StreetView3D = lazy(() => import('./StreetView3D').then((m) => ({ default: m.StreetView3D })));
+// Street-level follow view: its own three.js scene, loaded only when opened.
+const StreetScene = lazy(() => import('../street/StreetScene').then((m) => ({ default: m.StreetScene })));
 
 export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const box = useRef<HTMLDivElement>(null);
@@ -1021,11 +1021,11 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     <div className="relative size-full">
       <div ref={box} className="size-full" aria-label="Delivery map" role="region" />
       {streetView && (
-        <Suspense fallback={<div className="absolute inset-0 z-20 grid place-items-center bg-[#bcd3e6] text-sm text-ink-soft">Loading street view…</div>}>
-          <StreetView3D tracking={tracking} onClose={() => setStreetView(false)} />
+        <Suspense fallback={<div className="absolute inset-0 z-20 grid place-items-center bg-[#cfdbe4] text-sm text-ink-soft">Loading street view…</div>}>
+          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={() => setStreetView(false)} />
         </Suspense>
       )}
-      {GOOGLE_TILES_KEY && tracking.route && !streetView && (moving || arrived) && (
+      {tracking.route && !streetView && (
         <button
           type="button"
           onClick={() => setStreetView(true)}
@@ -1051,7 +1051,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
             <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets (OpenStreetMap), building outlines (Overture Maps), the road route and your delivery pin.</p>
             <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights and façade details where none are mapped, the delivery partner and customer, and your house model at the door.</p>
-            {GOOGLE_TILES_KEY && <p><span className="font-medium text-ink">Street view:</span> the city is Google's real 3D capture; only the rider is simulated.</p>}
+            <p><span className="font-medium text-ink">Street view:</span> real street layout and building outlines; traffic, people, façades and trees are simulated.</p>
           </div>
         </details>
         <button

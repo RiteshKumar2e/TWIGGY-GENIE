@@ -66,7 +66,8 @@ export function buildRoads(net: Network, anisotropy: number): { group: THREE.Gro
     // Zebra crossings across each junction mouth, and stop lines on signalised approaches.
     for (const j of net.junctions) {
       for (const arm of j.arms) {
-        if (arm.road !== road || hw * 2 < 6) continue;
+        // Zebra crossings and stop lines where a signal controls the junction.
+        if (arm.road !== road || hw * 2 < 6 || !j.signal) continue;
         for (const sgn of [-1, 1]) {
           const sZebra = arm.s + sgn * (arm.r - 1.6);
           if (sZebra < 1 || sZebra > road.len - 1) continue;

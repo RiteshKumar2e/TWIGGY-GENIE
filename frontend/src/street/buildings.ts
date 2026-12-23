@@ -320,14 +320,16 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     let ring: V2[] = [];
     for (let k = 0; k + 1 < b.ring.length; k += 2) ring.push([b.ring[k]!, b.ring[k + 1]!]);
     if (area(ring) < 0) ring = ring.reverse(); // positive area: the left-hand normal of each edge points out
-    // Never on a carriageway: drop footprints that reach into a road (data sets disagree by metres).
+    // Never in the rider's way: drop a footprint that reaches into the route's carriageway or that a
+    // road centreline runs through (the two data sets disagree by a few metres here and there).
     for (let k = 0; k < ring.length; k++) {
       const p = ring[k]!;
       const q = ring[(k + 1) % ring.length]!;
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
       for (let s = 0; s <= len; s += 1.5) {
         const f = len ? s / len : 0;
-        if (net.roadClearance(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f) < 0.3) return;
+        const n = net.nearest(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f);
+        if (n.road && (n.d < 1.2 || (n.road.isRoute && n.d < n.road.hw + 0.3))) return;
       }
     }
     const r = rng(Math.floor(b.seed * 1e9) + 7);

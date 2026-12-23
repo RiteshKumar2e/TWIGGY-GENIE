@@ -107,36 +107,55 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
   if (!isAlive()) return { group, update: () => {}, count: () => 0, dispose: () => {} };
   const kinds = KINDS.filter((k) => models.has(k.id));
 
+  // A fixed pool of vehicles kept around the rider: placed on lane points by distance, and recycled
+  // from far behind to well ahead (out in the haze), so traffic stays dense wherever the rider is.
+  const samples: Array<{ lane: Lane; s: number; x: number; z: number }> = [];
+  for (const lane of lanes) for (let s = 6; s < lane.len - 6; s += 22) {
+    const p = at(lane.pts, lane.cum, s);
+    samples.push({ lane, s, x: p.x, z: p.z });
+  }
   const vehicles: Vehicle[] = [];
-  const cap = lite ? 70 : 180;
-  const spacing = (l: Lane) => (main(l) ? 38 : 60) * (lite ? 1.6 : 1);
-  for (const lane of lanes) {
-    if (vehicles.length >= cap || !kinds.length) break;
-    let s = 5 + r() * spacing(lane);
-    while (s < lane.len - 8 && vehicles.length < cap) {
-      const pool = kinds.filter((k) => !k.mainOnly || main(lane));
-      let pick = r() * pool.reduce((a, k) => a + k.weight, 0);
-      const kind = pool.find((k) => (pick -= k.weight) < 0) ?? pool[0]!;
-      const obj = models.get(kind.id)!.object.clone(true);
-      const wheels: THREE.Object3D[] = [];
+  const cap = lite ? 36 : 80;
+  for (let i = 0; i < cap && kinds.length && samples.length; i++) {
+    let pick = r() * kinds.reduce((a, k) => a + k.weight, 0);
+    const kind = kinds.find((k) => (pick -= k.weight) < 0) ?? kinds[0]!;
+    const obj = models.get(kind.id)!.object.clone(true);
+    const wheels: THREE.Object3D[] = [];
+    obj.traverse((o) => {
+      if (/wheel/i.test(o.name)) wheels.push(o);
+    });
+    // Body colour variety on the plain cars (Kenney models share one palette texture: tint instead).
+    if (kind.id === 'car-sedan' || kind.id === 'car-hatchback-sports' || kind.id === 'car-suv') {
+      const tint = new THREE.Color().setHSL(r(), 0.15 + r() * 0.35, 0.45 + r() * 0.4);
       obj.traverse((o) => {
-        if (/wheel/i.test(o.name)) wheels.push(o);
+        const m = o as THREE.Mesh;
+        if (m.isMesh && /body/i.test(m.name)) {
+          m.material = (m.material as THREE.MeshStandardMaterial).clone();
+          (m.material as THREE.MeshStandardMaterial).color.copy(tint);
+        }
       });
-      // Body colour variety on the plain cars (Kenney models share one palette texture: tint instead).
-      if (kind.id === 'car-sedan' || kind.id === 'car-hatchback-sports' || kind.id === 'car-suv') {
-        const tint = new THREE.Color().setHSL(r(), 0.15 + r() * 0.35, 0.45 + r() * 0.4);
-        obj.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (m.isMesh && /body/i.test(m.name)) {
-            m.material = (m.material as THREE.MeshStandardMaterial).clone();
-            (m.material as THREE.MeshStandardMaterial).color.copy(tint);
-          }
-        });
-      }
-      group.add(obj);
-      const vr = rng(Math.floor(r() * 1e9));
-      vehicles.push({ kind, obj, wheels, path: lanePath(lane), s, v: lane.v0 * kind.maxV * (0.6 + r() * 0.3), next: pickNext(lane, vr), r: vr, spin: 0 });
-      s += Math.max(kind.length + 6, spacing(lane) * (0.6 + r() * 0.8));
+    }
+    obj.visible = false;
+    group.add(obj);
+    const vr = rng(Math.floor(r() * 1e9));
+    const lane = samples[0]!.lane;
+    vehicles.push({ kind, obj, wheels, path: lanePath(lane), s: 0, v: 0, next: lane, r: vr, spin: 0 });
+  }
+
+  /** Move a vehicle to a free lane point between `min` and `max` metres from `around`. */
+  function spawn(v: Vehicle, around: THREE.Vector3, min: number, max: number) {
+    for (let tries = 0; tries < 40; tries++) {
+      const c = samples[Math.floor(v.r() * samples.length)]!;
+      const d = Math.hypot(c.x - around.x, c.z - around.z);
+      if (d < min || d > max) continue;
+      if (v.kind.mainOnly && !main(c.lane)) continue;
+      const path = sharedLanePath(c.lane);
+      if (vehicles.some((o) => o !== v && o.path === path && Math.abs(o.s - c.s) < 18)) continue;
+      v.path = path;
+      v.s = c.s;
+      v.v = c.lane.v0 * v.kind.maxV * (0.5 + v.r() * 0.3);
+      v.next = pickNext(c.lane, v.r);
+      return;
     }
   }
 
@@ -148,9 +167,23 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
   // Per-path occupancy, rebuilt each frame for leader search.
   const onPath = new Map<Path, Vehicle[]>();
   const tmp = new THREE.Vector3();
+  let placed = false;
+  let recycleAt = 0;
 
   const update: Traffic['update'] = (dt, t, focus, rider) => {
     if (dt <= 0) return;
+    if (!placed) {
+      placed = true;
+      for (const v of vehicles) spawn(v, focus, 10, lite ? 170 : 260);
+    }
+    recycleAt -= dt;
+    if (recycleAt <= 0) {
+      recycleAt = 0.5;
+      for (const v of vehicles) {
+        const p = at(v.path.pts, v.path.cum, v.s);
+        if (Math.hypot(p.x - focus.x, p.z - focus.z) > (lite ? 220 : 330)) spawn(v, focus, lite ? 120 : 160, lite ? 200 : 300);
+      }
+    }
     onPath.clear();
     for (const v of vehicles) {
       const l = onPath.get(v.path);
@@ -245,7 +278,6 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     if (!p) shared.set(l, (p = lanePath(l)));
     return p;
   }
-  for (const v of vehicles) if (v.path.lane) v.path = sharedLanePath(v.path.lane);
 
   return {
     group,

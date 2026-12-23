@@ -34,7 +34,8 @@ export interface DataResult {
 
 const Z = 14;
 const N = 2 ** Z;
-const KEEP: Record<string, RoadClass> = { motorway: 'trunk', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', minor: 'minor', service: 'service' };
+// Service ways (driveways, parking aisles) are left out: at this zoom they are generalised and clutter the street.
+const KEEP: Record<string, RoadClass> = { motorway: 'trunk', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', minor: 'minor' };
 const FOOD = /restaurant|fast_food|cafe|food_court|bakery|ice_cream|bar|pub/;
 const MARKET = /marketplace|greengrocer|grocery|supermarket|convenience|butcher|kiosk/;
 

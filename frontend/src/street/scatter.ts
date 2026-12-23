@@ -102,14 +102,14 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           const z = p.z - p.dx * side * lat;
           if (free(x, z, 0.8) && !nearShop(x, z, 3)) {
             const k = r();
-            if (k < 0.35 * density) items.push({ id: (['shrub_01', 'shrub_02', 'shrub_04'] as const)[Math.floor(r() * 3)]!, x, y: 0, z, rot: r() * 6.28, scale: 0.7 + r() * 0.5 });
+            if (k < 0.3 * density) items.push({ id: 'shrub_02', x, y: 0, z, rot: r() * 6.28, scale: 0.55 + r() * 0.6 });
             else if (k < 0.75 * density) items.push({ id: 'grass_medium_01', x, y: 0, z, rot: r() * 6.28, scale: 0.8 + r() * 0.6 });
           }
           s += 3 + r() * 5;
         }
       }
-      // Electricity poles along one kerb, street lamps along the other on main roads.
-      for (let s = s0 + 6; s < s1 - 3; s += 32 + r() * 8) {
+      // Electricity poles along one kerb (not on service lanes), street lamps on main roads.
+      if (road.cls !== 'service') for (let s = s0 + 8; s < s1 - 3; s += 42 + r() * 10) {
         const p = at(road.pts, road.cum, s);
         const lat = road.hw + 0.45;
         const x = p.x + p.dz * lat;
@@ -119,7 +119,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
         blockers.push([x, z, 0.4]);
       }
       if (main) {
-        for (let s = s0 + 15; s < s1 - 3; s += 30) {
+        for (let s = s0 + 18; s < s1 - 3; s += 36) {
           const p = at(road.pts, road.cum, s);
           const lat = -(road.hw + 0.45);
           const x = p.x + p.dz * lat;
@@ -159,10 +159,10 @@ const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
   island_tree_01: { height: 8.5 },
   island_tree_02: { height: 7.5 },
   shrub_01: { height: 1.1 },
-  shrub_02: { height: 0.9 },
+  shrub_02: { height: 1.4 },
   shrub_04: { height: 0.8 },
-  grass_medium_01: { height: 0.45 },
-  modular_electricity_poles: { height: 9 },
+  grass_medium_01: { height: 0.35 },
+  modular_electricity_poles: { height: 8 },
   street_lamp_01: { height: 7.5 },
   metal_trash_can: { height: 0.95 },
   plastic_crate_01: { height: 0.3 },
@@ -170,7 +170,17 @@ const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
 };
 
 /** Load the models in the plan and add them as instanced meshes (progressively, as each loads). */
-export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive: () => boolean, lite: boolean): Promise<string[]> {
+/** How far away each kind is still drawn (metres): small things vanish into the fog first. */
+const VIEW: Partial<Record<AssetId, number>> = { island_tree_01: 320, island_tree_02: 320, modular_electricity_poles: 240, street_lamp_01: 240, shrub_02: 110, grass_medium_01: 60, plastic_crate_01: 70, metal_trash_can: 80, planter_box_01: 80 };
+const CHUNK = 120;
+
+export interface ScatterLayer { missing: string[]; update: (camera: THREE.Vector3) => void }
+
+/**
+ * Load the models in the plan and add them as instanced meshes, one group per 120 m cell, so the
+ * renderer culls cells outside the view and cells beyond each kind's view distance are hidden.
+ */
+export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive: () => boolean, lite: boolean): Promise<ScatterLayer> {
   const byId = new Map<AssetId, Placement[]>();
   for (const it of plan.items) {
     const l = byId.get(it.id);
@@ -178,21 +188,38 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
     else byId.set(it.id, [it]);
   }
   const missing: string[] = [];
+  const chunks: Array<{ g: THREE.Group; x: number; z: number; far: number }> = [];
   await Promise.all(
     [...byId].map(async ([id, list]) => {
       try {
         const p = await prepare(id, { ...SIZE[id], shadows: !lite || id.includes('tree') });
         if (!isAlive()) return;
-        const m = new THREE.Matrix4();
+        const cells = new Map<string, Placement[]>();
+        for (const it of list) {
+          const k = `${Math.floor(it.x / CHUNK)},${Math.floor(it.z / CHUNK)}`;
+          const c = cells.get(k);
+          if (c) c.push(it);
+          else cells.set(k, [it]);
+        }
         const q = new THREE.Quaternion();
-        const mats = list.map((it) => m.clone().compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.rot).clone(), new THREE.Vector3(it.scale, it.scale, it.scale)));
-        const g = instanced(p, mats, { castShadow: !lite || id.includes('tree') || id.includes('pole') });
-        g.name = id;
-        parent.add(g);
+        const up = new THREE.Vector3(0, 1, 0);
+        for (const [k, items] of cells) {
+          const mats = items.map((it) => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot).clone(), new THREE.Vector3(it.scale, it.scale, it.scale)));
+          const g = instanced(p, mats, { castShadow: !lite ? id !== 'grass_medium_01' && id !== 'plastic_crate_01' : id.includes('tree') });
+          g.name = `${id}@${k}`;
+          const [cx, cz] = k.split(',').map(Number) as [number, number];
+          chunks.push({ g, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far: (VIEW[id] ?? 200) * (lite ? 0.7 : 1) });
+          parent.add(g);
+        }
       } catch {
         missing.push(id);
       }
     }),
   );
-  return missing;
+  return {
+    missing,
+    update: (cam) => {
+      for (const c of chunks) c.g.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < c.far + CHUNK * 0.71;
+    },
+  };
 }

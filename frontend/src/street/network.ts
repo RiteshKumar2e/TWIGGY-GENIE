@@ -66,6 +66,8 @@ export interface Network {
   walkways: Walkway[];
   /** Distance from a point to the nearest carriageway edge (negative inside a road). */
   roadClearance: (x: number, z: number) => number;
+  /** Nearest road centreline to a point: distance and road. */
+  nearest: (x: number, z: number) => { d: number; road: Road | null };
 }
 
 // ---------------------------------------------------------------------------
@@ -322,8 +324,18 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     j.axis = j.arms.find((a) => a.road.isRoute)?.road ?? j.arms.reduce((m, a) => (RANK[a.road.cls] > RANK[m.road.cls] ? a : m)).road;
     const ranks = j.arms.map((a) => RANK[a.road.cls]).sort((a, b) => b - a);
     const distinct = new Set(j.arms.map((a) => a.road.id)).size;
-    // Signals where a real crossing of busy roads happens (two roads, both tertiary or above).
-    j.signal = distinct >= 2 && (ranks[1] ?? 0) >= 2;
+    // Signals only where busy roads cross: the rider's road meeting a tertiary-or-bigger road, or two
+    // secondary-or-bigger roads. (Simulated: open data rarely maps signals here.)
+    const onRoute = j.arms.some((a) => a.road.isRoute);
+    const crossRank = Math.max(0, ...j.arms.filter((a) => !a.road.isRoute).map((a) => RANK[a.road.cls]));
+    j.signal = distinct >= 2 && (onRoute ? crossRank >= 2 && RANK[j.axis.cls] >= 1 : (ranks[1] ?? 0) >= 3);
+  }
+  // No two signals closer than 150 m: keep the busier junction.
+  const sig = junctions.filter((j) => j.signal).sort((a, b) => Math.max(...b.arms.map((x) => RANK[x.road.cls])) - Math.max(...a.arms.map((x) => RANK[x.road.cls])));
+  const keptSignals: Junction[] = [];
+  for (const j of sig) {
+    if (keptSignals.some((k) => Math.hypot(k.x - j.x, k.z - j.z) < 150)) j.signal = false;
+    else keptSignals.push(j);
   }
   for (const r of roads) {
     r.cuts.sort((a, b) => a[0] - b[0]);
@@ -404,7 +416,19 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     return best;
   };
 
-  return { roads, route, junctions, lanes, walkways, roadClearance };
+  const nearest = (x: number, z: number) => {
+    let d = Infinity;
+    let road: Road | null = null;
+    for (const [r, i] of grid.near(x, z)) {
+      const a = r.pts[i]!;
+      const b = r.pts[i + 1]!;
+      const k = segDist(x, z, a[0], a[1], b[0], b[1]).d;
+      if (k < d) [d, road] = [k, r];
+    }
+    return { d, road };
+  };
+
+  return { roads, route, junctions, lanes, walkways, roadClearance, nearest };
 }
 
 /** Is arc length s inside one of the road's junction cuts? */

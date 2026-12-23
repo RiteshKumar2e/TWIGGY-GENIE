@@ -147,13 +147,14 @@ export function startStreet(o: StreetOptions): StreetEngine {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   el.appendChild(renderer.domElement);
   renderer.domElement.setAttribute('aria-label', 'Street-level 3D view of the delivery');
   renderer.domElement.style.touchAction = 'none';
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
+  if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetScene?: THREE.Scene }).__streetScene = scene;
   const sky = skyTexture();
   scene.background = sky;
   scene.fog = new THREE.Fog('#d3dde5', 140, lite ? 380 : 560);
@@ -201,6 +202,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let signals: Signals | null = null;
   let peds: Pedestrians | null = null;
   let riderLane: Lane | null = null;
+  let scatterLayer: { update: (c: THREE.Vector3) => void } | null = null;
   const disposers: Array<() => void> = [];
 
   // Rider and the people of the hand-over.
@@ -328,7 +330,10 @@ export function startStreet(o: StreetOptions): StreetEngine {
 
       const seed = hashStr(tr.order_id);
       const plan = planScatter(net, bld, solids, seed, lite);
-      addScatter(plan, world, isAlive, lite).then((m) => missing.push(...m));
+      addScatter(plan, world, isAlive, lite).then((layer) => {
+        missing.push(...layer.missing);
+        scatterLayer = layer;
+      });
       buildSignals(net)
         .then((s) => {
           if (!alive) return s.dispose();
@@ -581,6 +586,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     } else ahead.copy(focus);
     traffic?.update(dt, serverT, focus, riderLane && route ? { lane: riderLane, s: frac * riderLane.len } : null);
     signals?.update(serverT);
+    scatterLayer?.update(camera.position);
     peds?.update(dt, focus, ahead);
 
     // ── Camera ──

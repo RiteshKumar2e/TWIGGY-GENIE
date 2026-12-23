@@ -87,6 +87,66 @@ const base = ['case', ['has', 'min_height'], ['to-number', ['get', 'min_height']
 const TONES = ['#efe6d6', '#e8dcc6', '#f3efe8', '#e9d3c2', '#dcd6cc', '#f0e2c4', '#d9c8b4', '#e6e1d8'];
 const tone = ['match', ['%', idDigit(2), TONES.length], ...TONES.flatMap((c, i) => (i < TONES.length - 1 ? [i, c] : [])), TONES.at(-1)];
 
+const BASE_FILTER = ['!=', ['get', 'is_underground'], true];
+
+/** Leave these buildings (by Overture id) out of the 3D layer, e.g. those on the customer's house plot. */
+export function excludeBuildings(m: MLMap, ids: string[]) {
+  if (!m.getLayer(BUILDINGS_LAYER)) return;
+  m.setFilter(BUILDINGS_LAYER, (ids.length ? ['all', BASE_FILTER, ['!', ['in', ['get', 'id'], ['literal', ids]]]] : BASE_FILTER) as maplibregl.FilterSpecification);
+}
+
+type P = [number, number];
+const insideRing = (ring: P[], [x, y]: P) => {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]!;
+    const [xj, yj] = ring[j]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+const crosses = (a: P, b: P, c: P, d: P) => {
+  const o = (p: P, q: P, r: P) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+};
+
+/**
+ * Overture buildings whose footprint overlaps a polygon (longitude/latitude), or null while that part
+ * of the map's building data has not loaded yet.
+ */
+export function buildingsOnPlot(m: MLMap, plot: P[]): string[] | null {
+  if (!m.getSource(BUILDINGS_SOURCE) || !m.isSourceLoaded(BUILDINGS_SOURCE)) return null;
+  let features: ReturnType<MLMap['querySourceFeatures']>;
+  try {
+    features = m.querySourceFeatures(BUILDINGS_SOURCE, { sourceLayer: 'building' });
+  } catch {
+    return null;
+  }
+  const xs = plot.map((p) => p[0]);
+  const ys = plot.map((p) => p[1]);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const ids = new Set<string>();
+  for (const f of features) {
+    const id = f.properties?.['id'];
+    if (typeof id !== 'string' || ids.has(id)) continue;
+    const g = f.geometry;
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    for (const poly of polys) {
+      const ring = (poly[0] ?? []) as P[];
+      if (!ring.some(([x, y]) => x >= minX - 1e-4 && x <= maxX + 1e-4 && y >= minY - 1e-4 && y <= maxY + 1e-4)) continue;
+      const hit =
+        ring.some((p) => insideRing(plot, p)) ||
+        plot.some((p) => insideRing(ring, p)) ||
+        ring.some((a, i) => i > 0 && plot.some((c, j) => crosses(ring[i - 1]!, a, c, plot[(j + 1) % plot.length]!)));
+      if (hit) {
+        ids.add(id);
+        break;
+      }
+    }
+  }
+  return [...ids];
+}
+
 /** Add the Overture buildings in 3D below `beforeId`, and hide the style's own (OpenStreetMap) buildings they include. */
 export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boolean> {
   const url = await buildingsUrl();
@@ -107,7 +167,7 @@ export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boo
         source: BUILDINGS_SOURCE,
         'source-layer': 'building',
         minzoom: 14, // the city-wide view stays light; buildings rise from zoom 14
-        filter: ['!=', ['get', 'is_underground'], true],
+        filter: BASE_FILTER,
         paint: {
           'fill-extrusion-color': tone, // mapped roof colours are often pure 'red' or 'blue' tags: plaster tones read truer
           'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, height],

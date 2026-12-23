@@ -9,7 +9,7 @@ import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
 import { AvatarPreferenceSelect } from './AvatarPreference';
-import { BUILDINGS_LAYER, addRealBuildings, buildingsUrl } from '../lib/buildings';
+import { BUILDINGS_LAYER, addRealBuildings, buildingsOnPlot, buildingsUrl, excludeBuildings } from '../lib/buildings';
 import { createCityDetail } from './cityDetail';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
@@ -212,6 +212,19 @@ const HOUSE_MAX_EXAGGERATION = 7;
 /** The customer's house appears from this zoom (it is a few pixels tall there) and goes below the second. */
 const HOUSE_SHOW_ZOOM = 15.6;
 const HOUSE_HIDE_ZOOM = 15.2;
+/** The house's plot (compound wall to back wall, in the house frame, metres) with a small margin. */
+const PLOT = { x0: -15.3, x1: -1.6, z0: -5.8, z1: 5.8 };
+
+/** The plot's corners as longitude/latitude, using the same frame the house is drawn in (drawHome). */
+function housePlot(h: { lng: number; lat: number; heading: number; flip: boolean }): Array<[number, number]> {
+  const mc = maplibregl.MercatorCoordinate.fromLngLat([h.lng, h.lat], 0);
+  const k = mc.meterInMercatorCoordinateUnits();
+  const t = (-(h.heading + (h.flip ? 180 : 0)) * Math.PI) / 180;
+  return ([[PLOT.x0, PLOT.z0], [PLOT.x1, PLOT.z0], [PLOT.x1, PLOT.z1], [PLOT.x0, PLOT.z1]] as const).map(([x, z]) => {
+    const ll = new maplibregl.MercatorCoordinate(mc.x + k * (x * Math.cos(t) + z * Math.sin(t)), mc.y + k * (-x * Math.sin(t) + z * Math.cos(t)), 0).toLngLat();
+    return [ll.lng, ll.lat] as [number, number];
+  });
+}
 /** Zoom of the close-up at the door: true scale, the house filling much of the view. */
 const DOOR_VIEW_ZOOM = 22;
 /** Camera flight down to the door when the rider arrives (during the parking phase). */
@@ -284,7 +297,7 @@ function addLights(scene: THREE.Scene, evening = isEvening()) {
 }
 
 /** Real-building detail: the Overture archive once its layer is on, hidden during the door close-up. */
-type CityState = { url: string | null; hidden: boolean };
+type CityState = { url: string | null; hidden: boolean; exclude: string[] };
 
 function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }, city: { current: CityState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
@@ -552,7 +565,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const street = useRef<StreetState>({ version: 0, lots: [], dressing: NO_DRESSING, route: [], lng0: 0, lat0: 0, ghost: false });
   const homePin = useRef<HTMLElement | null>(null);
   const realBuildings = useRef<'pending' | 'on' | 'off'>('pending'); // Overture 3D buildings
-  const city = useRef<CityState>({ url: null, hidden: false });
+  const city = useRef<CityState>({ url: null, hidden: false, exclude: [] });
   const arrivedRef = useRef(false); // the rider has reached the door (hand-over under way or done)
   const [arrived, setArrived] = useState(false);
 
@@ -777,7 +790,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     let lastNow = 0;
     let lastKm = 0;
     let homeFor: LngLat[] | undefined;
-    let mappedGhost = false;
+    let plotDone = '';
+    let plotTried = 0;
     let approached = false;
     let lastClock: number | null = null;
     const loop = (now: number) => {
@@ -820,22 +834,23 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       home.current.visible = true;
       // Close in, the 3D house replaces the flat home pin and the rest of the street fades back.
-      const doorClose = exaggeration(home.current.lat, m.getZoom()) <= HOUSE_MAX_EXAGGERATION;
+      // The 3D house takes the place of the flat home pin once it is drawn.
       if (homePin.current) {
-        const v = doorClose ? 'hidden' : 'visible';
+        const v = m.getZoom() >= HOUSE_SHOW_ZOOM ? 'hidden' : 'visible';
         if (homePin.current.style.visibility !== v) homePin.current.style.visibility = v;
       }
-      // The real (mapped) building under the customer's pin would hide the house: fade the mapped
-      // buildings in the close-up. Street houses need no fading: none are planned near the door.
-      // Only while the view is at the house: zoomed in on the rider elsewhere, the city stays solid.
-      const c = m.getCenter();
+      // Real buildings standing on the house's plot are left out (the map's layer and the street
+      // detail), so the house never shares space with one. Every other building stays as mapped.
       const hm = home.current;
-      const nearHome = Math.hypot((c.lng - hm.lng) * Math.cos((hm.lat * Math.PI) / 180), c.lat - hm.lat) * 111_000 < 220;
-      const ghost = doorClose && nearHome;
-      if (mappedGhost !== ghost) {
-        mappedGhost = ghost;
-        city.current.hidden = ghost;
-        for (const l of m.getStyle().layers) if (l.type === 'fill-extrusion') m.setPaintProperty(l.id, 'fill-extrusion-opacity', ghost ? 0.25 : 0.95);
+      const plotKey = `${hm.lng.toFixed(7)},${hm.lat.toFixed(7)},${hm.heading.toFixed(1)},${hm.flip}`;
+      if (realBuildings.current === 'on' && plotKey !== plotDone && now - plotTried > 1000 && m.getZoom() >= 14) {
+        plotTried = now;
+        const ids = buildingsOnPlot(m, housePlot(hm));
+        if (ids) {
+          plotDone = plotKey;
+          excludeBuildings(m, ids);
+          city.current.exclude = ids;
+        }
       }
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);
       // Ease toward the target so reconnects and catch-ups glide instead of jumping.

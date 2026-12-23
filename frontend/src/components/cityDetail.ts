@@ -193,7 +193,7 @@ const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1
 
 export type CityDetail = {
   /** Call every frame: keeps the area around the view built (in the worker) and visible when it should be. */
-  update: (map: MLMap, opts: { url: string | null; hidden: boolean }) => void;
+  update: (map: MLMap, opts: { url: string | null; hidden: boolean; exclude: string[] }) => void;
   render: (renderer: THREE.WebGLRenderer, mainMatrix: THREE.Matrix4) => void;
   dispose: () => void;
 };
@@ -234,6 +234,7 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
   let lastCentre: maplibregl.LngLat | null = null;
   let lastAt = 0;
   let retryAt = 0;
+  let lastExclude = '';
   let needsCompile = false;
   let ready = false;
 
@@ -331,20 +332,22 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
   };
 
   return {
-    update(map, { url, hidden }) {
+    update(map, { url, hidden, exclude }) {
       const zoom = map.getZoom();
       group.visible = ready && !hidden && !!url && zoom >= MIN_ZOOM;
       wallMat.uniforms['uFade']!.value = THREE.MathUtils.smoothstep(zoom, MIN_ZOOM, MIN_ZOOM + 0.8);
       if (!url || zoom < MIN_ZOOM || inflight) return;
       const now = performance.now();
       const c = map.getCenter();
-      if (lastCentre && lastCentre.distanceTo(c) < REBUILD_AT) return;
+      const excludeKey = exclude.join(',');
+      if (lastCentre && lastCentre.distanceTo(c) < REBUILD_AT && excludeKey === lastExclude) return;
       if (now - lastAt < 800 || now < retryAt) return;
       lastAt = now;
       lastCentre = c;
+      lastExclude = excludeKey;
       inflight = true;
       const { roads, shops } = mappedStreets(map, c.lng, c.lat, RADIUS);
-      const req: DetailRequest = { id: ++reqId, url, lng: c.lng, lat: c.lat, radius: RADIUS, evening, roads, shops };
+      const req: DetailRequest = { id: ++reqId, url, lng: c.lng, lat: c.lat, radius: RADIUS, evening, roads, shops, exclude };
       worker.postMessage(req, [roads.buffer, shops.buffer]);
     },
     render(renderer, mainMatrix) {

@@ -28,6 +28,8 @@ export type DetailRequest = {
   roads: Float32Array;
   /** Mapped shops, restaurants and other businesses: lng, lat pairs. */
   shops: Float32Array;
+  /** Building ids to leave out (those on the customer's house plot, where the 3D house stands). */
+  exclude: string[];
 };
 export type DetailResult = {
   id: number;
@@ -218,6 +220,7 @@ async function build(req: DetailRequest): Promise<DetailResult> {
   const ty1 = Math.floor((m0y + reach) * N);
   const out = new Builder();
   const seen = new Set<string>();
+  const excluded = new Set(req.exclude);
   let count = 0;
   const lngLatLocal = (lng: number, lat: number): [number, number] => {
     const mx = (lng + 180) / 360;
@@ -297,7 +300,7 @@ async function build(req: DetailRequest): Promise<DetailResult> {
         const props = feat.properties;
         if (props['is_underground'] === true) continue;
         const id = String(props['id'] ?? `${tx}/${ty}/${f}`);
-        if (seen.has(id)) continue;
+        if (seen.has(id) || excluded.has(id)) continue;
         const rings = feat.loadGeometry();
         const first = rings[0]?.[0];
         if (!first) continue;

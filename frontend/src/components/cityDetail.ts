@@ -195,6 +195,8 @@ export type CityDetail = {
   /** Call every frame: keeps the area around the view built (in the worker) and visible when it should be. */
   update: (map: MLMap, opts: { url: string | null; hidden: boolean; exclude: string[] }) => void;
   render: (renderer: THREE.WebGLRenderer, mainMatrix: THREE.Matrix4) => void;
+  /** Roof height (metres, parapet included) of the mapped building at a point, 0 if none or not loaded. */
+  topAt: (lng: number, lat: number) => number;
   dispose: () => void;
 };
 
@@ -227,6 +229,10 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
   const cabinTopGeo = new THREE.BoxGeometry(1, 0.12, 1).translate(0, 0.06, 0);
   const plainMat = new THREE.MeshLambertMaterial();
   const parts: Array<THREE.Mesh | THREE.InstancedMesh> = [];
+  // Building outlines in the area's local metres, for camera collision.
+  type Outline = { x0: number; x1: number; z0: number; z1: number; top: number; pts: Float32Array };
+  let outlines: Outline[] = [];
+  let area: { mx: number; my: number; k: number } | null = null;
 
   const worker = new Worker(new URL('./cityDetail.worker.ts', import.meta.url), { type: 'module' });
   let reqId = 0;
@@ -251,6 +257,22 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
     clear();
     const mc = maplibregl.MercatorCoordinate.fromLngLat([r.lng, r.lat], 0);
     const k = mc.meterInMercatorCoordinateUnits();
+    area = { mx: mc.x, my: mc.y, k };
+    outlines = [];
+    for (let i = 0; i < r.footprints.length; ) {
+      const n = r.footprints[i]!;
+      const top = r.footprints[i + 1]!;
+      const pts = r.footprints.slice(i + 2, i + 2 + n * 2);
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let j = 0; j < pts.length; j += 2) {
+        x0 = Math.min(x0, pts[j]!);
+        x1 = Math.max(x1, pts[j]!);
+        z0 = Math.min(z0, pts[j + 1]!);
+        z1 = Math.max(z1, pts[j + 1]!);
+      }
+      outlines.push({ x0, x1, z0, z1, top, pts });
+      i += 2 + n * 2;
+    }
     world = new THREE.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new THREE.Vector3(k, -k, k)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
 
     if (r.walls.index.length) {
@@ -366,6 +388,23 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
       camera.projectionMatrix = mainMatrix.clone().multiply(world);
       renderer.resetState();
       renderer.render(scene, camera);
+    },
+    topAt(lng, lat) {
+      if (!area) return 0;
+      const m = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0);
+      const x = (m.x - area.mx) / area.k;
+      const z = (m.y - area.my) / area.k;
+      let top = 0;
+      for (const o of outlines) {
+        if (x < o.x0 || x > o.x1 || z < o.z0 || z > o.z1 || o.top <= top) continue;
+        let inside = false;
+        const p = o.pts;
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+          if (p[i + 1]! > z !== p[j + 1]! > z && x < ((p[j]! - p[i]!) * (z - p[i + 1]!)) / (p[j + 1]! - p[i + 1]!) + p[i]!) inside = !inside;
+        }
+        if (inside) top = o.top;
+      }
+      return top;
     },
     dispose() {
       worker.terminate();

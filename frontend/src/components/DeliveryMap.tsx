@@ -208,10 +208,8 @@ const exaggeration = (lat: number, zoom: number) => {
   return Math.max(1, e ** (1 - s * s * (3 - 2 * s)));
 };
 /** The 3D house is drawn only when zoomed in close (about zoom 18.5+); further out the home pin shows. */
-const HOUSE_MAX_EXAGGERATION = 7;
-/** The customer's house appears from this zoom (it is a few pixels tall there) and goes below the second. */
-const HOUSE_SHOW_ZOOM = 15.6;
-const HOUSE_HIDE_ZOOM = 15.2;
+/** Below this zoom the house is only a few pixels: the home pin marks the destination instead. */
+const PIN_UNTIL_ZOOM = 16.5;
 /** The house's plot (compound wall to back wall, in the house frame, metres) with a small margin. */
 const PLOT = { x0: -15.3, x1: -1.6, z0: -5.8, z1: 5.8 };
 
@@ -297,7 +295,31 @@ function addLights(scene: THREE.Scene, evening = isEvening()) {
 }
 
 /** Real-building detail: the Overture archive once its layer is on, hidden during the door close-up. */
-type CityState = { url: string | null; hidden: boolean; exclude: string[] };
+type CityState = { url: string | null; hidden: boolean; exclude: string[]; topAt?: (lng: number, lat: number) => number };
+
+/**
+ * Camera collision: if a mapped building stands where the camera is, or between it and the point it
+ * looks at, the camera is lifted (less pitch, same distance) a little each frame until the view is
+ * clear. Buildings are never faded or hidden to make room. Skipped during the map's own camera moves.
+ */
+function keepCameraClear(m: MLMap, topAt: ((lng: number, lat: number) => number) | undefined) {
+  if (!topAt || m.isEasing()) return;
+  const cam = m.getFreeCameraOptions().position;
+  if (!cam) return;
+  const from = cam.toLngLat();
+  const alt = cam.toAltitude();
+  const to = m.getCenter();
+  const across = Math.hypot((to.lng - from.lng) * 111_320 * Math.cos((to.lat * Math.PI) / 180), (to.lat - from.lat) * 110_540);
+  let blocked = false;
+  for (let i = 0; i <= 12 && !blocked; i++) {
+    const t = i / 14;
+    if (across * (1 - t) < 18) break; // the last stretch is the target itself (the house plot, the rider's road)
+    const top = topAt(from.lng + (to.lng - from.lng) * t, from.lat + (to.lat - from.lat) * t);
+    blocked = top > 0 && top + 1.5 > alt * (1 - t);
+  }
+  const pitch = m.getPitch();
+  if (blocked && pitch > 4) m.setPitch(Math.max(0, pitch - 1.5));
+}
 
 function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }, city: { current: CityState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
@@ -311,6 +333,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   addLights(streetScene);
   let streetVersion = -1;
   const cityDetail = createCityDetail(addLights, isEvening());
+  city.current.topAt = (lng, lat) => cityDetail.topAt(lng, lat);
   let cityFailed = false;
   let walkersRequested = false;
   /** Houses along the route, true scale, drawn once the city is close enough to make them out. */
@@ -408,14 +431,12 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   };
   let builtKind = '';
   let builtName = '';
-  // The house is drawn at its real size at every zoom (zooming moves the camera, never resizes the
-  // building). It is shown from HOUSE_SHOW_ZOOM and kept until HOUSE_HIDE_ZOOM, so it can't flicker.
-  let shown = false;
+  // The house is drawn at its real size at every zoom: zooming moves the camera, it never resizes
+  // or removes the building (zoomed out it is simply small, and the home pin marks it).
+  const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
   const drawHome = (mainMatrix: THREE.Matrix4) => {
     const h = home.current;
-    const zoom = map?.getZoom() ?? 0;
-    shown = shown ? zoom >= HOUSE_HIDE_ZOOM : zoom >= HOUSE_SHOW_ZOOM;
-    if (!renderer || !map || !h.visible || !shown) return;
+    if (!renderer || !map || !h.visible) return;
     if (builtKind !== `${h.kind}|${h.seed}`) {
       builtKind = `${h.kind}|${h.seed}`;
       house.setReceiver(h.kind, h.seed);
@@ -517,6 +538,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       house.dispose();
       streetModel.dispose();
       cityDetail.dispose();
+      city.current.topAt = undefined;
       // dispose() also detaches three's webglcontextlost listener from MapLibre's canvas.
       renderer?.dispose();
       renderer = null;
@@ -836,7 +858,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       // Close in, the 3D house replaces the flat home pin and the rest of the street fades back.
       // The 3D house takes the place of the flat home pin once it is drawn.
       if (homePin.current) {
-        const v = m.getZoom() >= HOUSE_SHOW_ZOOM ? 'hidden' : 'visible';
+        const v = m.getZoom() >= PIN_UNTIL_ZOOM ? 'hidden' : 'visible';
         if (homePin.current.style.visibility !== v) homePin.current.style.visibility = v;
       }
       // Real buildings standing on the house's plot are left out (the map's layer and the street
@@ -922,6 +944,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           doorView(m, live && clock < 3 ? ARRIVAL_CAMERA_MS : 1200);
         }
       }
+      keepCameraClear(m, city.current.topAt);
       m.triggerRepaint();
     };
     raf = requestAnimationFrame(loop);

@@ -113,7 +113,13 @@ export class Human {
     this.handR = this.bone('Bip01 R Hand');
     this.head = this.bone('Bip01 Head');
     this.mixer = new THREE.AnimationMixer(model);
-    for (const clip of clips) {
+    // The 3ds Max exports animate helper nodes (Bip01_Footsteps, MotionExtractionHelper) that the meshes
+    // don't keep; binding them makes three warn on every load. Tracks themselves are shared, not copied.
+    const names = new Set<string>();
+    model.traverse((o) => names.add(o.name));
+    for (const source of clips) {
+      const tracks = source.tracks.filter((t) => names.has(t.name.slice(0, t.name.lastIndexOf('.'))));
+      const clip = tracks.length === source.tracks.length ? source : new THREE.AnimationClip(source.name, source.duration, tracks);
       const a = this.mixer.clipAction(clip);
       a.play();
       a.enabled = false;
@@ -221,13 +227,21 @@ export function preloadHumans(ids: HumanId[]) {
  * Compile the shaders for newly added people off the critical path (parallel shader compilation
  * where the browser supports it), so their first appearance does not stall a frame.
  */
-export function warmUp(renderer: THREE.WebGLRenderer | null, scene: THREE.Scene, people: Human[]) {
-  if (!renderer || !people.length) return;
-  const was = people.map((h) => h.root.visible);
-  people.forEach((h) => (h.root.visible = true));
+/**
+ * Compile the people's shaders against the lights of the scene they will join, without drawing them.
+ * Attach them only once this resolves: drawing an object whose program is still compiling blocks the
+ * frame until the driver finishes (about 2 s for the first skinned shader on a low-end GPU).
+ */
+export async function warmUp(renderer: THREE.WebGLRenderer | null, scene: THREE.Scene, people: Human[]): Promise<void> {
+  if (!renderer) return;
   const camera = new THREE.PerspectiveCamera();
-  renderer.compileAsync(scene, camera).catch(() => {});
-  people.forEach((h, i) => (h.root.visible = was[i]!)); // compileAsync gathers programs synchronously
+  for (const h of people) {
+    const was = h.root.visible;
+    h.root.visible = true; // compileAsync gathers visible objects synchronously
+    const done = renderer.compileAsync(h.root, camera, scene);
+    h.root.visible = was;
+    await done.catch(() => {});
+  }
 }
 
 /** Load (once) and instantiate a person with their family's animation set. */

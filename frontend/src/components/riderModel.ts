@@ -21,7 +21,8 @@ export interface RiderModel {
    */
   seat: (h: Human | null) => void;
   /** Pose the seated person; `seconds` drives their idle breathing and small movements. */
-  poseSeated: (seconds: number) => void;
+  /** `detailed` false keeps the last pose: at overview zoom the hands are a few pixels and the IK is wasted. */
+  poseSeated: (seconds: number, detailed?: boolean) => void;
   dispose: () => void;
 }
 
@@ -244,9 +245,11 @@ export function buildRider(): RiderModel {
     root.add(riderHelmet);
     h.head.attach(riderHelmet);
   };
-  const poseSeated = (seconds: number) => {
+  let posed: Human | null = null;
+  const poseSeated = (seconds: number, detailed = true) => {
     const h = seated;
-    if (!h || !body.visible) return;
+    if (!h || !body.visible || (!detailed && posed === h)) return;
+    posed = h;
     h.pose([{ clip: 'sit_chair_idle_neutral', time: seconds, weight: 1 }]);
     // Lean the upper body forward over the handlebar, as a scooter rider sits (about 26°).
     h.turn('Bip01 Spine', lean.localToWorld(axisX.set(1, 0, 0)).sub(lean.localToWorld(origin.set(0, 0, 0))).normalize(), -0.45);

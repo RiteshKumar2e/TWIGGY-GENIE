@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useAuth } from './store/auth';
@@ -37,10 +37,18 @@ import {
   AdminActivity,
   AdminSettings,
 } from './pages/Admin';
-import { AdminFlaggedDescriptions, AdminGuardrails, AdminLiveDeliveries, AdminPayments } from './pages/AdminMonitor';
 import { PrivacyPage, TermsPage } from './pages/Legal';
 import { RouteMeta } from './components/RouteMeta';
 import { Button } from './components/ui';
+
+// The admin monitor draws a live map, so its page brings maplibre (and the map module) with it. Loading it
+// on demand keeps those out of the bundle every other page downloads first.
+const adminMonitor = () => import('./pages/AdminMonitor');
+const LazyAdminPayments = lazy(() => adminMonitor().then((m) => ({ default: m.AdminPayments })));
+const LazyAdminLive = lazy(() => adminMonitor().then((m) => ({ default: m.AdminLiveDeliveries })));
+const LazyAdminGuardrails = lazy(() => adminMonitor().then((m) => ({ default: m.AdminGuardrails })));
+const LazyAdminFlagged = lazy(() => adminMonitor().then((m) => ({ default: m.AdminFlaggedDescriptions })));
+const later = (page: ReactNode) => <Suspense fallback={<div className="p-8 text-sm opacity-60">Loading…</div>}>{page}</Suspense>;
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuth((s) => s.token);
@@ -141,14 +149,14 @@ export function App() {
           <Route path="restaurants" element={<AdminRestaurants />} />
           <Route path="dishes" element={<AdminDishes />} />
           <Route path="orders" element={<AdminOrders />} />
-          <Route path="payments" element={<AdminPayments />} />
+          <Route path="payments" element={later(<LazyAdminPayments />)} />
           <Route path="categories" element={<AdminCategories />} />
           <Route path="analytics" element={<AdminAnalytics />} />
           <Route path="evaluations" element={<AdminEvaluations />} />
           <Route path="activity" element={<AdminActivity />} />
-          <Route path="live" element={<AdminLiveDeliveries />} />
-          <Route path="guardrails" element={<AdminGuardrails />} />
-          <Route path="flagged" element={<AdminFlaggedDescriptions />} />
+          <Route path="live" element={later(<LazyAdminLive />)} />
+          <Route path="guardrails" element={later(<LazyAdminGuardrails />)} />
+          <Route path="flagged" element={later(<LazyAdminFlagged />)} />
           <Route path="settings" element={<AdminSettings />} />
         </Route>
         <Route path="*" element={<NotFound />} />

@@ -281,6 +281,9 @@ function addLights(scene: THREE.Scene, evening = isEvening()) {
 
 function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
+  // False until the scenes' shaders have compiled in the background (see onAdd); drawing before that
+  // would make the driver finish every compile inside one frame.
+  let compiled = false;
   let map: MLMap | null = null;
   const streetScene = new THREE.Scene();
   const streetModel = buildStreet({ evening: isEvening() });
@@ -303,11 +306,11 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       walkersRequested = true;
       const n = liteDevice() ? 4 : 8;
       Promise.all(Array.from({ length: n }, (_, i) => loadHuman(WALKER_IDS[i % WALKER_IDS.length]!)))
-        .then((list) => {
+        .then(async (list) => {
+          await warmUp(renderer, streetScene, list);
           if (removed) return list.forEach((h) => h.dispose());
           loaded.push(...list);
           streetModel.setPeople(list);
-          warmUp(renderer, streetScene, list);
           map?.triggerRepaint();
         })
         .catch(() => {
@@ -323,7 +326,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
     const world = new THREE.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new THREE.Vector3(k, -k, k)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
     camera.projectionMatrix = mainMatrix.clone().multiply(world);
     renderer.resetState();
-    renderer.render(streetScene, camera);
+    if (compiled) renderer.render(streetScene, camera);
   };
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
@@ -340,11 +343,13 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   let realCustomer: Human | null = null;
   const loaded: Human[] = [];
   const keep = (h: Human) => (removed ? (h.dispose(), null) : (loaded.push(h), h));
+  // Each person is compiled first and only then put in the scene (see warmUp).
+  const ready = async (h: Human, into: THREE.Scene) => (await warmUp(renderer, into, [h]), keep(h));
   loadHuman('partner')
+    .then((h) => ready(h, scene))
     .then((h) => {
-      if (keep(h)) {
+      if (h) {
         model.seat(h);
-        warmUp(renderer, scene, [h]);
         map?.triggerRepaint();
       }
     })
@@ -352,10 +357,10 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       /* keep the built-in rider */
     });
   loadHuman('partner')
+    .then((h) => ready(h, homeScene))
     .then((h) => {
-      walkingPartner = keep(h);
+      walkingPartner = h;
       house.setActors(walkingPartner, realCustomer);
-      if (walkingPartner) warmUp(renderer, homeScene, [walkingPartner]);
     })
     .catch(() => {
       /* keep the built-in figure */
@@ -368,11 +373,11 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
     if (!home.current.kindKnown || want === customerKind) return;
     customerKind = want;
     loadHuman(customerHumanId(want))
+      .then((c) => ready(c, homeScene))
       .then((c) => {
-        if (!keep(c) || home.current.kind !== want) return;
+        if (!c || home.current.kind !== want) return;
         realCustomer = c;
         house.setActors(walkingPartner, realCustomer);
-        warmUp(renderer, homeScene, [c]);
         map?.triggerRepaint();
       })
       .catch(() => {
@@ -417,7 +422,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       .multiply(new THREE.Matrix4().makeRotationY((-(h.heading + (h.flip ? 180 : 0)) * Math.PI) / 180));
     camera.projectionMatrix = mainMatrix.clone().multiply(world);
     renderer.resetState();
-    renderer.render(homeScene, camera);
+    if (compiled) renderer.render(homeScene, camera);
   };
 
   return {
@@ -429,6 +434,15 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
       // MapLibre owns this WebGL context: no extra render passes (no PMREM/env maps), plain lighting only.
       renderer.autoClear = false;
+      // Reading each shader's info log blocks until it has compiled, which defeats parallel compiling and
+      // froze the first frames for ~2 s. The shaders are three's own, so the check is only kept in dev.
+      renderer.debug.checkShaderErrors = import.meta.env.DEV;
+      const r = renderer;
+      const probe = new THREE.PerspectiveCamera();
+      Promise.all([scene, homeScene, streetScene].map((sc) => r.compileAsync(sc, probe).catch(() => {}))).then(() => {
+        compiled = true;
+        map?.triggerRepaint();
+      });
     },
     render(_gl, args) {
       const s = state.current;
@@ -442,7 +456,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       drawHome(mainMatrix);
       if (!s.visible || pose.departed === Infinity) return;
       model.body.visible = pose.riderSeated;
-      model.poseSeated(performance.now() / 1000);
+      model.poseSeated(performance.now() / 1000, map.getZoom() >= 17);
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
       const k = mc.meterInMercatorCoordinateUnits() * exaggeration(s.lat, map.getZoom());
 
@@ -470,7 +484,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       }
       camera.projectionMatrix = mainMatrix.multiply(world);
       renderer.resetState();
-      renderer.render(scene, camera);
+      if (compiled) renderer.render(scene, camera);
     },
     onRemove() {
       removed = true;
@@ -799,9 +813,14 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       // The real (mapped) building under the customer's pin would hide the house: fade the mapped
       // buildings in the close-up. Street houses need no fading: none are planned near the door.
-      if (mappedGhost !== doorClose) {
-        mappedGhost = doorClose;
-        for (const l of m.getStyle().layers) if (l.type === 'fill-extrusion') m.setPaintProperty(l.id, 'fill-extrusion-opacity', doorClose ? 0.25 : 0.95);
+      // Only while the view is at the house: zoomed in on the rider elsewhere, the city stays solid.
+      const c = m.getCenter();
+      const hm = home.current;
+      const nearHome = Math.hypot((c.lng - hm.lng) * Math.cos((hm.lat * Math.PI) / 180), c.lat - hm.lat) * 111_000 < 220;
+      const ghost = doorClose && nearHome;
+      if (mappedGhost !== ghost) {
+        mappedGhost = ghost;
+        for (const l of m.getStyle().layers) if (l.type === 'fill-extrusion') m.setPaintProperty(l.id, 'fill-extrusion-opacity', ghost ? 0.25 : 0.95);
       }
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);
       // Ease toward the target so reconnects and catch-ups glide instead of jumping.

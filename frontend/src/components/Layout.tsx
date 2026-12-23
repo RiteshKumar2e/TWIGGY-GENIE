@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -54,8 +54,26 @@ function customerBreadcrumbs(pathname: string): Crumb[] {
   return [root, { label: 'Workspace' }];
 }
 
+/**
+ * Fetch the live-map code once the browser is idle, so the tracking map (dashboard, order confirmed, track
+ * order) opens without waiting for ~2 MB of maplibre and three.js. Skipped when the user asked to save data.
+ */
+let mapPrefetched = false;
+function prefetchMap() {
+  if (mapPrefetched) return;
+  mapPrefetched = true;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return;
+  const go = () => void import('./DeliveryMap').catch(() => (mapPrefetched = false));
+  if ('requestIdleCallback' in window) window.requestIdleCallback(go, { timeout: 4000 });
+  else setTimeout(go, 1500);
+}
+
 export function Layout() {
   const signedIn = Boolean(useAuth((s) => s.token));
+  useEffect(() => {
+    if (signedIn) prefetchMap();
+  }, [signedIn]);
   const signOut = useAuth((s) => s.signOut);
   const qc = useQueryClient();
   const nav = useNavigate();

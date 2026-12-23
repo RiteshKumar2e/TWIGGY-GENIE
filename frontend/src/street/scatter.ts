@@ -25,13 +25,17 @@ export class SolidGrid {
   }
   /** Building top if (x, z) is inside a footprint grown by `pad` metres, else null. */
   hit(x: number, z: number, pad = 0): number | null {
-    const l = this.cells.get(`${Math.floor(x / this.cell)},${Math.floor(z / this.cell)}`);
-    if (!l) return null;
-    for (const i of l) {
-      const s = this.solids[i]!;
-      if (x < s.minX - pad || x > s.maxX + pad || z < s.minZ - pad || z > s.maxZ + pad) continue;
-      if (inside(s.ring, x, z) || (pad > 0 && edgeDist(s.ring, x, z) < pad)) return s.top;
-    }
+    // Every cell the padded point reaches: a footprint just across a cell edge still counts.
+    for (let gx = Math.floor((x - pad) / this.cell); gx <= Math.floor((x + pad) / this.cell); gx++)
+      for (let gz = Math.floor((z - pad) / this.cell); gz <= Math.floor((z + pad) / this.cell); gz++) {
+        const l = this.cells.get(`${gx},${gz}`);
+        if (!l) continue;
+        for (const i of l) {
+          const s = this.solids[i]!;
+          if (x < s.minX - pad || x > s.maxX + pad || z < s.minZ - pad || z > s.maxZ + pad) continue;
+          if (inside(s.ring, x, z) || (pad > 0 && edgeDist(s.ring, x, z) < pad)) return s.top;
+        }
+      }
     return null;
   }
 }
@@ -153,6 +157,34 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
       items.push({ id: 'planter_box_01', x: f.x - f.nx * 0.5, y: KERB, z: f.z - f.nz * 0.5, rot: Math.atan2(f.nx, f.nz), scale: 1 });
     }
   }
+  // Open ground: where the map has no building for a good distance (parks, campuses, open plots),
+  // trees, bushes and grass instead of bare soil, so such stretches read as the green spaces they are.
+  {
+    const route = net.route;
+    const cap = lite ? 160 : 420;
+    let placed = 0;
+    for (let s = 0; s < route.len && placed < cap; s += 14) {
+      const p = at(route.pts, route.cum, s);
+      for (const side of [1, -1] as const) {
+        for (let off = route.hw + 9; off < 125 && placed < cap; off += 11 + r() * 5) {
+          const x = p.x + p.dz * side * off + (r() - 0.5) * 6;
+          const z = p.z - p.dx * side * off + (r() - 0.5) * 6;
+          if (solids.hit(x, z, 11) !== null || net.roadClearance(x, z) < 4 || nearShop(x, z, 8)) continue;
+          const k = r();
+          if (k < 0.42 * density) {
+            items.push({ id: r() < 0.5 ? 'island_tree_01' : 'island_tree_02', x, y: 0, z, rot: r() * Math.PI * 2, scale: 0.85 + r() * 0.5 });
+            blockers.push([x, z, 0.6]);
+            placed++;
+          } else if (k < 0.6 * density) {
+            items.push({ id: 'shrub_02', x, y: 0, z, rot: r() * 6.28, scale: 0.7 + r() * 0.7 });
+          } else if (k < 0.85 * density) {
+            items.push({ id: 'grass_medium_01', x, y: 0, z, rot: r() * 6.28, scale: 1 + r() * 0.8 });
+          }
+        }
+      }
+    }
+  }
+
   return { items, blockers };
 }
 

@@ -791,6 +791,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     camInit = true;
     camera.position.copy(camPos);
     camera.lookAt(camLook);
+    traffic?.occlude(camPos, focus);
 
     // Sun shadows follow the subject.
     sun.target.position.copy(focus);

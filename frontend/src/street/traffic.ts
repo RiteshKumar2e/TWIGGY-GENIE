@@ -54,6 +54,8 @@ export interface Traffic {
   group: THREE.Group;
   /** Advance the simulation. `t` is the server clock in seconds (signal phases), dt in seconds. */
   update: (dt: number, t: number, focus: THREE.Vector3, rider: { lane: Lane | null; s: number } | null) => void;
+  /** Hide vehicles standing between the camera and the subject, so a queued truck never fills the view. */
+  occlude: (cam: THREE.Vector3, focus: THREE.Vector3) => void;
   count: () => number;
   dispose: () => void;
 }
@@ -114,7 +116,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       }
     }),
   );
-  if (!isAlive()) return { group, update: () => {}, count: () => 0, dispose: () => {} };
+  if (!isAlive()) return { group, update: () => {}, occlude: () => {}, count: () => 0, dispose: () => {} };
   const kinds = KINDS.filter((k) => models.has(k.id));
 
   // A fixed pool of vehicles kept around the rider: placed on lane points by distance, and recycled
@@ -296,8 +298,23 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     return p;
   }
 
+  const occlude: Traffic['occlude'] = (cam, focus) => {
+    const dx = focus.x - cam.x;
+    const dz = focus.z - cam.z;
+    const L2 = dx * dx + dz * dz;
+    for (const v of vehicles) {
+      if (!v.obj.visible) continue;
+      const p = v.obj.position;
+      const k = L2 > 1e-6 ? Math.max(0, Math.min(1, ((p.x - cam.x) * dx + (p.z - cam.z) * dz) / L2)) : 0;
+      const d = Math.hypot(cam.x + dx * k - p.x, cam.z + dz * k - p.z);
+      // Footprint radius: half the length covers any heading.
+      if (d < v.kind.length / 2 + 0.6) v.obj.visible = false;
+    }
+  };
+
   return {
     group,
+    occlude,
     update,
     count: () => vehicles.filter((v) => v.obj.visible).length,
     dispose: () => {

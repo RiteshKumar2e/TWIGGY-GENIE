@@ -186,7 +186,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     if (dt <= 0) return;
     if (!placed) {
       placed = true;
-      for (const v of vehicles) spawn(v, focus, 10, lite ? 170 : 260);
+      for (const v of vehicles) spawn(v, focus, 25, lite ? 170 : 260); // never on top of the rider
     }
     recycleAt -= dt;
     if (recycleAt <= 0) {

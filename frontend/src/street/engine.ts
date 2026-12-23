@@ -108,22 +108,37 @@ function takeawayCounter(d: { x: number; z: number; nx: number; nz: number }, na
   add(new THREE.BoxGeometry(0.2, 3, 2.6), wall, 1.8, 1.5, 0);
   add(new THREE.BoxGeometry(3.8, 0.15, 2.8), dark, 0, 3.05, 0); // roof
   add(new THREE.BoxGeometry(3.4, 1.05, 0.5), dark, 0, 0.52, 1.05); // counter
-  // Signboard with the restaurant's name.
+  const board = nameBoard(name, 3.6);
+  board.position.set(0, 3.45, 1.26);
+  g.add(board);
+  return g;
+}
+
+/** A shop signboard with the restaurant's name, facing +Z, centred on its origin. */
+function nameBoard(name: string, width: number): THREE.Group {
+  const g = new THREE.Group();
   const cv = document.createElement('canvas');
   cv.width = 512;
   cv.height = 96;
   const c = cv.getContext('2d')!;
   c.fillStyle = '#b3261e';
   c.fillRect(0, 0, 512, 96);
+  c.strokeStyle = '#f2c230';
+  c.lineWidth = 6;
+  c.strokeRect(5, 5, 502, 86);
   c.fillStyle = '#fff8e7';
   c.font = 'bold 44px system-ui, sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText(name.slice(0, 22), 256, 50, 490);
+  c.fillText(name.slice(0, 24), 256, 50, 480);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  add(new THREE.PlaneGeometry(3.6, 0.68), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), 0, 3.45, 1.31);
-  add(new THREE.BoxGeometry(3.6, 0.7, 0.06), dark, 0, 3.45, 1.26);
+  const h = width * (96 / 512);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(width, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
+  face.position.z = 0.04;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(width, h + 0.04, 0.06), new THREE.MeshStandardMaterial({ color: 0x3b2f2a, roughness: 0.7 }));
+  back.castShadow = true;
+  g.add(face, back);
   return g;
 }
 
@@ -364,10 +379,17 @@ export function startStreet(o: StreetOptions): StreetEngine {
         const slx = sp.dz;
         const slz = -sp.dx;
         pickupDoor = bld.pickupDoor;
-        if (!pickupDoor) {
+        const restaurantName = o.tracking().restaurant?.name ?? 'Restaurant';
+        if (pickupDoor) {
+          // The restaurant's own name above its entrance (over the generic shop sign).
+          const board = nameBoard(restaurantName, 4.2);
+          board.position.set(pickupDoor.x + pickupDoor.nx * 0.2, 3.75, pickupDoor.z + pickupDoor.nz * 0.2);
+          board.rotation.y = Math.atan2(pickupDoor.nx, pickupDoor.nz);
+          world.add(board);
+        } else {
           const off = route.hw + route.sw + 2.6;
           pickupDoor = { x: sp.x + slx * off + sp.dx * 3, z: sp.z + slz * off + sp.dz * 3, nx: -slx, nz: -slz };
-          world.add(takeawayCounter(pickupDoor, o.tracking().restaurant?.name ?? 'Restaurant'));
+          world.add(takeawayCounter(pickupDoor, restaurantName));
         }
       }
       door = bld.door ?? { x: endP.x + lx * (route.hw + route.sw + 3), z: endP.z + lz * (route.hw + route.sw + 3), nx: -lx, nz: -lz };
@@ -712,7 +734,10 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const p = at(route.pts, route.cum, Math.min(route.len, frac * route.len + 90));
       ahead.set(p.x, 0, p.z);
     } else ahead.copy(focus);
-    traffic?.update(dt, serverT, focus, riderLane && route ? { lane: riderLane, s: frac * riderLane.len } : null);
+    // The rider blocks the lane while riding; parked at the kerb (pickup, hand-over) only where the road
+    // is too narrow for traffic to pass the scooter.
+    const riderBlocks = moving || (route ? route.hw < 4 : false);
+    traffic?.update(dt, serverT, focus, riderLane && route && riderBlocks ? { lane: riderLane, s: frac * riderLane.len } : null);
     signals?.update(serverT);
     scatterLayer?.update(camera.position);
     peds?.update(dt, focus, ahead, serverT);

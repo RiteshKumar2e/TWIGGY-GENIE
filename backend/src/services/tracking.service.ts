@@ -144,8 +144,9 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     return {
       ...base,
       state: 'delivered',
+      // Delivered is final: never a hand-over that starts after it (timing settings changed mid-delivery).
       handover: arrivedAtMs !== null && i.deliveredAtMs !== null
-        ? { arrived_at: new Date(arrivedAtMs).toISOString(), ends_at: new Date(Math.max(arrivedAtMs, i.deliveredAtMs)).toISOString(), seconds: Math.round(handoverMs / 1000), phase: 'complete' }
+        ? { arrived_at: new Date(Math.min(arrivedAtMs, i.deliveredAtMs)).toISOString(), ends_at: new Date(Math.max(arrivedAtMs, i.deliveredAtMs)).toISOString(), seconds: Math.round(handoverMs / 1000), phase: 'complete' }
         : null,
       rider: end ? { lng: end[0], lat: end[1], bearing: 0, progress: 1 } : null,
       remaining_distance_km: base.route ? 0 : null,

@@ -639,7 +639,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     const check = () => {
       const t = live.current;
       const c = handoverClock(t, offset.current);
-      setHandoverOver(c !== null ? c >= HANDOVER_SECONDS : t.state === 'delivered' || t.state === 'cancelled');
+      const done = t.state === 'delivered' || t.state === 'cancelled';
+      // Delivered is final, even if the schedule says the hand-over has not started.
+      setHandoverOver(c !== null ? c >= HANDOVER_SECONDS || (done && c < 0) : done);
       return c;
     };
     const c = check();

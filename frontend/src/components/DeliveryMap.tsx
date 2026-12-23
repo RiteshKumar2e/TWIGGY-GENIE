@@ -9,14 +9,15 @@ import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
 import { AvatarPreferenceSelect } from './AvatarPreference';
-import { BUILDINGS_LAYER, addRealBuildings } from '../lib/buildings';
+import { BUILDINGS_LAYER, addRealBuildings, buildingsUrl } from '../lib/buildings';
+import { createCityDetail } from './cityDetail';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
 import { WALKER_IDS, customerHumanId, loadHuman, preloadHumans, warmUp, type Human } from './humans';
 
 // The delivery partner is in every tracking view: start fetching as soon as the map code loads.
 preloadHumans(['partner']);
-import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
+import { buildStreet, planDressing, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
 
 /**
  * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
@@ -279,7 +280,10 @@ function addLights(scene: THREE.Scene, evening = isEvening()) {
   scene.add(rim);
 }
 
-function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }): CustomLayerInterface {
+/** Real-building detail: the Overture archive once its layer is on, hidden during the door close-up. */
+type CityState = { url: string | null; hidden: boolean };
+
+function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }, city: { current: CityState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
   // False until the scenes' shaders have compiled in the background (see onAdd); drawing before that
   // would make the driver finish every compile inside one frame.
@@ -290,6 +294,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   streetScene.add(streetModel.root);
   addLights(streetScene);
   let streetVersion = -1;
+  const cityDetail = createCityDetail(addLights, isEvening());
   let walkersRequested = false;
   /** Houses along the route, true scale, drawn once the city is close enough to make them out. */
   const drawStreet = (mainMatrix: THREE.Matrix4) => {
@@ -450,6 +455,8 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       const mainMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
       loadCustomer();
       drawStreet(mainMatrix);
+      cityDetail.update(map, city.current);
+      if (compiled) cityDetail.render(renderer, mainMatrix);
       // The hand-over is posed every frame, even zoomed out, because it also decides the rider's state.
       const h = home.current;
       const pose = house.update(h.visible ? h.clock : null, h.flip);
@@ -492,6 +499,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       model.dispose();
       house.dispose();
       streetModel.dispose();
+      cityDetail.dispose();
       // dispose() also detaches three's webglcontextlost listener from MapLibre's canvas.
       renderer?.dispose();
       renderer = null;
@@ -540,6 +548,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const street = useRef<StreetState>({ version: 0, lots: [], dressing: NO_DRESSING, route: [], lng0: 0, lat0: 0, ghost: false });
   const homePin = useRef<HTMLElement | null>(null);
   const realBuildings = useRef<'pending' | 'on' | 'off'>('pending'); // Overture 3D buildings
+  const city = useRef<CityState>({ url: null, hidden: false });
   const arrivedRef = useRef(false); // the rider has reached the door (hand-over under way or done)
   const [arrived, setArrived] = useState(false);
 
@@ -619,7 +628,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: round, paint: { 'line-color': FOREST, 'line-opacity': 0.55, 'line-width': roadWidth(1, 0) } });
       m.addLayer({ id: 'route-centre', type: 'line', source: 'route', maxzoom: 16.5, layout: round, paint: { 'line-color': '#f4f1e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 1.4], 'line-dasharray': [3, 3] } });
       try {
-        m.addLayer(riderLayer(rider, home, street));
+        m.addLayer(riderLayer(rider, home, street, city));
       } catch {
         setWebglError(true);
       }
@@ -629,6 +638,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       addRealBuildings(m, 'route-casing')
         .then((ok) => {
           realBuildings.current = ok ? 'on' : 'off';
+          if (ok) void buildingsUrl().then((u) => (city.current.url = u));
         })
         .catch(() => {
           realBuildings.current = 'off'; // keep the style's own buildings
@@ -718,17 +728,15 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       } catch {
         /* style without building data: plan without it */
       }
-      // Generated houses only stand in when real building data is unavailable: with Overture's
-      // footprints the map already shows the real houses, and a generated row would also line
-      // parks and open ground. None are drawn while that data is still being looked up.
-      const generate = realBuildings.current === 'off';
+      // No generated houses: only mapped footprints (Overture, else OpenStreetMap) are drawn as
+      // buildings. Where a footprint is missing the photo stays as it is, rather than an invented row.
       const key = `${occupied.length}|${realBuildings.current}`;
       if (key === known) return;
       known = key;
       street.current = {
         ...street.current,
         version: street.current.version + 1,
-        lots: generate ? planLots(local, occupied, { clearStart: 30, clearEnd: 75 }) : [],
+        lots: [],
         dressing: planDressing(local, occupied, { lite: liteDevice() }),
         route: local,
         lng0: frame.lng0,
@@ -820,6 +828,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       const ghost = doorClose && nearHome;
       if (mappedGhost !== ghost) {
         mappedGhost = ghost;
+        city.current.hidden = ghost;
         for (const l of m.getStyle().layers) if (l.type === 'fill-extrusion') m.setPaintProperty(l.id, 'fill-extrusion-opacity', ghost ? 0.25 : 0.95);
       }
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);

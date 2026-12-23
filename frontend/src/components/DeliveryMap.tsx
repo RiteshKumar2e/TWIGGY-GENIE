@@ -12,7 +12,10 @@ import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings } from '../lib/buildings';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
-import { WALKER_IDS, customerHumanId, loadHuman, type Human } from './humans';
+import { WALKER_IDS, customerHumanId, loadHuman, preloadHumans, warmUp, type Human } from './humans';
+
+// The delivery partner is in every tracking view: start fetching as soon as the map code loads.
+preloadHumans(['partner']);
 import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
 
 /**
@@ -39,7 +42,7 @@ function applyBasemap(m: MLMap, satellite: boolean) {
   const layers = m.getStyle().layers;
   if (!m.getLayer('satellite')) {
     const firstDrawn = layers.find((l) => l.type !== 'background')?.id;
-    m.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-contrast': 0.06, 'raster-saturation': 0.05, 'raster-fade-duration': 200 } }, firstDrawn);
+    m.addLayer({ id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-contrast': 0.06, 'raster-saturation': 0.05, 'raster-fade-duration': 100 } }, firstDrawn);
   }
   m.setLayoutProperty('satellite', 'visibility', satellite ? 'visible' : 'none');
   const memo = ((m as unknown as { __twiggyBase?: Record<string, unknown> }).__twiggyBase ??= {});
@@ -54,7 +57,12 @@ function applyBasemap(m: MLMap, satellite: boolean) {
       m.setPaintProperty(l.id, 'fill-extrusion-color', satellite
         ? ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 0], 0, '#eadcc2', 10, '#e2d5bf', 25, '#cfcac1', 60, '#b9bec2']
         : memo[key]);
-    } else if (l.type === 'background' || l.type === 'fill') {
+    } else if (l.type === 'background') {
+      // Under the photo: an earthy tone instead of white while imagery tiles load.
+      const key = `${l.id}|bg`;
+      if (!(key in memo)) memo[key] = m.getPaintProperty(l.id, 'background-color');
+      m.setPaintProperty(l.id, 'background-color', satellite ? '#5f6a52' : (memo[key] as string));
+    } else if (l.type === 'fill') {
       const key = `${l.id}|vis`;
       if (!(key in memo)) memo[key] = m.getLayoutProperty(l.id, 'visibility') ?? 'visible';
       m.setLayoutProperty(l.id, 'visibility', satellite ? 'none' : (memo[key] as 'visible' | 'none'));
@@ -213,6 +221,8 @@ interface HomeState {
   flip: boolean; // true when the customer's pin is on the rider's right
   clock: number | null; // seconds into the server's hand-over schedule (lib/handover.ts); null = not at the door
   kind: ReceiverKind;
+  /** The profile (and so the avatar preference) has loaded. */
+  kindKnown: boolean;
   seed: string;
   name: string;
 }
@@ -297,6 +307,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
           if (removed) return list.forEach((h) => h.dispose());
           loaded.push(...list);
           streetModel.setPeople(list);
+          warmUp(renderer, streetScene, list);
           map?.triggerRepaint();
         })
         .catch(() => {
@@ -333,6 +344,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
     .then((h) => {
       if (keep(h)) {
         model.seat(h);
+        warmUp(renderer, scene, [h]);
         map?.triggerRepaint();
       }
     })
@@ -343,6 +355,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
     .then((h) => {
       walkingPartner = keep(h);
       house.setActors(walkingPartner, realCustomer);
+      if (walkingPartner) warmUp(renderer, homeScene, [walkingPartner]);
     })
     .catch(() => {
       /* keep the built-in figure */
@@ -352,13 +365,14 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   let customerKind = '';
   const loadCustomer = () => {
     const want = home.current.kind;
-    if (want === customerKind) return;
+    if (!home.current.kindKnown || want === customerKind) return;
     customerKind = want;
     loadHuman(customerHumanId(want))
       .then((c) => {
         if (!keep(c) || home.current.kind !== want) return;
         realCustomer = c;
         house.setActors(walkingPartner, realCustomer);
+        warmUp(renderer, homeScene, [c]);
         map?.triggerRepaint();
       })
       .catch(() => {
@@ -496,11 +510,17 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
   const [satellite, setSatellite] = useState(loadSatellitePref);
   const satelliteRef = useRef(satellite);
-  const profile = useProfile().data;
+  const profileQuery = useProfile();
+  const profile = profileQuery.data;
   const profileName = profile?.name ?? null;
   const firstName = (profileName ?? '').trim().split(/\s+/)[0] ?? '';
-  const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, clock: null, kind: 'neutral', seed: '', name: '' });
+  const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, clock: null, kind: 'neutral', kindKnown: false, seed: '', name: '' });
   home.current.kind = receiverFromPreference(profile?.avatar_preference);
+  home.current.kindKnown = !!profile || profileQuery.isError; // no profile: the neutral figure
+  const customerKind = home.current.kindKnown ? home.current.kind : null;
+  useEffect(() => {
+    if (customerKind) preloadHumans([customerHumanId(customerKind)]);
+  }, [customerKind]);
   home.current.seed = profileName ?? '';
   home.current.name = firstName ? firstName[0]!.toUpperCase() + firstName.slice(1) : 'Home';
   const street = useRef<StreetState>({ version: 0, lots: [], dressing: NO_DRESSING, route: [], lng0: 0, lat0: 0, ghost: false });
@@ -537,7 +557,11 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         center: centre ? [centre.lng, centre.lat] : [77.5946, 12.9716],
         zoom: 13.5,
         pitch: 50,
-        maxPitch: 70,
+        maxPitch: 65,
+        // Sharp enough on high-density screens without drawing 4–9× the pixels (the main cost of a
+        // tilted satellite map with 3D buildings).
+        pixelRatio: Math.min(window.devicePixelRatio || 1, liteDevice() ? 1.25 : 1.5),
+        fadeDuration: 120,
         attributionControl: { compact: true },
         cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
       });
@@ -662,8 +686,18 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     const local = route.map(([lng, lat]) => frame.toLocal(lng, lat));
     let known = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastPlan = 0;
     const plan = () => {
       if (!ready.current) return;
+      // Reading building outlines decodes every loaded tile on the main thread (Overture's are
+      // dense): only when the street can be seen, and at most every 4 s, so panning stays smooth.
+      const now = performance.now();
+      if (known && (m.getZoom() < 15 || now - lastPlan < 4000)) {
+        clearTimeout(timer);
+        if (m.getZoom() >= 15) timer = setTimeout(plan, 4000 - (now - lastPlan));
+        return;
+      }
+      lastPlan = now;
       let occupied: Array<[number, number, number, number]> = [];
       try {
         occupied = mappedBuildings(m, frame.toLocal);
@@ -806,7 +840,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       }
       // Chase camera: behind the rider, slowly turning with the road like a navigation app.
       if (moving && !wasMoving && followRef.current) {
-        m.flyTo({ center: here.point, zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 2400, essential: true });
+        m.flyTo({ center: here.point, zoom: 17, pitch: 55, bearing: s.heading, duration: reducedMotion() ? 0 : 2400, essential: true });
       } else if (moving && followRef.current && !m.isMoving()) {
         m.jumpTo({ center: here.point, bearing: angleLerp(m.getBearing(), s.heading, 0.025) });
       }
@@ -814,7 +848,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       // Approach: in the last stretch the camera comes down so the house rises into view.
       if (t.state === 'arriving' && followRef.current && !approached && !reducedMotion()) {
         approached = true;
-        m.flyTo({ center: here.point, zoom: 18.7, pitch: 62, bearing: s.heading, duration: 2200, essential: true });
+        m.flyTo({ center: here.point, zoom: 18.7, pitch: 55, bearing: s.heading, duration: 2200, essential: true });
       }
 
       // At the door: the hand-over runs on the server's clock (tracking.handover), so a refresh or a
@@ -878,7 +912,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     const m = map.current;
     const s = rider.current;
     if (m && arrivedRef.current) doorView(m, 1200);
-    else if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
+    else if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 55, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
   };
   /** Reset: the whole route from above. Following stops until "Follow rider" / "View the door". */
   const overview = () => {

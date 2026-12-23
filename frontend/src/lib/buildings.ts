@@ -29,10 +29,11 @@ export function buildingsUrl(): Promise<string | null> {
   if (OVERRIDE) return Promise.resolve(OVERRIDE === 'off' ? null : OVERRIDE);
   pending ??= (async () => {
     try {
-      const cached = sessionStorage.getItem(CACHE_KEY);
-      if (cached) return cached;
+      // Remembered for a week (releases live ~60 days), so a visit does not wait on the catalog.
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as { url: string; at: number } | null;
+      if (cached && Date.now() - cached.at < 7 * 86_400_000) return cached.url;
     } catch {
-      /* storage blocked */
+      /* storage blocked or old format */
     }
     try {
       const ctl = new AbortController();
@@ -45,7 +46,7 @@ export function buildingsUrl(): Promise<string | null> {
       if (!latest) return null;
       const url = `https://tiles.overturemaps.org/${latest}/buildings.pmtiles`;
       try {
-        sessionStorage.setItem(CACHE_KEY, url);
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ url, at: Date.now() }));
       } catch {
         /* storage blocked */
       }
@@ -91,11 +92,11 @@ export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boo
         type: 'fill-extrusion',
         source: BUILDINGS_SOURCE,
         'source-layer': 'building',
-        minzoom: 13,
+        minzoom: 14, // the city-wide view stays light; buildings rise from zoom 14
         filter: ['!=', ['get', 'is_underground'], true],
         paint: {
           'fill-extrusion-color': tone, // mapped roof colours are often pure 'red' or 'blue' tags: plaster tones read truer
-          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13, 0, 14.5, height],
+          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, height],
           'fill-extrusion-base': base,
           'fill-extrusion-opacity': 0.95,
           'fill-extrusion-vertical-gradient': true,
@@ -109,3 +110,6 @@ export async function addRealBuildings(m: MLMap, beforeId?: string): Promise<boo
   }
   return true;
 }
+
+// Start the release lookup as soon as the map code loads, not when the map has finished loading.
+if (typeof window !== 'undefined') void buildingsUrl();

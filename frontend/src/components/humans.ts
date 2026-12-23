@@ -209,6 +209,27 @@ const _q = new THREE.Quaternion();
 const _wq = new THREE.Quaternion();
 const _pq = new THREE.Quaternion();
 
+/** Start downloading people early (no instantiation), so they are ready when the scene needs them. */
+export function preloadHumans(ids: HumanId[]) {
+  for (const id of ids) {
+    load(`${id}.glb`).catch(() => {});
+    load(`anims-${FAMILY[id]}.glb`).catch(() => {});
+  }
+}
+
+/**
+ * Compile the shaders for newly added people off the critical path (parallel shader compilation
+ * where the browser supports it), so their first appearance does not stall a frame.
+ */
+export function warmUp(renderer: THREE.WebGLRenderer | null, scene: THREE.Scene, people: Human[]) {
+  if (!renderer || !people.length) return;
+  const was = people.map((h) => h.root.visible);
+  people.forEach((h) => (h.root.visible = true));
+  const camera = new THREE.PerspectiveCamera();
+  renderer.compileAsync(scene, camera).catch(() => {});
+  people.forEach((h, i) => (h.root.visible = was[i]!)); // compileAsync gathers programs synchronously
+}
+
 /** Load (once) and instantiate a person with their family's animation set. */
 export async function loadHuman(id: HumanId): Promise<Human> {
   const [body, anims] = await Promise.all([load(`${id}.glb`), load(`anims-${FAMILY[id]}.glb`)]);

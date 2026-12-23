@@ -56,11 +56,14 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
   const leftKm = totalKm !== null ? totalKm * (1 - p) : tracking.remaining_distance_km;
   const leftMin = tracking.leg_seconds ? ((1 - p) * tracking.leg_seconds) / 60 : tracking.eta_minutes;
 
+  // Rounded so the bar is re-tweened only when it visibly moves, not on every 250 ms tick.
+  const pShown = Math.round(p * 1000) / 1000;
   useEffect(() => {
+    const p = pShown;
     const d = prefersReducedMotion() ? 0 : 0.3;
     if (bar.current) gsap.to(bar.current, { width: `${p * 100}%`, duration: d, ease: 'none', overwrite: true });
     if (bike.current) gsap.to(bike.current, { left: `${p * 100}%`, duration: d, ease: 'none', overwrite: true });
-  }, [p]);
+  }, [pShown]);
 
   // A small bounce when the order is picked up or arrives.
   const stateRef = useRef(tracking.state);
@@ -82,7 +85,7 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
     <div className="space-y-3" aria-live="polite">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm font-medium text-ink">{label}</span>
-        {moving && leftMin != null && <span className="text-xs text-muted">about <Tween value={leftMin} format={mins} /> left</span>}
+        {moving && leftMin != null && <span className="text-xs text-muted">about <Tween value={Math.round(leftMin)} format={mins} /> left</span>}
       </div>
       <div className="relative px-3 pt-4 pb-1">
         <div className="relative h-2 rounded-full bg-subtle">
@@ -105,13 +108,13 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
         <div className="rounded-lg bg-subtle/70 p-3">
           <div className="text-xs text-muted">Arriving in</div>
           <div className="text-lg font-semibold tabular-nums text-ink">
-            {tracking.state === 'delivered' ? 'Delivered' : moving && leftMin != null ? <Tween value={leftMin} format={mins} /> : tracking.eta_minutes != null ? mins(tracking.eta_minutes) : 'Soon'}
+            {tracking.state === 'delivered' ? 'Delivered' : moving && leftMin != null ? <Tween value={Math.round(leftMin)} format={mins} /> : tracking.eta_minutes != null ? mins(tracking.eta_minutes) : 'Soon'}
           </div>
         </div>
         <div className="rounded-lg bg-subtle/70 p-3">
           <div className="text-xs text-muted">Distance left</div>
           <div className="text-lg font-semibold tabular-nums text-ink">
-            {leftKm != null ? <Tween value={leftKm} format={km} /> : '—'}
+            {leftKm != null ? <Tween value={Math.round(leftKm * 10) / 10} format={km} /> : '—'}
           </div>
           {totalKm !== null && <div className="text-xs text-muted">{km(totalKm)} by road</div>}
         </div>

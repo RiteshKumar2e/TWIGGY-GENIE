@@ -522,6 +522,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
 | `DELIVERY_LEG_SECONDS` | How long the simulated rider takes from pickup to doorstep (default `360`, about 30–50 km/h on a typical 3–5 km route). | No |
+| `PICKUP_SECONDS` | Length of the restaurant pickup after dispatch, before the ride starts (default `30`, `0` skips it). Tracking reports `state: "at_restaurant"` with a `pickup` phase meanwhile. | No |
 | `HANDOVER_SECONDS` | Length of the doorstep hand-over after the rider arrives, before the order becomes `DELIVERED` (default `36`, `0` delivers on arrival). | No |
 | `ROUTING_BASE_URL` / `ROUTING_TIMEOUT_MS` | OSRM server for road routes (default public `router.project-osrm.org`, `6000` ms). | No |
 | `TRACKING_MAX_ROUTE_KM` | Destinations farther than this from the restaurant get no map (default `40`). | No |
@@ -633,6 +634,19 @@ Opening hours do not limit ordering by default (`ENFORCE_OPEN_HOURS=false`): eve
 ### Checkout and demo payments
 
 All three payment methods are demos: **UPI (demo)** shows a QR that completes itself after 5 seconds, **Card (demo)** asks for no card details, and **Cash on Delivery (demo)** stays `PAYMENT_DUE` until it is paid at the door: `POST /api/orders/:id/pay-on-delivery` is accepted once the rider has reached the door (during the hand-over) or after delivery, and the tracking page opens a self-completing demo QR as the bag changes hands. The QR holds a plain-text note, not a `upi://` link, so a real UPI app cannot pay it. Orders and their `payments` row are written in one transaction with the confirmation ID, so a failed simulation leaves nothing behind. MCP and Genie orders use the unchanged `place_order` contract and are recorded as Cash on Delivery (demo). Admin → Payments (demo) shows every record; collected revenue is always ₹0.
+
+### 3D restaurant pickup
+
+Once the order is out for delivery, the rider first collects it. For `PICKUP_SECONDS` (30 s) tracking reports `state: "at_restaurant"` with a `pickup` object (`started_at`, `ends_at`, `phase`) and `ride_starts_at`; the ride clock starts after it. The 3D view opens on its own at the restaurant (`backend/src/domain/pickup.ts`, mirrored in `frontend/src/lib/pickup.ts`):
+
+| Seconds | Phase | On the map |
+|---|---|---|
+| 0–3 | `parking` | Scooter parks at the kerb outside the restaurant |
+| 3–9 | `walking_in` | The rider walks to the entrance |
+| 9–17 | `collecting` | Restaurant staff hand over the sealed bag |
+| 17–23 | `walking_out` | The rider walks back carrying it |
+| 23–27 | `loading_box` | The bag goes into the delivery box |
+| 27–30 | `mounting` | The rider gets on and rides off |
 
 ### 3D doorstep hand-over
 

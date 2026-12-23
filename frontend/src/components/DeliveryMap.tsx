@@ -295,6 +295,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   addLights(streetScene);
   let streetVersion = -1;
   const cityDetail = createCityDetail(addLights, isEvening());
+  let cityFailed = false;
   let walkersRequested = false;
   /** Houses along the route, true scale, drawn once the city is close enough to make them out. */
   const drawStreet = (mainMatrix: THREE.Matrix4) => {
@@ -455,8 +456,16 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       const mainMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
       loadCustomer();
       drawStreet(mainMatrix);
-      cityDetail.update(map, city.current);
-      if (compiled) cityDetail.render(renderer, mainMatrix);
+      // Building detail is optional: a failure there must never stop the map from drawing.
+      if (!cityFailed) {
+        try {
+          cityDetail.update(map, city.current);
+          if (compiled) cityDetail.render(renderer, mainMatrix);
+        } catch (err) {
+          cityFailed = true;
+          console.warn('Building detail turned off:', err);
+        }
+      }
       // The hand-over is posed every frame, even zoomed out, because it also decides the rider's state.
       const h = home.current;
       const pose = house.update(h.visible ? h.clock : null, h.flip);
@@ -629,7 +638,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       m.addLayer({ id: 'route-centre', type: 'line', source: 'route', maxzoom: 16.5, layout: round, paint: { 'line-color': '#f4f1e6', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 16, 1.4], 'line-dasharray': [3, 3] } });
       try {
         m.addLayer(riderLayer(rider, home, street, city));
-      } catch {
+      } catch (err) {
+        console.error('3D layer could not start:', err);
         setWebglError(true);
       }
       ready.current = true;
@@ -648,6 +658,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     // Too many maps or a GPU reset can drop the context: rebuild instead of showing a blank box.
     m.on('webglcontextlost', () => {
       if (cancelled) return;
+      console.warn('WebGL context lost: rebuilding the map');
       teardown(m);
       if (map.current === m) map.current = null;
       ready.current = false;

@@ -304,11 +304,21 @@ type CityState = { url: string | null; hidden: boolean; exclude: string[]; topAt
  */
 function keepCameraClear(m: MLMap, topAt: ((lng: number, lat: number) => number) | undefined) {
   if (!topAt || m.isEasing()) return;
-  const cam = m.getFreeCameraOptions().position;
-  if (!cam) return;
-  const from = cam.toLngLat();
-  const alt = cam.toAltitude();
+  // MapLibre has no getFreeCameraOptions: derive the camera from its own model. The camera sits
+  // `d` metres from the centre (d = 0.5 / tan(fov/2) × canvas height × metres per pixel), tilted
+  // back by the pitch, on the side opposite the bearing.
   const to = m.getCenter();
+  const fov = (m.getVerticalFieldOfView() * Math.PI) / 180;
+  const metresPerPx = (40_075_016.686 * Math.cos((to.lat * Math.PI) / 180)) / (512 * 2 ** m.getZoom());
+  const d = (0.5 / Math.tan(fov / 2)) * m.getCanvas().clientHeight * metresPerPx;
+  const pitchRad = (m.getPitch() * Math.PI) / 180;
+  const bearingRad = (m.getBearing() * Math.PI) / 180;
+  const back = d * Math.sin(pitchRad);
+  const alt = d * Math.cos(pitchRad);
+  const from = {
+    lng: to.lng - (back * Math.sin(bearingRad)) / (111_320 * Math.cos((to.lat * Math.PI) / 180)),
+    lat: to.lat - (back * Math.cos(bearingRad)) / 110_540,
+  };
   const across = Math.hypot((to.lng - from.lng) * 111_320 * Math.cos((to.lat * Math.PI) / 180), (to.lat - from.lat) * 110_540);
   let blocked = false;
   for (let i = 0; i <= 12 && !blocked; i++) {

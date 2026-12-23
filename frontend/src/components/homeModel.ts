@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ReceiverKind } from '../lib/receiver';
+import type { Human, Layer } from './humans';
 
 /**
  * Procedural customer home for the tracking map: a two-storey Indian city house with a front yard,
@@ -473,6 +474,11 @@ export interface HomeModel {
   update: (clock: number | null, flip: boolean) => HandoverPose;
   setName: (name: string) => void;
   setReceiver: (kind: ReceiverKind, seed: string) => void;
+  /**
+   * The rigged, motion-captured people (humans.ts) once loaded. They take over from the simple
+   * built-in figures, which stay only as a stand-in while the models download or if they fail.
+   */
+  setActors: (partner: Human | null, customer: Human | null) => void;
   dispose: () => void;
 }
 
@@ -800,6 +806,13 @@ export function buildHome(): HomeModel {
     end: 36,
   };
 
+  // Where in the motion-captured clips the reach and the offer happen, and how fast to play them
+  // (tuned against the scene's timing; see humans.ts).
+  const TAKE_AT = 0.6;
+  const TAKE_RATE = 1.4;
+  const OFFER_AT = 0.4;
+  const OFFER_RATE = 1;
+
   let customer: PersonModel | null = null;
   const setReceiver = (kind: ReceiverKind, seed: string) => {
     if (customer) {
@@ -814,6 +827,19 @@ export function buildHome(): HomeModel {
   const partner = buildPerson('partner', 'rider');
   partner.root.visible = false;
   root.add(partner.root);
+
+  let realPartner: Human | null = null;
+  let realCustomer: Human | null = null;
+  const setActors = (p: Human | null, c: Human | null) => {
+    for (const old of [realPartner, realCustomer]) if (old && old !== p && old !== c) root.remove(old.root);
+    realPartner = p;
+    realCustomer = c;
+    for (const h of [p, c]) {
+      if (!h) continue;
+      h.root.visible = false;
+      root.add(h.root);
+    }
+  };
 
   // Positions in `root` (the rider's frame). X() moves a plot coordinate out of `lot`.
   const X = (lotX: number) => lotX + SETBACK;
@@ -916,6 +942,8 @@ export function buildHome(): HomeModel {
     doorPivot.rotation.y = 0;
     partner.root.visible = false;
     if (customer) customer.root.visible = false;
+    if (realPartner) realPartner.root.visible = false;
+    if (realCustomer) realCustomer.root.visible = false;
     bag.visible = false;
   }
 
@@ -992,12 +1020,70 @@ export function buildHome(): HomeModel {
     } else poseLimbs(cu, cuPhase, stepping(c, K.in0, K.in1), CARRY, 1);
     cu.head.rotation.x = 0.2 * Math.sin(Math.PI * span(c, K.pass1 + 0.3, K.pass1 + 1.0));
 
+    /* Rigged people: same place and heading as the figures above, posed from motion-captured clips. */
+    const rp = realPartner;
+    const rc = realCustomer;
+    if (rp) {
+      rp.root.visible = pa.root.visible;
+      pa.root.visible = false;
+      rp.root.position.copy(pa.root.position);
+      rp.root.rotation.y = pa.root.rotation.y;
+      const metres = goingBack ? (2 - u) * partnerLen : u * partnerLen;
+      const layers: Layer[] = [];
+      if (c < K.walk0) {
+        // Off the scooter, a reach into the box for the bag.
+        const take = ease(span(c, K.pick0 - 0.3, K.pick0)) * (1 - ease(span(c, K.pick1 + 0.1, K.walk0)));
+        layers.push({ clip: 'documents_take', time: TAKE_AT + (c - K.pick0) * TAKE_RATE, weight: take }, { clip: 'idle_neutral', time: c, weight: 1 - take });
+      } else if (c < K.walk1 + 0.4) {
+        const w = walkOut;
+        layers.push({ clip: 'walk_neutral', time: rp.walkTime('walk_neutral', metres), weight: w }, { clip: 'hold_bag_idle', time: c, weight: 1 - w });
+      } else if (c < K.back0) {
+        const offer = ease(span(c, K.offer0 - 0.4, K.offer0 + 0.3)) * (1 - ease(span(c, K.pass1 + 0.3, K.pass1 + 1.2)));
+        layers.push({ clip: 'gestic_presentation_right', time: OFFER_AT + (c - K.offer0) * OFFER_RATE, weight: offer }, { clip: c < K.pass1 ? 'hold_bag_idle' : 'idle_neutral', time: c, weight: 1 - offer });
+      } else {
+        const w = walkBack;
+        layers.push({ clip: 'walk_neutral', time: rp.walkTime('walk_neutral', metres), weight: w }, { clip: 'idle_neutral', time: c, weight: 1 - w });
+      }
+      rp.pose(layers);
+    }
+    if (rc) {
+      rc.root.visible = cu.root.visible;
+      cu.root.visible = false;
+      rc.root.position.copy(cu.root.position);
+      rc.root.rotation.y = cu.root.rotation.y;
+      const metres = goingIn ? (2 - v) * customerLen : v * customerLen;
+      const layers: Layer[] = [];
+      if (c < K.reach0 - 0.4) {
+        const w = stepping(c, K.out0, K.out1);
+        layers.push({ clip: 'walk_neutral', time: rc.walkTime('walk_neutral', metres), weight: w }, { clip: 'idle_neutral', time: c, weight: 1 - w });
+      } else if (c < K.in0) {
+        const take = ease(span(c, K.reach0 - 0.4, K.reach0 + 0.2)) * (1 - ease(span(c, K.pass1 + 0.4, K.pass1 + 1.3)));
+        layers.push({ clip: 'documents_take', time: TAKE_AT + (c - K.reach0) * TAKE_RATE, weight: take }, { clip: 'hold_bag_idle', time: c, weight: 1 - take });
+      } else {
+        const w = stepping(c, K.in0, K.in1);
+        layers.push({ clip: 'walk_neutral', time: rc.walkTime('walk_neutral', metres), weight: w }, { clip: 'hold_bag_idle', time: c, weight: 1 - w });
+      }
+      rc.pose(layers);
+    }
+    const holdAt = (who: 'pa' | 'cu', out: THREE.Vector3) => {
+      const h = who === 'pa' ? rp : rc;
+      if (!h) return heldAt(who === 'pa' ? pa : cu, out);
+      // The bag hangs from the right hand by its handles.
+      root.updateMatrixWorld(true);
+      h.handR.getWorldPosition(out);
+      root.worldToLocal(out);
+      out.y -= 0.24;
+      return out;
+    };
+    const shownPa = rp ? rp.root.visible : pa.root.visible;
+    const shownCu = rc ? rc.root.visible : cu.root.visible;
+
     /* The bag: out of the box into the partner's hands, carried to the door, passed over, taken in. */
     if (c < K.pick0) bag.visible = false;
     else {
-      bag.visible = c < K.pass1 ? pa.root.visible : cu.root.visible;
+      bag.visible = c < K.pass1 ? shownPa : shownCu;
       if (c < K.pass0) {
-        heldAt(pa, fromP);
+        holdAt('pa', fromP);
         const k = ease(span(c, K.pick0, K.pick1));
         if (k < 1) {
           bag.position.lerpVectors(boxTop, fromP, k);
@@ -1005,19 +1091,19 @@ export function buildHome(): HomeModel {
         } else bag.position.copy(fromP);
         bag.rotation.y = pa.root.rotation.y;
       } else if (c < K.pass1) {
-        heldAt(pa, fromP);
-        heldAt(cu, toC);
+        holdAt('pa', fromP);
+        holdAt('cu', toC);
         bag.position.lerpVectors(fromP, toC, ease(span(c, K.pass0, K.pass1)));
         bag.rotation.y = angleTo(pa.root.rotation.y, cu.root.rotation.y, ease(span(c, K.pass0, K.pass1)));
       } else {
-        bag.position.copy(heldAt(cu, toC));
+        bag.position.copy(holdAt('cu', toC));
         bag.rotation.y = cu.root.rotation.y;
       }
     }
 
     // The scooter pulls away: steady acceleration, about 30 m by the end of the schedule.
     const t = Math.max(0, c - K.leave0);
-    return { riderSeated: !pa.root.visible, departed: (30 / ((K.end - K.leave0) ** 2)) * t * t };
+    return { riderSeated: !shownPa, departed: (30 / ((K.end - K.leave0) ** 2)) * t * t };
   }
 
   return {
@@ -1029,6 +1115,7 @@ export function buildHome(): HomeModel {
       plateTex.needsUpdate = true;
     },
     setReceiver,
+    setActors,
     dispose: () => {
       customer?.dispose();
       partner.dispose();

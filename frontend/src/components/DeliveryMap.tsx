@@ -12,6 +12,7 @@ import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings } from '../lib/buildings';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
+import { customerHumanId, loadHuman, type Human } from './humans';
 import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
 
 /**
@@ -304,6 +305,48 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   const house = buildHome();
   homeScene.add(house.root);
   addLights(homeScene);
+  // Rigged, motion-captured people (lazy-loaded once; the simple figures stand in until they arrive).
+  let removed = false;
+  let walkingPartner: Human | null = null;
+  let realCustomer: Human | null = null;
+  const loaded: Human[] = [];
+  const keep = (h: Human) => (removed ? (h.dispose(), null) : (loaded.push(h), h));
+  loadHuman('partner')
+    .then((h) => {
+      if (keep(h)) {
+        model.seat(h);
+        map?.triggerRepaint();
+      }
+    })
+    .catch(() => {
+      /* keep the built-in rider */
+    });
+  loadHuman('partner')
+    .then((h) => {
+      walkingPartner = keep(h);
+      house.setActors(walkingPartner, realCustomer);
+    })
+    .catch(() => {
+      /* keep the built-in figure */
+    });
+  // The customer's figure follows their saved preference; fetched as soon as the map opens (and
+  // again if the preference changes), so it is ready before the rider reaches the door.
+  let customerKind = '';
+  const loadCustomer = () => {
+    const want = home.current.kind;
+    if (want === customerKind) return;
+    customerKind = want;
+    loadHuman(customerHumanId(want))
+      .then((c) => {
+        if (!keep(c) || home.current.kind !== want) return;
+        realCustomer = c;
+        house.setActors(walkingPartner, realCustomer);
+        map?.triggerRepaint();
+      })
+      .catch(() => {
+        customerKind = ''; // try again on a later frame
+      });
+  };
   let builtKind = '';
   let builtName = '';
   let shown = false;
@@ -359,6 +402,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       const s = state.current;
       if (!renderer || !map) return;
       const mainMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
+      loadCustomer();
       drawStreet(mainMatrix);
       // The hand-over is posed every frame, even zoomed out, because it also decides the rider's state.
       const h = home.current;
@@ -366,6 +410,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       drawHome(mainMatrix);
       if (!s.visible || pose.departed === Infinity) return;
       model.body.visible = pose.riderSeated;
+      model.poseSeated(performance.now() / 1000);
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
       const k = mc.meterInMercatorCoordinateUnits() * exaggeration(s.lat, map.getZoom());
 
@@ -396,6 +441,8 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       renderer.render(scene, camera);
     },
     onRemove() {
+      removed = true;
+      loaded.forEach((h) => h.dispose());
       model.dispose();
       house.dispose();
       streetModel.dispose();

@@ -1,0 +1,209 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+
+/**
+ * Rigged, motion-captured people for the delivery map: Microsoft Rocketbox avatars and animations
+ * (MIT licence, public/models/people/LICENSE-Rocketbox.md), converted to compressed GLB.
+ *
+ * Poses are not played on a free-running clock. The scene sets each clip's time and weight every
+ * frame from the hand-over clock (the server's), so a refresh lands on the same pose, and walk
+ * cycles advance with the distance actually walked, so feet do not slide.
+ *
+ * Frame: metres, Y up, the person faces +Z with their left side at +X.
+ */
+
+export type HumanId = 'partner' | 'man' | 'woman' | 'neutral' | 'walker1' | 'walker2' | 'walker3' | 'walker4';
+export type Clip =
+  | 'walk_neutral'
+  | 'walk_slow'
+  | 'walk_stroll'
+  | 'idle_neutral'
+  | 'idle_look_around'
+  | 'hold_bag_idle'
+  | 'documents_take'
+  | 'gestic_presentation_right'
+  | 'try_door_outwards'
+  | 'wave'
+  | 'sit_chair_idle_neutral'
+  | 'knock_door';
+
+const FAMILY: Record<HumanId, 'male' | 'female'> = {
+  partner: 'male',
+  man: 'male',
+  woman: 'female',
+  neutral: 'female',
+  walker1: 'male',
+  walker2: 'male',
+  walker3: 'female',
+  walker4: 'female',
+};
+export const WALKER_IDS: HumanId[] = ['walker1', 'walker3', 'walker2', 'walker4'];
+
+/** Metres covered by one cycle of each walk clip (measured from the clips' own root motion). */
+export const STRIDE: Partial<Record<Clip, number>> = { walk_neutral: 1.19, walk_slow: 1.2, walk_stroll: 1.07 };
+
+const BASE = `${import.meta.env.BASE_URL}models/people/`;
+let loader: GLTFLoader | null = null;
+const cache = new Map<string, Promise<GLTF>>();
+function load(file: string): Promise<GLTF> {
+  loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  let p = cache.get(file);
+  if (!p) {
+    p = loader.loadAsync(BASE + file);
+    p.catch(() => cache.delete(file)); // allow a retry after a network error
+    cache.set(file, p);
+  }
+  return p;
+}
+
+let shadowTexture: THREE.CanvasTexture | null = null;
+function contactShadow(): THREE.Mesh {
+  if (!shadowTexture) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(0,0,0,0.55)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    shadowTexture = new THREE.CanvasTexture(c);
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.02;
+  m.renderOrder = -1;
+  return m;
+}
+
+export interface Layer {
+  clip: Clip;
+  /** Seconds into the clip; looped clips wrap, others hold their last frame. */
+  time: number;
+  weight: number;
+}
+
+export class Human {
+  readonly id: HumanId;
+  /** Place and turn this group; the person stands on its origin. */
+  readonly root = new THREE.Group();
+  readonly handL: THREE.Bone;
+  readonly handR: THREE.Bone;
+  readonly head: THREE.Bone;
+  readonly shadow: THREE.Mesh;
+  private readonly hip: THREE.Bone;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions = new Map<Clip, THREE.AnimationAction>();
+  private readonly bones = new Map<string, THREE.Bone>();
+
+  constructor(id: HumanId, body: GLTF, clips: THREE.AnimationClip[]) {
+    this.id = id;
+    const model = cloneSkinned(body.scene);
+    model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone);
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false; // bounds follow the bind pose, not the animation
+    });
+    this.root.add(model);
+    this.shadow = contactShadow();
+    this.root.add(this.shadow);
+    this.hip = this.bone('Bip01');
+    this.handL = this.bone('Bip01 L Hand');
+    this.handR = this.bone('Bip01 R Hand');
+    this.head = this.bone('Bip01 Head');
+    this.mixer = new THREE.AnimationMixer(model);
+    for (const clip of clips) {
+      const a = this.mixer.clipAction(clip);
+      a.play();
+      a.enabled = false;
+      this.actions.set(clip.name as Clip, a);
+    }
+  }
+
+  bone(name: string): THREE.Bone {
+    // GLTFLoader turns spaces in node names into underscores (PropertyBinding.sanitizeNodeName).
+    const b = this.bones.get(THREE.PropertyBinding.sanitizeNodeName(name));
+    if (!b) throw new Error(`Rocketbox bone missing: ${name}`);
+    return b;
+  }
+
+  duration(clip: Clip): number {
+    return this.actions.get(clip)?.getClip().duration ?? 1;
+  }
+
+  /** Clip time for a walk that has covered `metres`, so the steps match the ground covered. */
+  walkTime(clip: Clip, metres: number): number {
+    const stride = STRIDE[clip] ?? 1.2;
+    return ((((metres % stride) + stride) % stride) / stride) * this.duration(clip);
+  }
+
+  /** Pose from a blend of clips at given times (weights are normalised). */
+  pose(layers: Layer[]) {
+    let total = 0;
+    for (const l of layers) total += Math.max(0, l.weight);
+    for (const a of this.actions.values()) a.enabled = false;
+    for (const l of layers) {
+      const a = this.actions.get(l.clip);
+      if (!a || l.weight <= 0) continue;
+      const d = a.getClip().duration;
+      const loop = l.clip.startsWith('walk') || l.clip.includes('idle');
+      a.enabled = true;
+      a.setEffectiveWeight(total > 0 ? l.weight / total : 1);
+      a.time = loop ? ((l.time % d) + d) % d : Math.min(Math.max(l.time, 0), d - 1e-3);
+    }
+    this.mixer.update(0);
+    // Walk clips carry their own forward motion; the scene moves the person along its path instead.
+    this.hip.position.x = 0;
+    this.hip.position.z = 0;
+  }
+
+  /**
+   * Bend an arm so the hand reaches `target` (world coordinates): a few CCD passes over the forearm
+   * and upper arm, enough for hands on a handlebar.
+   */
+  reach(side: 'L' | 'R', target: THREE.Vector3) {
+    const chain = [this.bone(`Bip01 ${side} Forearm`), this.bone(`Bip01 ${side} UpperArm`)];
+    const hand = side === 'L' ? this.handL : this.handR;
+    for (let pass = 0; pass < 6; pass++) {
+      for (const b of chain) {
+        this.root.updateMatrixWorld(true);
+        b.getWorldPosition(_p);
+        hand.getWorldPosition(_h);
+        _a.subVectors(_h, _p).normalize();
+        _b.subVectors(target, _p).normalize();
+        if (_a.dot(_b) > 0.99999) continue;
+        _q.setFromUnitVectors(_a, _b);
+        b.getWorldQuaternion(_wq);
+        b.parent!.getWorldQuaternion(_pq);
+        // new world rotation = q · old world rotation, expressed in the parent's frame
+        b.quaternion.copy(_pq.invert().multiply(_q.multiply(_wq)));
+      }
+    }
+  }
+
+  dispose() {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.mixer.getRoot());
+    (this.shadow.geometry as THREE.BufferGeometry).dispose();
+    (this.shadow.material as THREE.Material).dispose();
+    // Geometry, materials and textures are shared with the cached GLB and other clones: kept.
+  }
+}
+
+const _p = new THREE.Vector3();
+const _h = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _wq = new THREE.Quaternion();
+const _pq = new THREE.Quaternion();
+
+/** Load (once) and instantiate a person with their family's animation set. */
+export async function loadHuman(id: HumanId): Promise<Human> {
+  const [body, anims] = await Promise.all([load(`${id}.glb`), load(`anims-${FAMILY[id]}.glb`)]);
+  return new Human(id, body, anims.animations);
+}
+
+/** The customer figure for a receiver kind (from the profile's avatar preference). */
+export const customerHumanId = (kind: 'man' | 'woman' | 'neutral'): HumanId => kind;

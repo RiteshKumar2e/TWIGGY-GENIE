@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { Human } from './humans';
 
 /**
  * Procedural delivery scooter and rider for the tracking map. Real-world proportions in metres,
@@ -14,6 +15,13 @@ export interface RiderModel {
   body: THREE.Group;
   ring: THREE.Mesh;
   brakeLight: THREE.MeshStandardMaterial;
+  /**
+   * Seat a rigged person (humans.ts) on the scooter in place of the simple built-in rider: hands on
+   * the grips, feet on the footboard, a helmet on. Null brings the built-in rider back.
+   */
+  seat: (h: Human | null) => void;
+  /** Pose the seated person; `seconds` drives their idle breathing and small movements. */
+  poseSeated: (seconds: number) => void;
   dispose: () => void;
 }
 
@@ -202,6 +210,49 @@ export function buildRider(): RiderModel {
 
   for (const o of [root]) o.traverse((x) => { x.frustumCulled = false; });
 
+  // A helmet for the rigged rider, fitted to their head bone when seated.
+  const riderHelmet = new THREE.Group();
+  at(mesh(new THREE.SphereGeometry(0.15, 32, 24), helmet, riderHelmet), 0, 0, 0).scale.set(0.95, 1, 1.1);
+  at(mesh(new THREE.SphereGeometry(0.153, 32, 16, -Math.PI / 2 - Math.PI * 0.3, Math.PI * 0.6, Math.PI * 0.33, Math.PI * 0.28), visor, riderHelmet), 0, 0, 0).scale.set(0.96, 1, 1.11);
+  at(mesh(new THREE.BoxGeometry(0.02, 0.05, 0.29), track(new THREE.MeshStandardMaterial({ color: BRAND, roughness: 0.4 })), riderHelmet), 0, 0.145, 0);
+  riderHelmet.traverse((x) => { x.frustumCulled = false; });
+
+  const builtIn = [...body.children];
+  let seated: Human | null = null;
+  const grip = new THREE.Vector3();
+  const SIT_HIP = 0.59; // pelvis height in the sitting clip
+  const seat = (h: Human | null) => {
+    if (seated) {
+      body.remove(seated.root);
+      riderHelmet.removeFromParent();
+    }
+    seated = h;
+    for (const c of builtIn) c.visible = !h;
+    if (!h) return;
+    // The person faces +Z; the scooter faces −Z.
+    h.root.rotation.set(0, Math.PI, 0);
+    h.root.position.set(0, 0.97 - SIT_HIP, 0.32);
+    h.shadow.visible = false;
+    body.add(h.root);
+    h.pose([{ clip: 'sit_chair_idle_neutral', time: 0, weight: 1 }]);
+    root.updateMatrixWorld(true);
+    h.head.getWorldPosition(grip);
+    riderHelmet.position.copy(root.worldToLocal(grip)).add(new THREE.Vector3(0, 0.075, 0.01));
+    riderHelmet.rotation.set(0, 0, 0);
+    root.add(riderHelmet);
+    h.head.attach(riderHelmet);
+  };
+  const poseSeated = (seconds: number) => {
+    const h = seated;
+    if (!h || !body.visible) return;
+    h.pose([{ clip: 'sit_chair_idle_neutral', time: seconds, weight: 1 }]);
+    // Facing −Z, the person's left hand is on the −X grip.
+    for (const [side, x] of [['L', -0.33], ['R', 0.33]] as const) {
+      lean.localToWorld(grip.set(x, 1.1, -0.6));
+      h.reach(side, grip);
+    }
+  };
+
   return {
     root,
     lean,
@@ -210,6 +261,11 @@ export function buildRider(): RiderModel {
     body,
     ring,
     brakeLight,
-    dispose: () => disposables.forEach((d) => d.dispose()),
+    seat,
+    poseSeated,
+    dispose: () => {
+      seat(null);
+      disposables.forEach((d) => d.dispose());
+    },
   };
 }

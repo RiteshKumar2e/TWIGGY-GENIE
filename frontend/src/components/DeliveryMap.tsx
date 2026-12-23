@@ -12,7 +12,7 @@ import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings } from '../lib/buildings';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
-import { customerHumanId, loadHuman, type Human } from './humans';
+import { WALKER_IDS, customerHumanId, loadHuman, type Human } from './humans';
 import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
 
 /**
@@ -277,6 +277,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   streetScene.add(streetModel.root);
   addLights(streetScene);
   let streetVersion = -1;
+  let walkersRequested = false;
   /** Houses along the route, true scale, drawn once the city is close enough to make them out. */
   const drawStreet = (mainMatrix: THREE.Matrix4) => {
     const st = street.current;
@@ -287,7 +288,24 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       streetModel.setLots(st.lots);
       streetModel.setDressing(st.dressing, st.route);
     }
-    streetModel.tick(performance.now() / 1000, zoom);
+    // People on foot: rigged figures, fetched the first time the view is close enough to see them.
+    if (zoom >= 17.5 && !walkersRequested) {
+      walkersRequested = true;
+      const n = liteDevice() ? 4 : 8;
+      Promise.all(Array.from({ length: n }, (_, i) => loadHuman(WALKER_IDS[i % WALKER_IDS.length]!)))
+        .then((list) => {
+          if (removed) return list.forEach((h) => h.dispose());
+          loaded.push(...list);
+          streetModel.setPeople(list);
+          map?.triggerRepaint();
+        })
+        .catch(() => {
+          /* keep the simple figures */
+        });
+    }
+    const c = map.getCenter();
+    const focus: [number, number] = [(c.lng - st.lng0) * 111_320 * Math.cos((st.lat0 * Math.PI) / 180), -(c.lat - st.lat0) * 110_540];
+    streetModel.tick(performance.now() / 1000, zoom, focus);
     streetModel.setGhost(st.ghost);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([st.lng0, st.lat0], 0);
     const k = mc.meterInMercatorCoordinateUnits();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Clip, Human } from './humans';
 
 /**
  * Houses lining the delivery route where the map has no building data, and the street in front of
@@ -95,7 +96,12 @@ export interface StreetModel {
   /** Street furniture and people on foot along `route` (local metres, the same frame as the lots). */
   setDressing: (d: StreetDressing, route: XZ[]) => void;
   /** Per frame: walk the people and show each layer only from the zoom where it can be made out. */
-  tick: (seconds: number, zoom: number) => void;
+  tick: (seconds: number, zoom: number, focus?: XZ) => void;
+  /**
+   * Rigged people (humans.ts) to walk the footpaths in place of the simple figures: each takes the
+   * walker nearest the centre of the view, so a small pool covers what is on screen.
+   */
+  setPeople: (people: Human[]) => void;
   /** Fade the street back (for the close-up at the customer's door). */
   setGhost: (ghost: boolean) => void;
   dispose: () => void;
@@ -288,6 +294,8 @@ export function buildStreet(opts: { evening?: boolean } = {}): StreetModel {
     }
     // People on foot.
     walkers = d.walkers;
+    assigned.clear();
+    for (const h of people) h.root.visible = false;
     walkRoute = route;
     walkCum = cumulative(route);
     if (walkers.length && route.length > 1) {
@@ -305,10 +313,57 @@ export function buildStreet(opts: { evening?: boolean } = {}): StreetModel {
     }
   };
 
+  // Rigged people: a pool handed to the walkers nearest the focus (centre of the view).
+  let people: Human[] = [];
+  const peopleRoot = new THREE.Group();
+  root.add(peopleRoot);
+  const assigned = new Map<number, Human>();
+  const WALK_CLIPS: Clip[] = ['walk_neutral', 'walk_stroll', 'walk_slow'];
+  const setPeople = (list: Human[]) => {
+    for (const h of people) peopleRoot.remove(h.root);
+    assigned.clear();
+    people = list;
+    for (const h of people) {
+      h.root.visible = false;
+      peopleRoot.add(h.root);
+    }
+  };
+  const walkPeople = (seconds: number, focus: XZ) => {
+    const near = walkers
+      .map((w, i) => ({ i, p: walkerAt(w, walkRoute, walkCum, seconds) }))
+      .map((e) => ({ ...e, d: Math.hypot(e.p.x - focus[0], e.p.z - focus[1]) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, people.length);
+    const wanted = new Set(near.map((e) => e.i));
+    for (const [i, h] of assigned) if (!wanted.has(i)) assigned.delete(i), (h.root.visible = false);
+    const free = people.filter((h) => ![...assigned.values()].includes(h));
+    for (const e of near) {
+      let h = assigned.get(e.i);
+      if (!h) {
+        h = free.shift();
+        if (!h) continue;
+        assigned.set(e.i, h);
+      }
+      const w = walkers[e.i]!;
+      const clip = WALK_CLIPS[Math.floor(w.r * 97) % WALK_CLIPS.length]!;
+      h.root.visible = true;
+      h.root.position.set(e.p.x, 0, e.p.z);
+      h.root.rotation.y = e.p.yaw + Math.PI / 2; // the figure faces +Z; `yaw` turns +X to the direction of travel
+      h.pose([{ clip, time: h.walkTime(clip, e.p.stride), weight: 1 }]);
+    }
+  };
+
   const hip = new THREE.Vector3();
-  const tick = (seconds: number, zoom: number) => {
+  const tick = (seconds: number, zoom: number, focus?: XZ) => {
     for (const m of meshes) m.visible = zoom >= m.userData.minZoom;
     for (const m of dressing) m.visible = zoom >= m.userData.minZoom;
+    const rigged = people.length > 0 && walkers.length > 0;
+    peopleRoot.visible = rigged && zoom >= MIN_ZOOM.people;
+    for (const m of [bodies, heads, legs]) if (m && rigged) m.visible = false;
+    if (rigged) {
+      if (zoom >= MIN_ZOOM.people) walkPeople(seconds, focus ?? [0, 0]);
+      return;
+    }
     if (!bodies || !heads || !legs || zoom < MIN_ZOOM.people) return;
     walkers.forEach((w, i) => {
       const p = walkerAt(w, walkRoute, walkCum, seconds);
@@ -336,6 +391,7 @@ export function buildStreet(opts: { evening?: boolean } = {}): StreetModel {
     setLots,
     setDressing,
     tick,
+    setPeople,
     setGhost: (ghost) => {
       if (ghost === ghosted) return;
       ghosted = ghost;

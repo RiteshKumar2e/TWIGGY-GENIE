@@ -56,6 +56,8 @@ export interface Lane {
   next: Lane[];
   stops: Stop[];
 }
+/** A zebra crossing over `road` at arc length s, from kerb `a` (left of the road's direction) to kerb `b`. */
+export interface Crossing { road: Road; s: number; junction: Junction; phaseA: boolean; a: V2; b: V2 }
 export interface Walkway { pts: V2[]; cum: number[]; len: number; road: Road }
 
 export interface Network {
@@ -64,6 +66,8 @@ export interface Network {
   junctions: Junction[];
   lanes: Lane[];
   walkways: Walkway[];
+  /** Zebra crossings (signalised junctions only, where roads.ts paints them). */
+  crossings: Crossing[];
   /** Distance from a point to the nearest carriageway edge (negative inside a road). */
   roadClearance: (x: number, z: number) => number;
   /** Nearest road centreline to a point: distance and road. */
@@ -428,7 +432,28 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     return { d, road };
   };
 
-  return { roads, route, junctions, lanes, walkways, roadClearance, nearest };
+  // ---- Zebra crossings: same rule as the paint in roads.ts ----
+  const crossings: Crossing[] = [];
+  for (const j of junctions) {
+    if (!j.signal) continue;
+    for (const arm of j.arms) {
+      const road = arm.road;
+      if (road.hw * 2 < 6) continue;
+      for (const sgn of [-1, 1]) {
+        const sz = arm.s + sgn * (arm.r - 1.6);
+        if (sz < 1 || sz > road.len - 1) continue;
+        const p = at(road.pts, road.cum, sz);
+        const off = road.hw + Math.max(0.6, road.sw / 2);
+        crossings.push({
+          road, s: sz, junction: j, phaseA: road === j.axis,
+          a: [p.x + p.dz * off, p.z - p.dx * off],
+          b: [p.x - p.dz * off, p.z + p.dx * off],
+        });
+      }
+    }
+  }
+
+  return { roads, route, junctions, lanes, walkways, crossings, roadClearance, nearest };
 }
 
 /** Is arc length s inside one of the road's junction cuts? */
@@ -436,6 +461,17 @@ export const inCut = (road: Road, s: number, pad = 0) => road.cuts.some(([a, b])
 
 /** Signal phase for one approach at server time `t` (seconds). */
 export const CYCLE = 40;
+/**
+ * Seconds of red left for traffic in this phase at time t (0 when it is not red): how long people
+ * on foot may still safely be on a crossing over that road.
+ */
+export function redLeft(j: Junction, phaseA: boolean, t: number): number {
+  const u = (((t + j.offset) % CYCLE) + CYCLE) % CYCLE;
+  if (phaseA) return u >= 19 ? CYCLE - u : 0; // A: green 0–16, amber 16–19, red 19–40
+  if (u >= 39) return CYCLE - u + 20; // B: red 39–40 and 0–20, green 20–36, amber 36–39
+  return u < 20 ? 20 - u : 0;
+}
+
 export function signalState(j: Junction, phaseA: boolean, t: number): 'green' | 'amber' | 'red' {
   const u = (((t + j.offset) % CYCLE) + CYCLE) % CYCLE;
   const g0 = phaseA ? 0 : 20;

@@ -715,7 +715,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     traffic?.update(dt, serverT, focus, riderLane && route ? { lane: riderLane, s: frac * riderLane.len } : null);
     signals?.update(serverT);
     scatterLayer?.update(camera.position);
-    peds?.update(dt, focus, ahead);
+    peds?.update(dt, focus, ahead, serverT);
 
     // ── Camera ──
     const walking = walkTarget !== null;

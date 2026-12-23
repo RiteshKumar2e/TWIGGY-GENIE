@@ -209,6 +209,9 @@ const exaggeration = (lat: number, zoom: number) => {
 };
 /** The 3D house is drawn only when zoomed in close (about zoom 18.5+); further out the home pin shows. */
 const HOUSE_MAX_EXAGGERATION = 7;
+/** The customer's house appears from this zoom (it is a few pixels tall there) and goes below the second. */
+const HOUSE_SHOW_ZOOM = 15.6;
+const HOUSE_HIDE_ZOOM = 15.2;
 /** Zoom of the close-up at the door: true scale, the house filling much of the view. */
 const DOOR_VIEW_ZOOM = 22;
 /** Camera flight down to the door when the rider arrives (during the parking phase). */
@@ -392,19 +395,14 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   };
   let builtKind = '';
   let builtName = '';
+  // The house is drawn at its real size at every zoom (zooming moves the camera, never resizes the
+  // building). It is shown from HOUSE_SHOW_ZOOM and kept until HOUSE_HIDE_ZOOM, so it can't flicker.
   let shown = false;
-  let riseStart = 0;
-  // Ease out with a slight overshoot, like a pop-up book.
-  const riseEase = (x: number) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2;
-  const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
-
   const drawHome = (mainMatrix: THREE.Matrix4) => {
     const h = home.current;
-    const e = map ? exaggeration(h.lat, map.getZoom()) : Infinity;
-    if (!renderer || !map || !h.visible || e > HOUSE_MAX_EXAGGERATION) {
-      shown = false;
-      return;
-    }
+    const zoom = map?.getZoom() ?? 0;
+    shown = shown ? zoom >= HOUSE_HIDE_ZOOM : zoom >= HOUSE_SHOW_ZOOM;
+    if (!renderer || !map || !h.visible || !shown) return;
     if (builtKind !== `${h.kind}|${h.seed}`) {
       builtKind = `${h.kind}|${h.seed}`;
       house.setReceiver(h.kind, h.seed);
@@ -413,14 +411,8 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       builtName = h.name;
       house.setName(h.name);
     }
-    // The house rises out of the ground each time it comes into view (as the camera closes in).
-    const t = performance.now();
-    if (!shown) riseStart = t;
-    shown = true;
-    const r = reducedMotion() ? 1 : riseEase(Math.min(1, (t - riseStart) / 900));
-    house.root.scale.set(0.9 + 0.1 * r, Math.max(0.001, r), 0.9 + 0.1 * r);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([h.lng, h.lat], 0);
-    const k = mc.meterInMercatorCoordinateUnits() * e;
+    const k = mc.meterInMercatorCoordinateUnits();
     const world = new THREE.Matrix4()
       .makeTranslation(mc.x, mc.y, mc.z)
       .scale(new THREE.Vector3(k, -k, k))
@@ -474,7 +466,10 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       model.body.visible = pose.riderSeated;
       model.poseSeated(performance.now() / 1000, map.getZoom() >= 17);
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
-      const k = mc.meterInMercatorCoordinateUnits() * exaggeration(s.lat, map.getZoom());
+      // On the road the scooter is enlarged when zoomed out so it stays findable; at the door it is
+      // drawn at its real size, beside the real-size house and people.
+      const ex = h.clock !== null ? 1 : exaggeration(s.lat, map.getZoom());
+      const k = mc.meterInMercatorCoordinateUnits() * ex;
 
       for (const w of model.wheels) w.rotation.x = s.wheel;
       model.lean.rotation.z = s.roll;
@@ -494,7 +489,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
         .multiply(rotX)
         .multiply(new THREE.Matrix4().makeRotationY((-s.heading * Math.PI) / 180))
         // Riding away from the door: forward (−Z) along the road, at true distance.
-        .multiply(new THREE.Matrix4().makeTranslation(0, 0, -pose.departed / Math.max(1, exaggeration(s.lat, map.getZoom()))));
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0, -pose.departed / Math.max(1, ex)));
       if (pose.departed > 0 && !reducedMotion()) {
         for (const w of model.wheels) w.rotation.x = s.wheel - pose.departed / 0.3;
       }

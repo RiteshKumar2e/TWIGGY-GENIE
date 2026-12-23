@@ -424,7 +424,7 @@ async function build(req: DetailRequest): Promise<DetailResult> {
         // Roof slab: weathered concrete (some terracotta-tiled, some painted white against the heat).
         const mapped = roofColour(props['roof_color']);
         // A mapped roof colour is used, softened toward concrete (tags are often pure 'red' or 'blue').
-        const roof = mapped ? mapped.map((c, i) => c * 0.55 + [0.7, 0.69, 0.66][i]! * 0.45) : ROOFS[Math.floor(hash(id, 7) * ROOFS.length)]!;
+        const roof = mapped ? mapped.map((c, i) => (c * 0.4 + [0.66, 0.64, 0.6][i]! * 0.6) * 0.92) : ROOFS[Math.floor(hash(id, 7) * ROOFS.length)]!;
         for (const pts of outers) {
           const contour = pts.slice(0, -1).map(([x, z]) => new Vector2(x, z));
           const hs = holes.filter((hl) => inside(pts, hl[0]![0]!, hl[0]![1]!)).map((hl) => hl.slice(0, -1).map(([x, z]) => new Vector2(x, z)));

@@ -73,7 +73,8 @@ vec3 finishColour(float u, float v, vec3 base, float finish, float seed) {
 void main() {
   float u = vA.x, v = vA.y, len = vA.z, total = vA.w;
   float storey = vB.x, seed = vB.y, light = vB.z, kind = vB.w;
-  vec3 c = finishColour(u, v, vC.rgb, vC.a, seed) * light;
+  vec3 wall = finishColour(u, v, vC.rgb, vC.a, seed) * light;
+  vec3 c = wall;
   c *= mix(0.86, 1.0, smoothstep(0.0, 0.35, min(u, len - u))); // corners
   float fl = floor(v / storey);
   float fv = v - fl * storey;
@@ -141,6 +142,11 @@ void main() {
       }
     }
   }
+  // Openings smaller than a few pixels only shimmer: blend them into a slightly darker wall tone,
+  // so detail sharpens in as the camera comes closer instead of flickering from a distance.
+  float mpp = max(fwidth(v), fwidth(u)); // metres per pixel
+  float detail = 1.0 - smoothstep(0.07, 0.2, mpp);
+  c = mix(wall * 0.88, c, detail);
   gl_FragColor = vec4(c, uFade);
 }`;
 

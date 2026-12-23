@@ -10,7 +10,7 @@ import { acknowledgeHighValueOrder } from '../services/order.service.js';
 import { appendMessage, loadConversation, messageJson, saveState, type MessageRow } from '../services/conversation.service.js';
 import { decide, type GenieState } from './confirmGate.js';
 import { compactForModel, summarizeInput, summarizeOutput } from './compact.js';
-import { estimateCostUsd, getFallbackModel, getModel, notePrimaryLimited, primaryCoolingDown, type ModelHandle } from './llm.js';
+import { coolingDown, estimateCostUsd, getFallbackModels, getModel, noteLimited, type ModelHandle } from './llm.js';
 import { knownNumbers, replyFromSearch, ungroundedAmounts, ungroundedNames } from './grounding.js';
 import { systemPrompt } from './prompt.js';
 import { ambientFor } from '../services/ambient.service.js';
@@ -222,9 +222,10 @@ export async function runGenieTurn(params: {
     }
 
     // ---- 3. Model turn with MCP tools ----
-    const primary: ModelHandle = getModel();
-    const fallback = getFallbackModel();
-    let handle: ModelHandle = primaryCoolingDown() && fallback ? fallback : primary;
+    // The primary model, then the fallbacks; models still rate-limited from an earlier turn are skipped.
+    const chain: ModelHandle[] = [getModel(), ...getFallbackModels()];
+    let handle: ModelHandle = chain.find((h) => !coolingDown(h.modelId)) ?? chain[0]!;
+    const tried = new Set<ModelHandle>([handle]);
     usage.provider = handle.provider;
     usage.model = handle.modelId;
 
@@ -300,7 +301,8 @@ export async function runGenieTurn(params: {
     let streamError: unknown = null;
     let finalMessages: unknown = undefined;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const maxAttempts = Math.min(chain.length + 1, 4);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const traceBeforeAttempt = trace.length;
       full = '';
       streamError = null;
@@ -339,13 +341,16 @@ export async function runGenieTurn(params: {
       // and no partial text was streamed, so retries cannot duplicate cart mutations or orders.
       const attemptTraces = trace.slice(traceBeforeAttempt);
       const hadMutation = attemptTraces.some((t) => MUTATING_TOOLS.has(t.name));
-      if (attempt === 0 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
-        // A rate-limited provider stays limited for a while: switch to the other one if it is configured.
+      if (attempt < maxAttempts - 1 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
+        // A rate-limited model stays limited for a while: move to the next model in the chain
+        // (Groq's smaller model has its own limits, then the other provider). With none left,
+        // wait briefly and try the same model once more.
         const errMsg = streamError instanceof Error ? streamError.message : String(streamError);
-        if (handle === primary && /rate[_ -]?limit|429|quota|too many requests/i.test(errMsg)) notePrimaryLimited(errMsg);
-        const other = handle === primary ? fallback : primaryCoolingDown() ? null : primary;
-        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1, from: handle.provider, to: other?.provider ?? handle.provider, error: errMsg.slice(0, 300) });
+        if (/rate[_ -]?limit|429|quota|too many requests/i.test(errMsg)) noteLimited(handle.modelId, errMsg);
+        const other = chain.find((h) => !tried.has(h) && !coolingDown(h.modelId)) ?? null;
+        logger.warn('genie.retrying_transient_error', { conversationId, attempt: attempt + 1, from: handle.modelId, to: other?.modelId ?? handle.modelId, error: errMsg.slice(0, 300) });
         if (other) {
+          tried.add(other);
           handle = other;
           usage.provider = handle.provider;
           usage.model = handle.modelId;

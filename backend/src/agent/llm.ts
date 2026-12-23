@@ -52,37 +52,42 @@ export function getModel(): ModelHandle {
   return cached;
 }
 
-let fallbackCached: ModelHandle | null | undefined;
+/** Groq's smaller model: its rate limits are counted separately from the default model's. */
+const GROQ_BACKUP_MODEL = 'openai/gpt-oss-20b';
+
+let fallbacksCached: ModelHandle[] | undefined;
 
 /**
- * The other provider, used once when the primary is rate-limited or down.
- * Returns null when its key is not set, so a single-provider deployment works unchanged.
+ * Models to try, in order, when the primary is rate-limited or down. On Groq the free tier caps each
+ * model separately (tokens per minute, requests per day), so the smaller Groq model comes first,
+ * then the other provider when its key is set. Empty when nothing else is configured.
  */
-export function getFallbackModel(): ModelHandle | null {
-  if (fallbackCached !== undefined) return fallbackCached;
-  const primary = env.LLM_PROVIDER;
-  if (primary === 'groq' && env.GOOGLE_GENERATIVE_AI_API_KEY) {
-    const modelId = DEFAULT_MODEL.google;
-    fallbackCached = { provider: 'google', modelId, model: createGoogleGenerativeAI({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY })(modelId) };
-  } else if (primary === 'google' && env.GROQ_API_KEY) {
-    const modelId = DEFAULT_MODEL.groq;
-    fallbackCached = { provider: 'groq', modelId, model: createGroq({ apiKey: env.GROQ_API_KEY })(modelId) };
-  } else {
-    fallbackCached = null;
+export function getFallbackModels(): ModelHandle[] {
+  if (fallbacksCached) return fallbacksCached;
+  const primary = getModel();
+  const out: ModelHandle[] = [];
+  const groq = env.GROQ_API_KEY ? createGroq({ apiKey: env.GROQ_API_KEY }) : null;
+  if (primary.provider === 'groq') {
+    if (groq && primary.modelId !== GROQ_BACKUP_MODEL) out.push({ provider: 'groq', modelId: GROQ_BACKUP_MODEL, model: groq(GROQ_BACKUP_MODEL) });
+    if (env.GOOGLE_GENERATIVE_AI_API_KEY) out.push({ provider: 'google', modelId: DEFAULT_MODEL.google, model: createGoogleGenerativeAI({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY })(DEFAULT_MODEL.google) });
+  } else if (groq) {
+    out.push({ provider: 'groq', modelId: DEFAULT_MODEL.groq, model: groq(DEFAULT_MODEL.groq) });
+    out.push({ provider: 'groq', modelId: GROQ_BACKUP_MODEL, model: groq(GROQ_BACKUP_MODEL) });
   }
-  return fallbackCached;
+  fallbacksCached = out;
+  return out;
 }
 
-// When the primary provider reports a rate limit (Groq's free tier has a daily token cap), later
-// turns go straight to the fallback until the provider's own "try again in …" time has passed.
-let primaryCoolUntil = 0;
+// A rate-limited model stays limited for a while (Groq's free tier has per-minute and daily caps):
+// later turns skip it until the provider's own "try again in …" time has passed.
+const coolUntil = new Map<string, number>();
 
-export function notePrimaryLimited(errorMessage: string): void {
+export function noteLimited(modelId: string, errorMessage: string): void {
   const m = /try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i.exec(errorMessage);
   const ms = m && (m[1] || m[2] || m[3]) ? ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000 : 60_000;
-  primaryCoolUntil = Date.now() + Math.min(Math.max(ms, 10_000), 30 * 60_000);
+  coolUntil.set(modelId, Date.now() + Math.min(Math.max(ms, 10_000), 30 * 60_000));
 }
 
-export function primaryCoolingDown(): boolean {
-  return Date.now() < primaryCoolUntil;
+export function coolingDown(modelId: string): boolean {
+  return Date.now() < (coolUntil.get(modelId) ?? 0);
 }

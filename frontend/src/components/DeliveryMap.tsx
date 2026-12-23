@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
-import { Info, Layers, LocateFixed, Maximize2 } from 'lucide-react';
+import { Box, Info, Layers, LocateFixed, Maximize2 } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { useProfile } from '../lib/queries';
@@ -17,7 +17,8 @@ import { WALKER_IDS, customerHumanId, loadHuman, preloadHumans, warmUp, type Hum
 
 // The delivery partner is in every tracking view: start fetching as soon as the map code loads.
 preloadHumans(['partner']);
-import { buildStreet, planDressing, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
+import { buildStreet, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
+import { GOOGLE_TILES_KEY } from '../lib/googleTiles';
 
 /**
  * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
@@ -357,7 +358,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       streetModel.setDressing(st.dressing, st.route);
     }
     // People on foot: rigged figures, fetched the first time the view is close enough to see them.
-    if (zoom >= 17.5 && !walkersRequested) {
+    if (zoom >= 17.5 && !walkersRequested && st.dressing.walkers.length) {
       walkersRequested = true;
       const n = liteDevice() ? 4 : 8;
       Promise.all(Array.from({ length: n }, (_, i) => loadHuman(WALKER_IDS[i % WALKER_IDS.length]!)))
@@ -568,6 +569,9 @@ const angleLerp = (a: number, b: number, t: number) => a + ((((b - a) % 360) + 5
  * position comes from the server's formula (dispatch time + ride length along the server's road
  * route), evaluated every frame, so it moves continuously and matches what the server reports.
  */
+/** Street-level view on Google's real 3D city: its own chunk, loaded only when opened. */
+const StreetView3D = lazy(() => import('./StreetView3D').then((m) => ({ default: m.StreetView3D })));
+
 export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
@@ -578,6 +582,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const followRef = useRef(true);
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
+  const [streetView, setStreetView] = useState(false);
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
   const [satellite, setSatellite] = useState(loadSatellitePref);
   const satelliteRef = useRef(satellite);
@@ -779,8 +784,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       } catch {
         /* style without building data: plan without it */
       }
-      // No generated houses: only mapped footprints (Overture, else OpenStreetMap) are drawn as
-      // buildings. Where a footprint is missing the photo stays as it is, rather than an invented row.
+      // No generated houses and no generated street props (trees, lamps, parked cars, people): only
+      // mapped footprints are drawn. Where data is missing the photo stays as it is. Real street-level
+      // detail comes from Google's 3D capture in the street view, when a key is configured.
       const key = `${occupied.length}|${realBuildings.current}`;
       if (key === known) return;
       known = key;
@@ -788,7 +794,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         ...street.current,
         version: street.current.version + 1,
         lots: [],
-        dressing: planDressing(local, occupied, { lite: liteDevice() }),
+        dressing: NO_DRESSING,
         route: local,
         lng0: frame.lng0,
         lat0: frame.lat0,
@@ -1014,6 +1020,20 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   return (
     <div className="relative size-full">
       <div ref={box} className="size-full" aria-label="Delivery map" role="region" />
+      {streetView && (
+        <Suspense fallback={<div className="absolute inset-0 z-20 grid place-items-center bg-[#bcd3e6] text-sm text-ink-soft">Loading street view…</div>}>
+          <StreetView3D tracking={tracking} onClose={() => setStreetView(false)} />
+        </Suspense>
+      )}
+      {GOOGLE_TILES_KEY && tracking.route && !streetView && (moving || arrived) && (
+        <button
+          type="button"
+          onClick={() => setStreetView(true)}
+          className="absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
+        >
+          <Box className="size-3.5" aria-hidden="true" />Street view (3D)
+        </button>
+      )}
       {(moving || arrived) && !follow && (
         <button
           type="button"
@@ -1030,7 +1050,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           </summary>
           <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
             <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets (OpenStreetMap), building outlines (Overture Maps), the road route and your delivery pin.</p>
-            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights where none are mapped, the people, your house model, houses along the route only if real building data can't load, and street details (markings, lights, trees, parked cars).</p>
+            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, building heights and façade details where none are mapped, the delivery partner and customer, and your house model at the door.</p>
+            {GOOGLE_TILES_KEY && <p><span className="font-medium text-ink">Street view:</span> the city is Google's real 3D capture; only the rider is simulated.</p>}
           </div>
         </details>
         <button

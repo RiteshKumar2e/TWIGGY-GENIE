@@ -230,6 +230,14 @@ export async function runGenieTurn(params: {
     usage.model = handle.modelId;
 
     const { tools: mcpTools } = await client.listTools();
+    const MUTATING_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order']);
+    // Cart and order changes that already ran in an earlier attempt of this turn. When a provider
+    // error forces a retry, an identical call replays its stored result instead of running again,
+    // so a rate limit after "add 1 biryani" can never turn into 2 biryanis.
+    const doneMutations = new Map<string, unknown>();
+    let attemptMutations: Array<{ key: string; input: string; result: unknown }> = [];
+    const mutationKey = (name: string, args: Record<string, unknown>) =>
+      `${name}:${JSON.stringify(Object.keys(args).sort().map((k) => [k, args[k]]))}`;
     const tools: ToolSet = {};
     for (const t of mcpTools) {
       tools[t.name] = tool({
@@ -246,6 +254,8 @@ export async function runGenieTurn(params: {
             emit({ type: 'tool', id, name: t.name, status: 'blocked', input: entry.input, output: entry.output });
             return { ok: false, error: { code: 'USER_CONFIRMATION_REQUIRED', message: 'Only the user can approve an order. Show the preview and ask them to reply "yes"; Twiggy places it when they do.' } };
           }
+          const key = MUTATING_TOOLS.has(t.name) ? mutationKey(t.name, args) : null;
+          if (key && doneMutations.has(key)) return doneMutations.get(key);
           const res = await traced(t.name, args);
           if (res.ok) {
             if (t.name === 'preview_order') {
@@ -273,7 +283,9 @@ export async function runGenieTurn(params: {
               emit({ type: 'order', order: res.data });
             }
           }
-          return compactForModel(t.name, res.data);
+          const out = compactForModel(t.name, res.data);
+          if (key && res.ok) attemptMutations.push({ key, input: `${t.name}(${summarizeInput(t.name, args)})`, result: out });
+          return out;
         },
       });
     }
@@ -291,7 +303,6 @@ export async function runGenieTurn(params: {
     if (serverNote) system += `\n\nSERVER EVENT THIS TURN (trusted): ${serverNote}`;
 
     const history = historyMessages(rows);
-    const MUTATING_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order']);
     const isTransientError = (err: unknown): boolean => {
       const msg = err instanceof Error ? err.message : String(err);
       return /429|rate[_ -]?limit|too many requests|quota|overloaded|timeout|timed out|ECONNRESET|ETIMEDOUT|503|502|500|fetch failed/i.test(msg);
@@ -303,7 +314,7 @@ export async function runGenieTurn(params: {
 
     const maxAttempts = Math.min(chain.length + 1, 4);
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const traceBeforeAttempt = trace.length;
+      attemptMutations = [];
       full = '';
       streamError = null;
       finalMessages = undefined;
@@ -337,11 +348,14 @@ export async function runGenieTurn(params: {
         break;
       }
 
-      // Only retry transient provider errors when zero mutating tools ran in this attempt
-      // and no partial text was streamed, so retries cannot duplicate cart mutations or orders.
-      const attemptTraces = trace.slice(traceBeforeAttempt);
-      const hadMutation = attemptTraces.some((t) => MUTATING_TOOLS.has(t.name));
-      if (attempt < maxAttempts - 1 && !hadMutation && !full && isTransientError(streamError) && !params.signal?.aborted) {
+      // Retry transient provider errors only when no partial text reached the user. Cart changes that
+      // already ran are kept, replayed (not repeated) on the retry, and named to the model so it resumes
+      // from there (usually with preview_order) instead of failing the whole turn.
+      if (attempt < maxAttempts - 1 && !full && isTransientError(streamError) && !params.signal?.aborted) {
+        if (attemptMutations.length) {
+          for (const m of attemptMutations) doneMutations.set(m.key, m.result);
+          system += `\n\nRESUMING THIS TURN (trusted): the AI service failed after these changes had already been applied: ${attemptMutations.map((m) => m.input).join('; ')}. They are done and stay done; do not repeat them. Continue from there (call preview_order if the cart is ready) and answer the user.`;
+        }
         // A rate-limited model stays limited for a while: move to the next model in the chain
         // (Groq's smaller model has its own limits, then the other provider). With none left,
         // wait briefly and try the same model once more.

@@ -258,6 +258,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let signals: Signals | null = null;
   let peds: Pedestrians | null = null;
   let riderLane: Lane | null = null;
+  // Lane filtering: 0 in the lane centre, 1 on the lane line when passing slower traffic.
+  let split = 0;
   let scatterLayer: { update: (c: THREE.Vector3) => void } | null = null;
   const disposers: Array<() => void> = [];
 
@@ -267,6 +269,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   rider.root.traverse((m) => {
     if ((m as THREE.Mesh).isMesh) m.castShadow = true;
   });
+  rider.root.name = 'rider';
   scene.add(rider.root);
   let walkerPartner: Human | null = null;
   let customer: Human | null = null;
@@ -557,11 +560,16 @@ export function startStreet(o: StreetOptions): StreetEngine {
     let hz: number;
     if (route) {
       const s = frac * route.len;
+      // Two-wheelers filter past slower traffic: with a vehicle beside or just ahead in the rider's lane,
+      // the scooter moves over to the lane line (traffic is told the rider is there, so nothing hits it).
+      const busy = riderLane && traffic ? traffic.laneBusy(riderLane, (s / route.len) * riderLane.len, Math.max(14, speed * 1.4)) : false;
+      split += ((busy ? 1 : 0) - split) * Math.min(1, dt * 3);
+      const shift = Math.min(1.75, route.hw / 2 + 0.3);
       const lateralAt = (ss: number) => {
         const base = route.hw / 2;
         // At the kerb at both ends: pulling out from the restaurant, pulling in at the address.
         const pull = Math.max(THREE.MathUtils.smoothstep(ss, route.len - 28, route.len - 3), 1 - THREE.MathUtils.smoothstep(ss, 4, 26));
-        return base + (route.hw - 0.75 - base) * pull;
+        return base + (route.hw - 0.75 - base) * pull - shift * split * (1 - pull);
       };
       const pAt = (ss: number): V2 => {
         const p = at(route.pts, route.cum, ss);
@@ -736,7 +744,14 @@ export function startStreet(o: StreetOptions): StreetEngine {
     } else ahead.copy(focus);
     // The rider (riding, or parked at the kerb for the pickup and hand-over) blocks their lane: traffic
     // queues behind rather than driving through the scooter.
-    traffic?.update(dt, serverT, focus, riderLane && route ? { lane: riderLane, s: frac * riderLane.len } : null);
+    traffic?.update(
+      dt,
+      serverT,
+      focus,
+      riderLane && route
+        ? { lane: riderLane, s: frac * riderLane.len, x: rider.root.position.x, z: rider.root.position.z, hx: -Math.sin(heading), hz: -Math.cos(heading), speed: Math.max(0, speed) }
+        : null,
+    );
     signals?.update(serverT);
     scatterLayer?.update(camera.position);
     peds?.update(dt, focus, ahead, serverT);

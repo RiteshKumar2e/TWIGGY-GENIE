@@ -50,10 +50,15 @@ interface Vehicle {
   spin: number;
 }
 
+/** The delivery rider as traffic sees it: their lane and distance along it, world position, heading and speed. */
+export interface RiderObstacle { lane: Lane | null; s: number; x: number; z: number; hx: number; hz: number; speed: number }
+
 export interface Traffic {
   group: THREE.Group;
   /** Advance the simulation. `t` is the server clock in seconds (signal phases), dt in seconds. */
-  update: (dt: number, t: number, focus: THREE.Vector3, rider: { lane: Lane | null; s: number } | null) => void;
+  update: (dt: number, t: number, focus: THREE.Vector3, rider: RiderObstacle | null) => void;
+  /** Is a vehicle on `lane` beside or within `fwd` metres ahead of `s`? The rider then filters past it. */
+  laneBusy: (lane: Lane, s: number, fwd: number) => boolean;
   /** Hide vehicles standing between the camera and the subject, so a queued truck never fills the view. */
   occlude: (cam: THREE.Vector3, focus: THREE.Vector3) => void;
   count: () => number;
@@ -116,7 +121,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       }
     }),
   );
-  if (!isAlive()) return { group, update: () => {}, occlude: () => {}, count: () => 0, dispose: () => {} };
+  if (!isAlive()) return { group, update: () => {}, laneBusy: () => false, occlude: () => {}, count: () => 0, dispose: () => {} };
   const kinds = KINDS.filter((k) => models.has(k.id));
 
   // A fixed pool of vehicles kept around the rider: placed on lane points by distance, and recycled
@@ -253,6 +258,23 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
           }
         }
       }
+      // Any other vehicle whose path ahead crosses the rider's next few metres waits for them to pass
+      // (cross traffic at junctions, turning traffic, oncoming traffic while the rider filters).
+      if (rider && v.path.lane !== rider.lane && Math.hypot(v.obj.position.x - rider.x, v.obj.position.z - rider.z) < 45) {
+        const half = v.kind.length / 2;
+        const fwd = Math.max(6, rider.speed * 1.5);
+        for (let d = half; d <= half + 14; d += 1.5) {
+          const q = pointAhead(v, d);
+          if (riderDist(q, rider, fwd) < 1.7) {
+            const g = Math.max(0.1, d - half - 1);
+            if (g < gap) {
+              gap = g;
+              dv = v.v;
+            }
+            break;
+          }
+        }
+      }
       // Slow for the curve of a connector (turns), not only for traffic.
       const vLimit = v.path.lane ? v0 : Math.min(v0, 5);
       const sStar = S0 + Math.max(0, v.v * T + (v.v * dv) / (2 * Math.sqrt(A * B)));
@@ -276,6 +298,17 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       if (v.path.lane) v.path = sharedLanePath(v.path.lane);
 
       const p = at(v.path.pts, v.path.cum, v.s);
+      // Last resort: a vehicle that still ends up on the rider (e.g. it was already in the junction)
+      // is moved away rather than drawn through the scooter.
+      if (rider && Math.hypot(p.x - rider.x, p.z - rider.z) < v.kind.length / 2 + 1.5) {
+        const back = pointAhead(v, -v.kind.length / 2);
+        const front = pointAhead(v, v.kind.length / 2);
+        if (segDist(rider.x, rider.z, back.x, back.z, front.x, front.z) < 1.3) {
+          spawn(v, focus, lite ? 120 : 160, lite ? 200 : 300);
+          v.obj.visible = false;
+          continue;
+        }
+      }
       const near = Math.hypot(p.x - focus.x, p.z - focus.z) < (lite ? 170 : 260);
       v.obj.visible = near;
       if (!near) continue;
@@ -298,6 +331,24 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     return p;
   }
 
+  /** A point `d` metres along the vehicle's way (negative: behind), into its next path if needed. */
+  function pointAhead(v: Vehicle, d: number): { x: number; z: number } {
+    const s1 = v.s + d;
+    if (s1 <= v.path.len) return at(v.path.pts, v.path.cum, Math.max(0, s1));
+    const next = v.path.lane ? connector(v.path.lane, v.next) : sharedLanePath(v.path.to!);
+    return at(next.pts, next.cum, Math.min(next.len, s1 - v.path.len));
+  }
+  /** Distance from a point to the rider's stretch of road: 2 m behind them to `fwd` metres ahead. */
+  function riderDist(q: { x: number; z: number }, r: RiderObstacle, fwd: number): number {
+    return segDist(q.x, q.z, r.x - r.hx * 2, r.z - r.hz * 2, r.x + r.hx * fwd, r.z + r.hz * fwd);
+  }
+
+  const laneBusy: Traffic['laneBusy'] = (lane, s, fwd) => {
+    const list = onPath.get(sharedLanePath(lane));
+    if (!list) return false;
+    return list.some((v) => v.obj.visible && v.s + v.kind.length / 2 > s - 1.5 && v.s - v.kind.length / 2 < s + fwd);
+  };
+
   const occlude: Traffic['occlude'] = (cam, focus) => {
     const dx = focus.x - cam.x;
     const dz = focus.z - cam.z;
@@ -315,6 +366,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
   return {
     group,
     occlude,
+    laneBusy,
     update,
     count: () => vehicles.filter((v) => v.obj.visible).length,
     dispose: () => {
@@ -326,4 +378,12 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       connectorCache.clear();
     },
   };
+}
+
+function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const L2 = dx * dx + dz * dz;
+  const k = L2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L2)) : 0;
+  return Math.hypot(ax + dx * k - px, az + dz * k - pz);
 }

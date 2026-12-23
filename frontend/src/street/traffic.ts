@@ -238,8 +238,13 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
           }
           break;
         }
-        if (rider && rider.lane === v.path.lane) {
-          const d = rider.s - v.s - (v.kind.length + 2) / 2;
+      }
+      // The delivery rider is an obstacle on their lane, also for traffic turning into that lane
+      // (the restaurant sits at the very start of it).
+      if (rider) {
+        const ahead = v.path.lane === rider.lane ? rider.s - v.s : !v.path.lane && v.path.to === rider.lane ? v.path.len - v.s + rider.s : null;
+        if (ahead !== null) {
+          const d = ahead - (v.kind.length + 2) / 2;
           if (d > -1 && d < gap) {
             gap = Math.max(0.1, d);
             dv = v.v - 6;

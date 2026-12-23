@@ -734,10 +734,9 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const p = at(route.pts, route.cum, Math.min(route.len, frac * route.len + 90));
       ahead.set(p.x, 0, p.z);
     } else ahead.copy(focus);
-    // The rider blocks the lane while riding; parked at the kerb (pickup, hand-over) only where the road
-    // is too narrow for traffic to pass the scooter.
-    const riderBlocks = moving || (route ? route.hw < 4 : false);
-    traffic?.update(dt, serverT, focus, riderLane && route && riderBlocks ? { lane: riderLane, s: frac * riderLane.len } : null);
+    // The rider (riding, or parked at the kerb for the pickup and hand-over) blocks their lane: traffic
+    // queues behind rather than driving through the scooter.
+    traffic?.update(dt, serverT, focus, riderLane && route ? { lane: riderLane, s: frac * riderLane.len } : null);
     signals?.update(serverT);
     scatterLayer?.update(camera.position);
     peds?.update(dt, focus, ahead, serverT);

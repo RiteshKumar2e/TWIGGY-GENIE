@@ -521,7 +521,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `MAX_ITEM_QUANTITY` | Per-item cart quantity cap (default `20`). | No |
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
-| `DELIVERY_LEG_SECONDS` | How long the simulated rider takes from pickup to doorstep (default `180`). | No |
+| `DELIVERY_LEG_SECONDS` | How long the simulated rider takes from pickup to doorstep (default `360`, about 30–50 km/h on a typical 3–5 km route). | No |
 | `HANDOVER_SECONDS` | Length of the doorstep hand-over after the rider arrives, before the order becomes `DELIVERED` (default `36`, `0` delivers on arrival). | No |
 | `ROUTING_BASE_URL` / `ROUTING_TIMEOUT_MS` | OSRM server for road routes (default public `router.project-osrm.org`, `6000` ms). | No |
 | `TRACKING_MAX_ROUTE_KM` | Destinations farther than this from the restaurant get no map (default `40`). | No |

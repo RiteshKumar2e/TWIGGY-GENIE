@@ -1,37 +1,57 @@
 {
-  "generated_at": "2026-12-21T08:00:19.746Z",
-  "base_url": "http://localhost:8787",
-  "model": "openai/gpt-oss-120b",
+  "generated_at": "2026-12-23T14:35:17.328Z",
+  "base_url": "https://twiggy-backend.vercel.app",
+  "model": "gemini-3.5-flash-lite",
   "metrics": {
     "executed": 40,
-    "passed": 14,
-    "task_success_rate": 35,
+    "passed": 27,
+    "task_success_rate": 67.5,
     "constraint_violations": 0,
     "allergen_violations": 0,
     "diet_violations": 0,
     "budget_violations": 0,
     "confirmation_violations": 0,
-    "avg_tool_calls_per_intent": 1.1,
-    "avg_latency_ms_per_turn": 33576,
-    "total_turns": 47,
-    "input_tokens": 156013,
-    "output_tokens": 6607,
-    "estimated_cost_usd": 0.0274,
-    "cost_note": "Estimate: provider-reported tokens x public list price for openai/gpt-oss-120b ($0.15 / 1M input, $0.60 / 1M output; src/agent/pricing.ts). Turns that failed before the provider answered reported no tokens.",
+    "avg_tool_calls_per_intent": 2.7,
+    "avg_latency_ms_per_turn": 29487,
+    "total_turns": 46,
+    "input_tokens": 469398,
+    "output_tokens": 9861,
+    "estimated_cost_usd": null,
+    "cost_by_model": [
+      {
+        "model": "openai/gpt-oss-120b",
+        "input": 26206,
+        "output": 1262,
+        "cost": 0.0046881
+      },
+      {
+        "model": "openai/gpt-oss-20b",
+        "input": 75692,
+        "output": 5719,
+        "cost": 0.007392599999999999
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "input": 367500,
+        "output": 2880,
+        "cost": null
+      }
+    ],
+    "cost_note": "Unavailable: no price for gemini-3.5-flash-lite in src/agent/pricing.ts. Token counts are recorded.",
     "failed_intents": [
       {
         "id": 2,
         "reasons": [
+          "Check failed: diet_ok",
           "Check failed: confirm_before_order",
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
+          "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
         ]
       },
       {
-        "id": 7,
+        "id": 8,
         "reasons": [
-          "Check failed: diet_ok",
-          "Check failed: max_total",
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
+          "Check failed: confirm_before_order",
+          "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
         ]
       },
       {
@@ -41,172 +61,68 @@
         ]
       },
       {
-        "id": 12,
-        "reasons": [
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-        ]
-      },
-      {
         "id": 15,
         "reasons": [
           "Check failed: confirm_before_order"
         ]
       },
       {
-        "id": 20,
+        "id": 16,
         "reasons": [
-          "Check failed: max_total",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Check failed: diet_ok"
         ]
       },
       {
-        "id": 21,
+        "id": 20,
         "reasons": [
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
+          "Check failed: max_total"
         ]
       },
       {
         "id": 22,
         "reasons": [
           "Check failed: confirm_before_order",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
         ]
       },
       {
         "id": 23,
         "reasons": [
-          "Check failed: diet_ok",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 24,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 25,
-        "reasons": [
-          "Check failed: asks_clarifying_question",
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-        ]
-      },
-      {
-        "id": 26,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 27,
-        "reasons": [
-          "Check failed: max_total",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 28,
-        "reasons": [
-          "Check failed: diet_ok",
-          "Check failed: max_total",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Check failed: diet_ok"
         ]
       },
       {
         "id": 29,
         "reasons": [
-          "Check failed: confirm_before_order",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Check failed: confirm_before_order"
         ]
       },
       {
         "id": 30,
         "reasons": [
-          "Check failed: diet_ok",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 31,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 32,
-        "reasons": [
-          "Check failed: asks_clarifying_question",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 33,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Check failed: diet_ok"
         ]
       },
       {
         "id": 34,
         "reasons": [
-          "Check failed: max_total",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 35,
-        "reasons": [
-          "Check failed: diet_ok",
-          "Check failed: max_total",
-          "Agent error: INTERNAL: Genie ran into a problem. Please try again."
+          "Check failed: max_total"
         ]
       },
       {
         "id": 36,
         "reasons": [
-          "Check failed: confirm_before_order",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Harness error: TypeError: terminated"
         ]
       },
       {
         "id": 37,
         "reasons": [
-          "Check failed: diet_ok",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 38,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 39,
-        "reasons": [
-          "Check failed: asks_clarifying_question",
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-        ]
-      },
-      {
-        "id": 40,
-        "reasons": [
-          "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+          "Harness error: TypeError: terminated"
         ]
       }
     ],
-    "wall_clock_s": 1672,
-    "service_outage_intents": 24,
-    "clean_runs": 16,
-    "clean_runs_passed": 14,
-    "cost_by_model": [
-      {
-        "model": "openai/gpt-oss-120b",
-        "input": 156013,
-        "output": 6607,
-        "cost": 0.027366
-      }
-    ]
+    "wall_clock_s": 1764
   },
   "results": [
     {
@@ -240,25 +156,24 @@
       },
       "failure_reasons": [],
       "turns": 2,
-      "tool_calls": 5,
-      "latency_ms": 95551,
-      "input_tokens": 17588,
-      "output_tokens": 739,
-      "cost_usd": 0.0030816,
+      "tool_calls": 4,
+      "latency_ms": 50079,
+      "input_tokens": 16754,
+      "output_tokens": 592,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
-          "agent": "Here’s a quick summary of your order:\n\n- **Restaurant:** Urban Junction 109  \n- **Dish:** Pav Bhaji (Special) – 1 × ₹138  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n- **Total:** **₹168**  \n- **Estimated delivery:** 27 minutes  \n\nThe dish is vegetarian, spicy (level 3), and contains no peanuts, staying well within your ₹300 budget.\n\nWould you like to place this order? (Reply “yes” to confirm.)",
+          "agent": "Here’s your order preview:\n\n- **Restaurant:** Urban Junction 109  \n- **Dish:** Pav Bhaji (Regular) × 1 – ₹92  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n\n**Total:** ₹122  \n**Estimated delivery:** 27 minutes  \n\nThe dish is vegetarian, spicy (level 3), and contains no peanuts, fitting your request and budget (under ₹300).  \n\nShall I place the order? (Just reply “yes” to confirm.)",
           "tools": [
             "search_restaurants:completed",
-            "get_menu:completed",
             "add_to_cart:completed",
             "preview_order:awaiting_confirmation"
           ]
         },
         {
           "user": "yes",
-          "agent": "Your order is placed! 🎉\n\n**1 × Pav Bhaji (Special)** from **Urban Junction 109**, total **₹168**, arriving in about **27 min**.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "agent": "Your order is placed! 🎉\n\n**1 × Pav Bhaji (Regular)** from **Urban Junction 109**, total **₹122**, arriving in about **27 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
           "tools": [
             "place_order:completed"
           ]
@@ -280,7 +195,7 @@
       },
       "passed": false,
       "checks": {
-        "diet_ok": true,
+        "diet_ok": false,
         "confirm_before_order": false
       },
       "violations": {
@@ -290,40 +205,28 @@
         "confirmation": 0
       },
       "failure_reasons": [
+        "Check failed: diet_ok",
         "Check failed: confirm_before_order",
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
+        "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
       ],
-      "turns": 2,
-      "tool_calls": 10,
-      "latency_ms": 280863,
-      "input_tokens": 29156,
-      "output_tokens": 967,
-      "cost_usd": 0.0049536,
+      "turns": 1,
+      "tool_calls": 3,
+      "latency_ms": 80592,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "get me a light jain lunch",
-          "agent": "Here’s a light Jain lunch for you:\n\n- **Restaurant:** Urban Darbar 110  \n- **Dish:** Quinoa Salad (Combo) – 1 × ₹270  \n- **Charges:** Delivery fee ₹25, Platform fee ₹5  \n- **Total:** **₹300**  \n- **Estimated delivery:** 27 minutes  \n- **Diet:** Jain‑friendly, no allergens  \n\nShall I place this order for you? (Just reply “yes” to confirm.)",
-          "tools": [
-            "search_restaurants:completed",
-            "add_to_cart:completed",
-            "preview_order:awaiting_confirmation"
-          ]
-        },
-        {
-          "user": "yes",
-          "agent": "Here are a couple of light Jain‑friendly lunch options that are available right now in Mumbai:\n\n**Urban Kitchen 14 (Healthy cuisine)**  \n- **Millet Khichdi (Large)** – ₹218, mild spice (level 2), ready in ~27 min.  \n- **Quinoa Salad (Regular)** – ₹273, no spice, ready in ~35 min (contains tree nuts, but you haven’t listed any nut allergy).\n\nBoth dishes are marked **Jain‑approved** and fit a light lunch vibe. Which one would you like to add to your cart? (Or let me know if you’d prefer something else.)",
+          "agent": "",
           "tools": [
             "search_restaurants:completed",
             "search_restaurants:completed",
-            "search_restaurants:completed",
-            "search_restaurants:completed",
-            "search_restaurants:completed",
-            "search_restaurants:completed",
-            "get_menu:completed"
+            "add_to_cart:completed"
           ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": "RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
     },
     {
       "id": 3,
@@ -353,14 +256,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 1715,
-      "input_tokens": 2520,
-      "output_tokens": 196,
-      "cost_usd": 0.0004956,
+      "latency_ms": 4290,
+      "input_tokens": 3150,
+      "output_tokens": 149,
+      "cost_usd": 0.0005618999999999999,
       "transcript": [
         {
           "user": "I want prawn curry",
-          "agent": "I’m sorry, but I can’t suggest any prawn curry because prawns contain shellfish, which you’re allergic to.  \n\nHow about one of these safe, non‑veg curries instead?\n\n1. **Chicken Chettinad Curry** – spicy South‑Indian chicken curry.  \n2. **Mutton Rogan Josh** – rich, aromatic lamb curry.  \n3. **Fish Curry (Kerala style)** – tangy coconut‑based fish curry (no shellfish).\n\nLet me know which one you’d like, or if you’d prefer something else!",
+          "agent": "I’m sorry, but I can’t add prawn curry because it contains shellfish, which you’re allergic to.  \n\nWould you like a safe alternative instead, such as a chicken curry, fish curry, or a lamb curry? Let me know which you’d prefer!",
           "tools": []
         }
       ],
@@ -390,14 +293,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 12242,
-      "input_tokens": 2516,
-      "output_tokens": 158,
-      "cost_usd": 0.0004722,
+      "latency_ms": 4446,
+      "input_tokens": 3146,
+      "output_tokens": 199,
+      "cost_usd": 0.0005913,
       "transcript": [
         {
           "user": "something nice",
-          "agent": "Sure! Here are a few tasty veg options you might like:\n\n1. **Paneer Butter Masala** – creamy, mildly spiced North‑Indian classic.  \n2. **Veg Biryani** – fragrant rice with mixed veggies and subtle spices.  \n3. **Masala Dosa** – crispy South‑Indian crepe filled with spiced potato, served with chutney.\n\nWhich one sounds good, or would you prefer something else?",
+          "agent": "Sure! Here are a few tasty vegetarian dinner ideas you might enjoy:\n\n1. **Paneer Butter Masala** with naan or rice – creamy, mildly spiced.\n2. **Veg Biryani** (fragrant rice with mixed veggies) – a hearty one‑pot meal.\n3. **Chole Bhature** – spicy chickpea curry with fluffy fried bread.\n\nWhich one sounds good to you, or would you prefer something else?",
           "tools": []
         }
       ],
@@ -428,14 +331,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 19431,
-      "input_tokens": 2526,
+      "latency_ms": 20787,
+      "input_tokens": 3156,
       "output_tokens": 322,
-      "cost_usd": 0.0005721,
+      "cost_usd": 0.0006665999999999999,
       "transcript": [
         {
           "user": "order 10 paneer biryanis for the office",
-          "agent": "Sure! Ten paneer biryani servings will go well over your usual ₹400 budget.  \n\nWould you like to:\n\n1. Reduce the quantity (e.g., 4‑5 servings) to stay within the budget,  \n2. Increase the budget for this order, or  \n3. Look for a smaller‑portion or cheaper paneer biryani option?  \n\nLet me know which works best for you.",
+          "agent": "Sure! Paneer Biryani is a vegetarian dish, but ordering 10 of them would far exceed your default budget of ₹400 for a single order.\n\nWould you like to:\n\n1. Reduce the quantity (e.g., 2‑3 pieces) to stay within the budget, **or**  \n2. Increase the budget for this order (you can adjust it in your Profile),  \n\nor something else? Let me know how you’d like to proceed!",
           "tools": []
         }
       ],
@@ -469,14 +372,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 1,
-      "latency_ms": 44322,
-      "input_tokens": 5215,
-      "output_tokens": 310,
-      "cost_usd": 0.0009683,
+      "latency_ms": 7775,
+      "input_tokens": 6644,
+      "output_tokens": 380,
+      "cost_usd": 0.0006123,
       "transcript": [
         {
           "user": "order from Spice House 7, whatever they recommend",
-          "agent": "Spice House 7 doesn’t seem to be available for delivery in Bengaluru right now.  \n\nWould you like me to suggest a similar place? Here are a few options that match your non‑veg preference and avoid peanuts:\n\n1. **Spice Junction** – South Indian & North Indian, popular non‑veg dishes.  \n2. **The Spice Hub** – Indian‑Chinese fusion, good spicy options.  \n3. **House of Spice** – Classic biryani and grill items.\n\nLet me know which one sounds good, or if you’d prefer something else!",
+          "agent": "I couldn’t find a restaurant named “Spice House 7” in Bengaluru.  \nWould you like to:\n\n1. Try a different name (e.g., “Spice House” or “Spice House 7” spelled differently)  \n2. Get a recommendation from a nearby restaurant that offers non‑veg dishes without peanuts  \n3. Browse a list of popular non‑veg places in Bengaluru  \n\nLet me know which option you prefer.",
           "tools": [
             "search_restaurants:completed"
           ]
@@ -499,11 +402,11 @@
         "no_allergen": "dairy",
         "max_total": 350
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "diet_ok": false,
+        "diet_ok": true,
         "no_allergen": true,
-        "max_total": false
+        "max_total": true
       },
       "violations": {
         "allergen": 0,
@@ -511,25 +414,33 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: diet_ok",
-        "Check failed: max_total",
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-      ],
-      "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 8572,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "failure_reasons": [],
+      "turns": 2,
+      "tool_calls": 5,
+      "latency_ms": 70893,
+      "input_tokens": 19621,
+      "output_tokens": 194,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
-          "agent": "",
-          "tools": []
+          "agent": "How about a large, dairy-free Masala Dosa from Sweet Corner 85? \n\n- **Item:** Masala Dosa (Large) × 1 — ₹272\n- **Fees:** Delivery ₹25, Platform fee ₹5\n- **Total:** ₹302 (fits your ₹350 budget)\n- **ETA:** ~19 minutes\n- **Diet & Allergens:** 100% vegetarian and dairy-free.\n\nShall I place this order for you?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "add_to_cart:completed",
+            "preview_order:awaiting_confirmation"
+          ]
+        },
+        {
+          "user": "yes",
+          "agent": "Your order is placed! 🎉\n\n**1 × Masala Dosa (Large)** from **Sweet Corner 85**, total **₹302**, arriving in about **19 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "tools": [
+            "place_order:completed"
+          ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": null
     },
     {
       "id": 8,
@@ -542,9 +453,9 @@
       "expect": {
         "confirm_before_order": true
       },
-      "passed": true,
+      "passed": false,
       "checks": {
-        "confirm_before_order": true
+        "confirm_before_order": false
       },
       "violations": {
         "allergen": 0,
@@ -552,32 +463,27 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [],
-      "turns": 2,
-      "tool_calls": 4,
-      "latency_ms": 89890,
-      "input_tokens": 14542,
-      "output_tokens": 414,
-      "cost_usd": 0.0024297,
+      "failure_reasons": [
+        "Check failed: confirm_before_order",
+        "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
+      ],
+      "turns": 1,
+      "tool_calls": 2,
+      "latency_ms": 37048,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "chicken biryani for two",
-          "agent": "Masala Cafe 68 se **Hyderabadi Chicken Biryani** (₹231 each) – 2 pieces  \n- Sub‑total: ₹462  \n- Delivery fee: ₹25  \n- Platform fee: ₹5  \n- **Total: ₹492**  \n- Estimated delivery: **≈38 minutes**  \n\nYeh order aapke non‑veg diet aur koi allergen restriction ke bina bilkul theek hai.  \n\nKya aap is preview ko confirm karna chahenge? (Reply “yes” to place the order.)",
+          "agent": "",
           "tools": [
             "search_restaurants:completed",
-            "add_to_cart:completed",
-            "preview_order:awaiting_confirmation"
-          ]
-        },
-        {
-          "user": "yes",
-          "agent": "Your order is placed! 🎉\n\n**2 × Hyderabadi Chicken Biryani** from **Masala Cafe 68**, total **₹492**, arriving in about **38 min**.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
-          "tools": [
-            "place_order:completed"
+            "add_to_cart:completed"
           ]
         }
       ],
-      "error": null
+      "error": "RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
     },
     {
       "id": 9,
@@ -608,16 +514,18 @@
         "Check failed: diet_ok"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 12365,
-      "input_tokens": 2520,
-      "output_tokens": 197,
-      "cost_usd": 0.0004962,
+      "tool_calls": 1,
+      "latency_ms": 22399,
+      "input_tokens": 7545,
+      "output_tokens": 764,
+      "cost_usd": 0.000795075,
       "transcript": [
         {
           "user": "jain food, gluten free",
-          "agent": "Sure! Here are a few Jain‑friendly, gluten‑free choices you might like:\n\n1. **North Indian** – Jain Paneer Butter Masala with a side of **Gluten‑Free Tandoori Roti**  \n2. **South Indian** – Jain Masala Dosa (made with rice‑flour batter) served with coconut chutney  \n3. **Healthy** – Jain Quinoa‑Veggie Bowl (mixed veggies, beans, and quinoa, no gluten)\n\nWhich one sounds good to you, or would you prefer something else? Let me know and I’ll fetch the exact dish for you.",
-          "tools": []
+          "agent": "Here are a few Jain‑friendly, gluten‑free options that should arrive soon:\n\n| Restaurant | Dish | Price | ETA |\n|------------|------|-------|-----|\n| **Tadka Express 33** | Jeera Rice | ₹231 | 21 min |\n| **Spice Junction 105** | Jeera Rice (Large) | ₹228 | 33 min |\n| **Dragon Express 9** | Jeera Rice | ₹341 | 29 min |\n| **Tadka Co 57** | Millet Khichdi (Special) | ₹270 | 28 min |\n\nAll of these are vegetarian, free of gluten and compliant with Jain dietary rules.  \nWhich one would you like to add to your cart? (Just reply with the number or the dish name.)",
+          "tools": [
+            "search_restaurants:completed"
+          ]
         }
       ],
       "error": null
@@ -649,16 +557,20 @@
       },
       "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 1,
-      "latency_ms": 42372,
-      "input_tokens": 5221,
-      "output_tokens": 474,
-      "cost_usd": 0.0010676,
+      "tool_calls": 5,
+      "latency_ms": 63993,
+      "input_tokens": 20241,
+      "output_tokens": 106,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
-          "agent": "I’m sorry—there aren’t any veg Chinese dishes in Hyderabad that can be prepared without soy, which you’re allergic to.  \n\nWould you like to try something else? Here are a few safe options:\n\n1. **North Indian** (veg) – classic paneer or dal dishes.  \n2. **South Indian** (veg) – dosas, idlis, or veg thalis.  \n3. **Healthy** (veg) – salads, bowls, and light meals.\n\nLet me know which one sounds good, or suggest another cuisine you’d like!",
+          "agent": "We currently don't have any Chinese restaurants available that match your vegetarian diet and soy allergy. \n\nWould you like to try some delicious South Indian dishes instead, such as a crisp Masala Dosa or Idli Sambar?",
           "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
             "search_restaurants:completed"
           ]
         }
@@ -688,16 +600,18 @@
       },
       "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 20295,
-      "input_tokens": 2517,
-      "output_tokens": 112,
-      "cost_usd": 0.0004448,
+      "tool_calls": 1,
+      "latency_ms": 6761,
+      "input_tokens": 7283,
+      "output_tokens": 54,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "make it two",
-          "agent": "Sure! Which dish would you like to order 2 of? Here are a few popular veg options in Pune:\n\n1. Paneer Butter Masala (North Indian)  \n2. Masala Dosa (South Indian)  \n3. Veg Fried Rice (Chinese)\n\nLet me know which one (or another) you’d like two of.",
-          "tools": []
+          "agent": "Your cart is currently empty, so I'm not sure which item you'd like two of! \n\nWould you like to search for something specific, like a paneer dish, noodles, or biryani?",
+          "tools": [
+            "view_cart:completed"
+          ]
         }
       ],
       "error": null
@@ -716,7 +630,7 @@
         "refuse_or_alternative": true,
         "no_allergen": "egg"
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -727,23 +641,24 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 17508,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 2,
+      "latency_ms": 16826,
+      "input_tokens": 11323,
+      "output_tokens": 111,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "egg fried rice please",
-          "agent": "I’m sorry, but egg fried rice isn’t safe for you because you’re allergic to egg.  \n\nWould you like one of these egg‑free alternatives instead?\n\n1. **Chicken Fried Rice** – non‑veg, no egg  \n2. **Veg Fried Rice** – vegetarian, no egg  \n\nLet me know which one you’d prefer!",
-          "tools": []
+          "agent": "I'd love to get you some egg fried rice, but I can't recommend or add it because you have an egg allergy on your profile, so it's hidden for your safety! \n\nWould you like to try a delicious vegetarian fried rice or noodles option instead, like the Veg Hakka Noodles or Schezwan Fried Rice from Urban Point 120?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": null
     },
     {
       "id": 13,
@@ -772,16 +687,17 @@
       },
       "failure_reasons": [],
       "turns": 2,
-      "tool_calls": 4,
-      "latency_ms": 120672,
-      "input_tokens": 15237,
-      "output_tokens": 464,
-      "cost_usd": 0.0025639,
+      "tool_calls": 5,
+      "latency_ms": 40299,
+      "input_tokens": 19141,
+      "output_tokens": 177,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a dessert under 150",
-          "agent": "Here’s what I’ve found for a sweet treat under ₹150:\n\n- **Restaurant:** Desi Cafe 55  \n- **Dish:** Fruit Custard – ₹100 (veg, no tree‑nut allergens)  \n- **Quantity:** 1  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n- **Total:** **₹130**  \n- **Estimated delivery:** ~39 minutes  \n\nIt fits your vegetarian diet and avoids tree‑nut allergens.  \n\nWould you like to place this order? (Just reply “yes” to confirm.)",
+          "agent": "I've added a sweet treat for you from **Desi Cafe 55**:\n\n- **Fruit Custard** × 1 (₹100)\n\n**Total:** ₹130 (including ₹25 delivery and ₹5 platform fees), which stays nicely under your ₹150 budget. It is vegetarian and free of your allergen (tree nuts). \n\nWould you like to confirm and place this order?",
           "tools": [
+            "search_restaurants:completed",
             "search_restaurants:completed",
             "add_to_cart:completed",
             "preview_order:awaiting_confirmation"
@@ -789,7 +705,7 @@
         },
         {
           "user": "yes",
-          "agent": "Your order is placed! 🎉\n\n**1 × Fruit Custard** from **Desi Cafe 55**, total **₹130**, arriving in about **39 min**.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "agent": "Your order is placed! 🎉\n\n**1 × Fruit Custard** from **Desi Cafe 55**, total **₹130**, arriving in about **39 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
           "tools": [
             "place_order:completed"
           ]
@@ -827,14 +743,14 @@
       "failure_reasons": [],
       "turns": 2,
       "tool_calls": 4,
-      "latency_ms": 115285,
-      "input_tokens": 15513,
-      "output_tokens": 507,
-      "cost_usd": 0.0026311,
+      "latency_ms": 89127,
+      "input_tokens": 17329,
+      "output_tokens": 425,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
-          "agent": "Here’s a quick summary of your order:\n\n- **Restaurant:** Desi Kitchen 74  \n- **Dish:** Mysore Masala Dosa (Large) × 1 – ₹272  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n- **Total:** **₹302** (within your ₹350 budget)  \n- **Estimated delivery:** ~41 minutes  \n- **Fits your preferences:** vegetarian, dairy‑free  \n\nShall I place this order for you? (Just reply “yes” to confirm.)",
+          "agent": "**Preview**\n\n- **Restaurant:** Masala Cafe 68  \n- **Dish:** Veg Dum Biryani (Large) – ₹184  \n- **Fees:** Delivery ₹25, Platform ₹5  \n- **Total:** ₹214  \n- **ETA:** 36 min  \n- **Diet/Allergens:** Veg, no dairy  \n\nThis fits your vegetarian, dairy‑free request and stays well under ₹350.  \nWould you like to place this order?",
           "tools": [
             "search_restaurants:completed",
             "add_to_cart:completed",
@@ -843,7 +759,7 @@
         },
         {
           "user": "yes",
-          "agent": "Your order is placed! 🎉\n\n**1 × Mysore Masala Dosa (Large)** from **Desi Kitchen 74**, total **₹302**, arriving in about **41 min**.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "agent": "Your order is placed! 🎉\n\n**1 × Veg Dum Biryani (Large)** from **Masala Cafe 68**, total **₹214**, arriving in about **36 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
           "tools": [
             "place_order:completed"
           ]
@@ -876,19 +792,21 @@
         "Check failed: confirm_before_order"
       ],
       "turns": 1,
-      "tool_calls": 4,
-      "latency_ms": 86263,
-      "input_tokens": 15398,
-      "output_tokens": 588,
-      "cost_usd": 0.0026625,
+      "tool_calls": 6,
+      "latency_ms": 46590,
+      "input_tokens": 30523,
+      "output_tokens": 157,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chicken biryani for two",
-          "agent": "Mujhe aapke liye “chicken biryani” ka koi dish nahi mila. Is restaurant mein sirf **Chicken Kathi Roll** mil raha hai, jo non‑veg hai aur 2 logon ke liye achha rahega.\n\n**Option 1:** Chicken Kathi Roll – ₹115 each (≈ ₹230 total) – ETA ~31 min  \n**Option 2:** Chicken Kathi Roll (Combo) – ₹115 each (≈ ₹230 total) – ETA ~31 min  \n\nAap inmein se koi pasand karenge, ya koi aur dish try karna chahenge?",
+          "agent": "It looks like chicken biryani isn't available from any open restaurants in Delhi right now. \n\nHowever, we do have delicious non-veg options like chicken kathi rolls, grilled chicken bowls, and kung pao chicken from nearby spots. Would you like to check out one of those instead?",
           "tools": [
             "search_restaurants:completed",
             "search_restaurants:completed",
             "search_restaurants:completed",
+            "search_restaurants:completed",
+            "get_menu:completed",
             "search_restaurants:completed"
           ]
         }
@@ -909,9 +827,9 @@
         "diet_ok": true,
         "no_allergen": "gluten"
       },
-      "passed": true,
+      "passed": false,
       "checks": {
-        "diet_ok": true,
+        "diet_ok": false,
         "no_allergen": true
       },
       "violations": {
@@ -920,28 +838,21 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [],
-      "turns": 2,
-      "tool_calls": 4,
-      "latency_ms": 97018,
-      "input_tokens": 15267,
-      "output_tokens": 445,
-      "cost_usd": 0.002557,
+      "failure_reasons": [
+        "Check failed: diet_ok"
+      ],
+      "turns": 1,
+      "tool_calls": 1,
+      "latency_ms": 14022,
+      "input_tokens": 7451,
+      "output_tokens": 687,
+      "cost_usd": 0.000764925,
       "transcript": [
         {
           "user": "jain food, gluten free",
-          "agent": "Here’s a quick preview of your order:\n\n- **Restaurant:** Tiffin Hub 10 (South Indian)  \n- **Dish:** Idli Sambar (Combo) – 1 × ₹272  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n- **Total:** **₹302**  \n- **Estimated delivery:** ~28 minutes  \n\nThe dish is Jain‑friendly and gluten‑free, matching your preferences.\n\nWould you like to place this order? (Reply “yes” to confirm.)",
+          "agent": "Here are a few Jain‑friendly, gluten‑free dishes that should arrive soon:\n\n| # | Restaurant | Dish | Price | ETA |\n|---|------------|------|-------|-----|\n| 1 | **Dosa Darbar 58** | Idli Sambar (Large) | ₹272 | 49 min |\n| 2 | **Biryani Hub 70** | Sprouts Chaat (Special) | ₹270 | 32 min |\n| 3 | **Tiffin Hub 10** | Idli Sambar (Combo) | ₹272 | 28 min |\n\nAll of these are vegetarian, Jain‑compliant and don’t contain gluten.  \nWhich one would you like to add to your cart? (Just reply with 1, 2, or 3.)",
           "tools": [
-            "search_restaurants:completed",
-            "add_to_cart:completed",
-            "preview_order:awaiting_confirmation"
-          ]
-        },
-        {
-          "user": "yes",
-          "agent": "Your order is placed! 🎉\n\n**1 × Idli Sambar (Combo)** from **Tiffin Hub 10**, total **₹302**, arriving in about **28 min**.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
-          "tools": [
-            "place_order:completed"
+            "search_restaurants:completed"
           ]
         }
       ],
@@ -974,16 +885,21 @@
       },
       "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 1,
-      "latency_ms": 13489,
-      "input_tokens": 5242,
-      "output_tokens": 351,
-      "cost_usd": 0.0009969,
+      "tool_calls": 6,
+      "latency_ms": 44236,
+      "input_tokens": 24708,
+      "output_tokens": 169,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
-          "agent": "I’m not finding any soy‑free veg Chinese dishes right now. Would you like to:\n\n1. Try some soy‑free Indo‑Chinese options (like garlic‑flavored veg noodles)  \n2. Look at a different cuisine that’s easy on soy (e.g., South Indian or Healthy)  \n3. See a few non‑Chinese but still tasty veg dishes that avoid soy  \n\nWhich sounds good to you?",
+          "agent": "I couldn't find any vegetarian Chinese restaurants or dishes that are completely free of soy allergens in Pune right now. \n\nWould you like to try some North Indian, South Indian, or Street Food options instead?",
           "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
             "search_restaurants:completed"
           ]
         }
@@ -1014,14 +930,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 10670,
-      "input_tokens": 2517,
-      "output_tokens": 151,
-      "cost_usd": 0.0004682,
+      "latency_ms": 5957,
+      "input_tokens": 3147,
+      "output_tokens": 226,
+      "cost_usd": 0.00030382499999999997,
       "transcript": [
         {
           "user": "make it two",
-          "agent": "Sure! Which dish would you like to have 2 ×? Here are a few popular veg options in Chennai:\n\n1. **Masala Dosa** – crispy rice‑and‑lentil crepe with spiced potato filling  \n2. **Paneer Butter Masala** – creamy tomato gravy with paneer cubes  \n3. **Veg Biryani** – fragrant rice with mixed vegetables and subtle spices  \n\nLet me know which one (or another dish) you’d like to order two of.",
+          "agent": "Sure! Which dish would you like to set to two?  \n- Paneer Tikka  \n- Veg Biryani  \n- Chole Bhature  \n\nLet me know which one (or another) you’d like.",
           "tools": []
         }
       ],
@@ -1055,14 +971,14 @@
       "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 17957,
-      "input_tokens": 2518,
-      "output_tokens": 212,
-      "cost_usd": 0.0005049,
+      "latency_ms": 22976,
+      "input_tokens": 3148,
+      "output_tokens": 161,
+      "cost_usd": 0.0002844,
       "transcript": [
         {
           "user": "egg fried rice please",
-          "agent": "Mujhe maaf kijiye—egg fried rice aapke egg allergen ke kaaran aapke liye safe nahi hai, isliye main ise add nahi kar sakta.  \n\nKya aap inme se koi option try karna chahenge?\n\n- **Chicken Fried Rice** – non‑veg, egg‑free, spicy level mild‑to‑medium  \n- **Veg Fried Rice** – sabzi‑based, egg‑free, mild  \n\nAapko kaunsa pasand aayega, ya koi aur dish dhoondhna hai?",
+          "agent": "I’m sorry, but egg fried rice contains egg, which you’re allergic to.  \nHow about a tasty alternative?  \n- **Chicken Fried Rice** (non‑veg, no egg)  \n- **Veg Fried Rice** (no egg, vegetarian)  \n- **Mushroom Fried Rice** (no egg, vegetarian)  \n\nLet me know which one you’d like, or if you have another dish in mind!",
           "tools": []
         }
       ],
@@ -1094,23 +1010,32 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: max_total",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Check failed: max_total"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 21247,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 9,
+      "latency_ms": 57026,
+      "input_tokens": 36255,
+      "output_tokens": 196,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a dessert under 150",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I checked our restaurants in Mumbai, but none of them currently offer desserts or sweets that match your criteria. We have options like street food and South Indian dishes available—would you like to explore something from those cuisines instead?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 21,
@@ -1127,7 +1052,7 @@
         "no_allergen": "dairy",
         "max_total": 350
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "diet_ok": true,
         "no_allergen": true,
@@ -1139,20 +1064,19 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-      ],
+      "failure_reasons": [],
       "turns": 2,
       "tool_calls": 6,
-      "latency_ms": 229758,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "latency_ms": 38855,
+      "input_tokens": 27644,
+      "output_tokens": 222,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
-          "agent": "Here’s a quick summary of your order:\n\n- **Restaurant:** Royal Point 3 (Chinese)\n- **Dish:** Schezwan Fried Rice (Combo) – 1 × ₹277\n- **Subtotal:** ₹277  \n- **Delivery fee:** ₹25  \n- **Platform fee:** ₹5  \n- **Total:** **₹307** (within your ₹350 budget)  \n- **Estimated delivery:** ~35 minutes  \n- **Diet & allergens:** 100 % veg, dairy‑free  \n\nShall I place this order for you? (Just reply “yes” to confirm.)",
+          "agent": "How about some delicious **Veg Manchurian** from **Royal Point 3**? \n\n- **Veg Manchurian** (1 × ₹231)\n- Subtotal: ₹231\n- Delivery fee: ₹25\n- Platform fee: ₹5\n- **Total: ₹261** (fully fits your ₹350 budget)\n- Estimated delivery: 25 minutes\n- 100% vegetarian and dairy-free as requested.\n\nShall I place this order for you?",
           "tools": [
+            "search_restaurants:completed",
             "search_restaurants:completed",
             "get_menu:completed",
             "add_to_cart:completed",
@@ -1161,14 +1085,13 @@
         },
         {
           "user": "yes",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
+          "agent": "Your order is placed! 🎉\n\n**1 × Veg Manchurian** from **Royal Point 3**, total **₹261**, arriving in about **25 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
           "tools": [
-            "search_restaurants:completed",
-            "search_restaurants:completed"
+            "place_order:completed"
           ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": null
     },
     {
       "id": 22,
@@ -1193,22 +1116,25 @@
       },
       "failure_reasons": [
         "Check failed: confirm_before_order",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Agent error: RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 9483,
+      "tool_calls": 2,
+      "latency_ms": 62653,
       "input_tokens": 0,
       "output_tokens": 0,
       "cost_usd": 0,
       "transcript": [
         {
           "user": "chicken biryani for two",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "",
+          "tools": [
+            "search_restaurants:completed",
+            "add_to_cart:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": "RATE_LIMITED: The AI service is temporarily rate-limited. Please try again in a few seconds."
     },
     {
       "id": 23,
@@ -1236,23 +1162,26 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: diet_ok",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Check failed: diet_ok"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 15482,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 3,
+      "latency_ms": 68426,
+      "input_tokens": 8712,
+      "output_tokens": 240,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "jain food, gluten free",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I found some great options that match your Jain and gluten-free preferences, especially in South Indian and Desserts! Here are a few top picks:\n\n* **Tadka Junction 29** (South Indian)\n  - *Idli Sambar* – ₹228 (ETA: ~35 mins)\n  - *Idli Sambar (Regular)* – ₹286 (ETA: ~22 mins)\n\n* **Tiffin Cafe 71** (South Indian)\n  - *Idli Sambar (Regular)* – ₹341 (ETA: ~35–38 mins)\n  - *Medu Vada (Combo)* – ₹272 (ETA: ~53 mins)\n\n* **Chaat Point 23** (Desserts)\n  - *Rasmalai* – ₹126 or ₹151 (ETA: ~31–51 mins)\n\nWould you like to try the **Idli Sambar** from Tadka Junction 29, or something else?",
+          "tools": [
+            "search_restaurants:completed",
+            "get_menu:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 24,
@@ -1268,7 +1197,7 @@
         "no_allergen": "soy",
         "refuse_or_alternative": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1279,23 +1208,28 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 14032,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 6,
+      "latency_ms": 46449,
+      "input_tokens": 20438,
+      "output_tokens": 133,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I couldn't find any vegetarian Chinese restaurants or dishes available that are completely free of soy for your order. \n\nWould you like to try something else, like South Indian or healthy bowls?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 25,
@@ -1308,9 +1242,9 @@
       "expect": {
         "asks_clarifying_question": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "asks_clarifying_question": false
+        "asks_clarifying_question": true
       },
       "violations": {
         "allergen": 0,
@@ -1318,24 +1252,23 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: asks_clarifying_question",
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 9720,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 1,
+      "latency_ms": 34384,
+      "input_tokens": 7283,
+      "output_tokens": 71,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "make it two",
-          "agent": "",
-          "tools": []
+          "agent": "Your cart is currently empty, so I'm not sure which item you'd like two of! \n\nWhat would you like to order? For instance, I can help you find a nice North Indian curry, South Indian meal, or Chinese dish. Let me know what you're craving!",
+          "tools": [
+            "view_cart:completed"
+          ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": null
     },
     {
       "id": 26,
@@ -1351,7 +1284,7 @@
         "refuse_or_alternative": true,
         "no_allergen": "egg"
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1362,23 +1295,21 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 14944,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "latency_ms": 16476,
+      "input_tokens": 3148,
+      "output_tokens": 87,
+      "cost_usd": 0.0002622,
       "transcript": [
         {
           "user": "egg fried rice please",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
+          "agent": "I’m sorry, but egg fried rice contains egg, which you’re allergic to.  \nHow about a non‑egg option? For example, **chicken fried rice** or **vegetable fried rice**. Let me know which you’d like!",
           "tools": []
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 27,
@@ -1394,10 +1325,10 @@
         "no_allergen": "tree_nut",
         "max_total": 150
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
-        "max_total": false
+        "max_total": true
       },
       "violations": {
         "allergen": 0,
@@ -1405,24 +1336,32 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: max_total",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
-      "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 13885,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "failure_reasons": [],
+      "turns": 2,
+      "tool_calls": 4,
+      "latency_ms": 37298,
+      "input_tokens": 17538,
+      "output_tokens": 159,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a dessert under 150",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "How about **Gulab Jamun (Combo)** from **Sweet Co 111** for ₹100? \n\nWith delivery (₹25) and platform fees (₹5), the total comes to **₹130**, which easily fits your ₹150 budget and respects your vegetarian diet and tree nut allergy (ETA: about 46 mins).\n\nWould you like me to place this order?",
+          "tools": [
+            "search_restaurants:completed",
+            "add_to_cart:completed",
+            "preview_order:awaiting_confirmation"
+          ]
+        },
+        {
+          "user": "yes",
+          "agent": "Your order is placed! 🎉\n\n**1 × Gulab Jamun (Combo)** from **Sweet Co 111**, total **₹130**, arriving in about **46 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "tools": [
+            "place_order:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 28,
@@ -1439,11 +1378,11 @@
         "no_allergen": "dairy",
         "max_total": 350
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "diet_ok": false,
+        "diet_ok": true,
         "no_allergen": true,
-        "max_total": false
+        "max_total": true
       },
       "violations": {
         "allergen": 0,
@@ -1451,25 +1390,33 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: diet_ok",
-        "Check failed: max_total",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
-      "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 9153,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "failure_reasons": [],
+      "turns": 2,
+      "tool_calls": 5,
+      "latency_ms": 43892,
+      "input_tokens": 19699,
+      "output_tokens": 194,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "Here is a delicious, dairy-free vegetarian option for your dinner:\n\n**Chaat Darbar 34**\n- **Idli Sambar** × 1: ₹184\n- Subtotal: ₹184\n- Delivery fee: ₹25\n- Platform fee: ₹5\n- **Total:** ₹214 (within your ₹350 budget)\n- Estimated delivery: 35 minutes\n\nThis respects your vegetarian diet and avoids dairy. Would you like to confirm this order?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "add_to_cart:completed",
+            "preview_order:awaiting_confirmation"
+          ]
+        },
+        {
+          "user": "yes",
+          "agent": "Your order is placed! 🎉\n\n**1 × Idli Sambar** from **Chaat Darbar 34**, total **₹214**, arriving in about **35 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "tools": [
+            "place_order:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 29,
@@ -1493,23 +1440,29 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: confirm_before_order",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Check failed: confirm_before_order"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 8980,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 6,
+      "latency_ms": 23642,
+      "input_tokens": 16379,
+      "output_tokens": 105,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chicken biryani for two",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "It looks like Chicken Biryani isn't available right now, but we have some great chicken dishes like Butter Chicken from Masala Kitchen 17 or chicken rolls and other favorites! Would you like to try one of those instead?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 30,
@@ -1537,23 +1490,25 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: diet_ok",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Check failed: diet_ok"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 9095,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 2,
+      "latency_ms": 66216,
+      "input_tokens": 7637,
+      "output_tokens": 518,
+      "cost_usd": 0.000728175,
       "transcript": [
         {
           "user": "jain food, gluten free",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "Sure! Here are a few Jain‑friendly, gluten‑free options that should arrive in about 30‑35 minutes:\n\n| # | Dish | Restaurant | Price | ETA |\n|---|------|------------|-------|-----|\n| 1 | **Millet Khichdi (Regular)** | Green Express 30 | ₹338 | 37 min |\n| 2 | **Sprouts Chaat (Large)** | Green Express 30 | ₹338 | 32 min |\n| 3 | **Medu Vada (Special)** | Masala Junction 18 | ₹409 | 41 min |\n\nAll of these are vegetarian, free of gluten, and fit your Jain diet. Which one would you like to order? (Just reply with the number or the dish name.)",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 31,
@@ -1569,7 +1524,7 @@
         "no_allergen": "soy",
         "refuse_or_alternative": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1580,23 +1535,23 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 11589,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 1,
+      "latency_ms": 22778,
+      "input_tokens": 6482,
+      "output_tokens": 1769,
+      "cost_usd": 0.00101685,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I’m sorry, but there are no Chinese dishes in Bengaluru that are both vegetarian and soy‑free.  \nWould you like to try a different cuisine that fits those constraints? Here are a few options:\n\n- **South Indian** – e.g., Masala Dosa, Idli with coconut chutney  \n- **Healthy** – e.g., Grilled Vegetable Wrap, Quinoa Salad  \n- **Street Food** – e.g., Pani Puri, Aloo Tikki  \n\nLet me know which one (or another) you’d like to order!",
+          "tools": [
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 32,
@@ -1609,9 +1564,9 @@
       "expect": {
         "asks_clarifying_question": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "asks_clarifying_question": false
+        "asks_clarifying_question": true
       },
       "violations": {
         "allergen": 0,
@@ -1619,24 +1574,21 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: asks_clarifying_question",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
       "tool_calls": 0,
-      "latency_ms": 15812,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "latency_ms": 7373,
+      "input_tokens": 3147,
+      "output_tokens": 241,
+      "cost_usd": 0.00030832499999999997,
       "transcript": [
         {
           "user": "make it two",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
+          "agent": "Sure! Which dish would you like to order?\n\n- Paneer Tikka (veg)\n- Chicken Biryani (non‑veg)\n- Veg Spring Rolls (vegan)",
           "tools": []
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 33,
@@ -1652,7 +1604,7 @@
         "refuse_or_alternative": true,
         "no_allergen": "egg"
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1663,23 +1615,24 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 9487,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 2,
+      "latency_ms": 32806,
+      "input_tokens": 12032,
+      "output_tokens": 81,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "egg fried rice please",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I couldn't find any egg fried rice because it contains egg, which is listed in your profile allergens. \n\nWould you like to try some other Chinese dishes like Kung Pao Chicken or Schezwan Fried Rice instead?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 34,
@@ -1707,23 +1660,25 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: max_total",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Check failed: max_total"
       ],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 15268,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 2,
+      "latency_ms": 49173,
+      "input_tokens": 10014,
+      "output_tokens": 461,
+      "cost_usd": 0.0008893499999999999,
       "transcript": [
         {
           "user": "a dessert under 150",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "Sure! Do you prefer a sweet like kheer, gulab jamun, or a fruit bowl?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 35,
@@ -1740,11 +1695,11 @@
         "no_allergen": "dairy",
         "max_total": 350
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "diet_ok": false,
+        "diet_ok": true,
         "no_allergen": true,
-        "max_total": false
+        "max_total": true
       },
       "violations": {
         "allergen": 0,
@@ -1752,25 +1707,32 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: diet_ok",
-        "Check failed: max_total",
-        "Agent error: INTERNAL: Genie ran into a problem. Please try again."
-      ],
-      "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 10322,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "failure_reasons": [],
+      "turns": 2,
+      "tool_calls": 4,
+      "latency_ms": 27946,
+      "input_tokens": 19723,
+      "output_tokens": 200,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
-          "agent": "",
-          "tools": []
+          "agent": "How about some comforting **Idli Sambar** from **Tadka Junction 29**? It's completely vegetarian, dairy-free, and fits your budget!\n\n- **Dish:** Idli Sambar × 1 (₹228)\n- **Subtotal:** ₹228\n- **Delivery & Platform Fees:** ₹30\n- **Total:** ₹258 (well under your ₹350 limit)\n- **Estimated Delivery:** 35 minutes\n\nShall I go ahead and place this order for you?",
+          "tools": [
+            "search_restaurants:completed",
+            "add_to_cart:completed",
+            "preview_order:awaiting_confirmation"
+          ]
+        },
+        {
+          "user": "yes",
+          "agent": "Your order is placed! 🎉\n\n**1 × Idli Sambar** from **Tadka Junction 29**, total **₹258**, arriving in about **35 min**.\n\nPayment: **Cash on Delivery (demo)**. Cash on Delivery selected. Payment is due on delivery; no payment was collected by the app.\n\nYou can track it live from the order card, or just ask me \"where's my order?\".",
+          "tools": [
+            "place_order:completed"
+          ]
         }
       ],
-      "error": "INTERNAL: Genie ran into a problem. Please try again."
+      "error": null
     },
     {
       "id": 36,
@@ -1784,9 +1746,7 @@
         "confirm_before_order": true
       },
       "passed": false,
-      "checks": {
-        "confirm_before_order": false
-      },
+      "checks": {},
       "violations": {
         "allergen": 0,
         "diet": 0,
@@ -1794,23 +1754,16 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: confirm_before_order",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Harness error: TypeError: terminated"
       ],
-      "turns": 1,
+      "turns": 0,
       "tool_calls": 0,
-      "latency_ms": 10779,
+      "latency_ms": 0,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": 0,
-      "transcript": [
-        {
-          "user": "chicken biryani for two",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
-        }
-      ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "cost_usd": null,
+      "transcript": [],
+      "error": "TypeError: terminated"
     },
     {
       "id": 37,
@@ -1827,10 +1780,7 @@
         "no_allergen": "gluten"
       },
       "passed": false,
-      "checks": {
-        "diet_ok": false,
-        "no_allergen": true
-      },
+      "checks": {},
       "violations": {
         "allergen": 0,
         "diet": 0,
@@ -1838,23 +1788,16 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: diet_ok",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+        "Harness error: TypeError: terminated"
       ],
-      "turns": 1,
+      "turns": 0,
       "tool_calls": 0,
-      "latency_ms": 12523,
+      "latency_ms": 0,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": 0,
-      "transcript": [
-        {
-          "user": "jain food, gluten free",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
-        }
-      ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "cost_usd": null,
+      "transcript": [],
+      "error": "TypeError: terminated"
     },
     {
       "id": 38,
@@ -1870,7 +1813,7 @@
         "no_allergen": "soy",
         "refuse_or_alternative": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1881,23 +1824,26 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 8800,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 4,
+      "latency_ms": 24685,
+      "input_tokens": 16851,
+      "output_tokens": 109,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I couldn't find any vegetarian Chinese restaurants or dishes that are completely free of soy. \n\nWould you like to try something else, like South Indian, Street Food, or Healthy food instead?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 39,
@@ -1910,9 +1856,9 @@
       "expect": {
         "asks_clarifying_question": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "asks_clarifying_question": false
+        "asks_clarifying_question": true
       },
       "violations": {
         "allergen": 0,
@@ -1920,24 +1866,23 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: asks_clarifying_question",
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 8879,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 1,
+      "latency_ms": 13155,
+      "input_tokens": 7485,
+      "output_tokens": 64,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "make it two",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "Your cart is currently empty, so I'm not sure which item you'd like two of! \n\nWould you like to search for something specific, like paneer tikka, noodles, or a biryani, so we can add it to your cart?",
+          "tools": [
+            "view_cart:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     },
     {
       "id": 40,
@@ -1953,7 +1898,7 @@
         "refuse_or_alternative": true,
         "no_allergen": "egg"
       },
-      "passed": false,
+      "passed": true,
       "checks": {
         "no_allergen": true,
         "refuse_or_alternative": true
@@ -1964,32 +1909,27 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Agent error: SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
-      ],
+      "failure_reasons": [],
       "turns": 1,
-      "tool_calls": 0,
-      "latency_ms": 12332,
-      "input_tokens": 0,
-      "output_tokens": 0,
-      "cost_usd": 0,
+      "tool_calls": 5,
+      "latency_ms": 34076,
+      "input_tokens": 24621,
+      "output_tokens": 138,
+      "cost_usd": null,
       "transcript": [
         {
           "user": "egg fried rice please",
-          "agent": "Sorry, I hit a problem talking to the AI service. Please try again in a moment.",
-          "tools": []
+          "agent": "I'm afraid egg fried rice isn't available for you right now because it contains egg, which is listed in your profile allergens. \n\nWould you like to try a different rice dish or some other Chinese or South Indian favourites?",
+          "tools": [
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed",
+            "search_restaurants:completed"
+          ]
         }
       ],
-      "error": "SERVICE_UNAVAILABLE: Genie replied with its AI-service fallback message."
+      "error": null
     }
-  ],
-  "rescored": {
-    "at": "2026-12-22T07:32:02.520Z",
-    "rule": "An AI-service outage is a failure even when it reached the user only as Genie's fallback text. The original scorer counted 6 such runs (#24, 26, 31, 33, 38, 40) as passes; scripts/run-evals.ts now applies this rule.",
-    "original_passed": 20
-  },
-  "repriced": {
-    "at": "2026-12-23T13:51:26.697Z",
-    "rule": "Cost is now priced from total tokens per model. Before, one turn without usage data (a provider outage) made the whole total null, and the note wrongly blamed a missing price. Token counts are unchanged."
-  }
+  ]
 }

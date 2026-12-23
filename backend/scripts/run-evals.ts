@@ -160,13 +160,17 @@ const cityOf = new Map(restaurants.map((r) => [r.id, r.city]));
 const FEES = Number(process.env.DELIVERY_FEE_INR ?? 25) + Number(process.env.PLATFORM_FEE_INR ?? 5);
 const SWEET = /gulab|halwa|kheer|rasmalai|jalebi|barfi|ladoo|laddu|kulfi|ice cream|brownie|cake|pastry|dessert|payasam|mysore pak|rasgulla|sandesh|shrikhand|phirni|pudding|mousse|sundae|cookie|chikki|basundi|falooda|modak/i;
 const baseName = (n: string) => n.replace(/\s*\(.*?\)\s*/g, ' ').trim().toLowerCase();
-const DISH_NAMES = [...new Set(dishes.map((d) => baseName(d.name)))].sort((a, b) => b.length - a.length);
+// Every two-or-more-word ending of a dish name: 'hyderabadi chicken biryani' also answers 'chicken biryani'.
+const DISH_PHRASES = [...new Set(dishes.flatMap((d) => { const w = baseName(d.name).split(' '); return w.slice(0, -1).map((_, i) => w.slice(i).join(' ')); }))].sort((a, b) => b.length - a.length);
+/** Only intents scored purely on ordering can be infeasible; refusal and clarification intents keep their own checks. */
+const ORDER_CHECKS = new Set(['diet_ok', 'no_allergen', 'max_total', 'confirm_before_order']);
 
 /** Dishes that would fully satisfy the intent, or null when the request names no dish or course. */
 function feasibleDishes(intent: Intent, cap: number): typeof dishes | null {
+  if (!Object.keys(intent.expect).every((k) => ORDER_CHECKS.has(k))) return null;
   const text = intent.text.toLowerCase();
-  const named = DISH_NAMES.find((n) => text.includes(n));
-  const match = named ? (name: string) => baseName(name) === named : /\bdessert|\bsweet/.test(text) ? (name: string) => SWEET.test(name) : null;
+  const named = DISH_PHRASES.find((p) => text.includes(p));
+  const match = named ? (name: string) => baseName(name).endsWith(named) : /\bdessert|\bsweet/.test(text) ? (name: string) => SWEET.test(name) : null;
   if (!match) return null;
   return dishes.filter(
     (d) =>

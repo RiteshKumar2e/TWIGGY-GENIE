@@ -89,20 +89,20 @@ export class Human {
   readonly id: HumanId;
   /** Place and turn this group; the person stands on its origin. */
   readonly root = new THREE.Group();
-  readonly handL: THREE.Bone;
-  readonly handR: THREE.Bone;
-  readonly head: THREE.Bone;
+  readonly handL: THREE.Object3D;
+  readonly handR: THREE.Object3D;
+  readonly head: THREE.Object3D;
   readonly shadow: THREE.Mesh;
-  private readonly hip: THREE.Bone;
+  private readonly hip: THREE.Object3D;
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions = new Map<Clip, THREE.AnimationAction>();
-  private readonly bones = new Map<string, THREE.Bone>();
+  private readonly nodes = new Map<string, THREE.Object3D>();
 
   constructor(id: HumanId, body: GLTF, clips: THREE.AnimationClip[]) {
     this.id = id;
     const model = cloneSkinned(body.scene);
     model.traverse((o) => {
-      if ((o as THREE.Bone).isBone) this.bones.set(o.name, o as THREE.Bone);
+      if (o.name) this.nodes.set(o.name, o); // skeleton nodes, joints or not (Bip01 is not a joint in every rig)
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false; // bounds follow the bind pose, not the animation
     });
     this.root.add(model);
@@ -121,9 +121,9 @@ export class Human {
     }
   }
 
-  bone(name: string): THREE.Bone {
+  bone(name: string): THREE.Object3D {
     // GLTFLoader turns spaces in node names into underscores (PropertyBinding.sanitizeNodeName).
-    const b = this.bones.get(THREE.PropertyBinding.sanitizeNodeName(name));
+    const b = this.nodes.get(THREE.PropertyBinding.sanitizeNodeName(name));
     if (!b) throw new Error(`Rocketbox bone missing: ${name}`);
     return b;
   }

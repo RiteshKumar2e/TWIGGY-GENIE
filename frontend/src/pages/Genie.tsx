@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, CheckCircle2, Clock, CloudRain, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Sun, Trash2, Volume2, VolumeX, X } from 'lucide-react';
-import { LogoMark } from '../brand/Logo';
+import { ArrowUp, CheckCircle2, Clock, MessageSquarePlus, Mic, PanelLeft, Radio, ShoppingBag, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { GenieWelcome } from '../components/GenieWelcome';
 import { useReveal } from '../animations/hooks/useReveal';
 import { api, ApiError, errorMessage, streamSse } from '../lib/api';
 import { qk, useCart, useProfile } from '../lib/queries';
@@ -29,13 +29,6 @@ interface Draft {
   preview: GenieMessage['preview'];
   error: string | null;
 }
-
-const SUGGESTIONS = [
-  'Something spicy under ₹300 that arrives within 30 minutes',
-  'A light Jain lunch',
-  'Chicken biryani for two',
-  'Kuch meetha chahiye, ₹200 ke andar',
-];
 
 const placedOrderId = (traces: Trace[]) => {
   const t = traces.find((x) => x.name === 'place_order' && x.status === 'completed');
@@ -104,8 +97,8 @@ export function GeniePage() {
     if (!next && canSpeak) window.speechSynthesis.cancel();
   };
   useEffect(() => () => { if (canSpeak) window.speechSynthesis.cancel(); }, []);
+  // Weather only: the meal period and prompts come from the delivery location's clock (GenieWelcome).
   const ambient = useQuery({ queryKey: ['genie-suggestions'], queryFn: () => api<GenieSuggestions>('/api/genie/suggestions'), staleTime: 10 * 60_000, retry: false });
-  const suggestions = ambient.data?.suggestions.length ? ambient.data.suggestions : SUGGESTIONS;
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -116,7 +109,10 @@ export function GeniePage() {
   const messages = conversationId ? (detail.data?.messages ?? []) : [];
 
   useEffect(() => {
+    // Follow the chat to its newest message. The welcome screen (no messages yet) stays at the top.
+    if (!messages.length && !draft) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, draft?.text, draft?.traces.length, draft?.preview]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -299,25 +295,9 @@ export function GeniePage() {
 
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div ref={revealRef} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {/* Only for a brand-new conversation: an open one is never replaced by the welcome screen. */}
             {!conversationId && !draft && (
-              <div className="space-y-6 pt-8 text-center md:pt-16">
-                <LogoMark size={44} className="mx-auto" />
-                <div>
-                  <h2 className="text-xl text-ink md:text-2xl">What are you in the mood for{p?.name ? `, ${p.name.split(' ')[0]}` : ''}?</h2>
-                  <p className="mt-2 text-sm text-muted">Genie searches real menus in {p?.city ?? 'your city'}, respects your diet and allergies, and only orders when you say yes.</p>
-                  {ambient.data && (
-                    <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs text-ink-soft">
-                      {ambient.data.weather?.kind === 'rain' ? <CloudRain className="size-3.5" /> : <Sun className="size-3.5" />}
-                      {ambient.data.local_time.replace(/^\w+ /, '')} · {ambient.data.moment}{ambient.data.weather ? ` · ${ambient.data.weather.summary} in ${ambient.data.weather.city}` : ''}
-                    </p>
-                  )}
-                </div>
-                <div className="mx-auto grid max-w-xl gap-2 sm:grid-cols-2">
-                  {suggestions.map((s) => (
-                    <button key={s} onClick={() => void send(s)} className="rounded-lg border border-line bg-surface px-4 py-3 text-left text-sm text-ink-soft transition-colors hover:border-brand/40 hover:text-ink">{s}</button>
-                  ))}
-                </div>
-              </div>
+              <GenieWelcome profile={p} onAsk={(text) => void send(text)} weatherKind={ambient.data?.weather?.kind ?? null} />
             )}
             {conversationId && detail.isLoading && <div className="py-10 text-center text-sm text-muted">Loading conversation…</div>}
             {detail.error && <ErrorNote>{errorMessage(detail.error)}</ErrorNote>}

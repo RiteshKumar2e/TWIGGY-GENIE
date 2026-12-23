@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Clock, Info, MapPin, Plus, Search, Star, Users } from 'lucide-react';
@@ -27,6 +27,8 @@ export function RestaurantPage() {
   // their profile's diet and allergens now apply, so the dish may no longer be right for them.
   const pendingId = signedIn ? params.get('add') : null;
   const clearPending = () => setParams((p) => { p.delete('add'); return p; }, { replace: true });
+  // ?dish=<id> (from a Genie recommendation) scrolls to that dish and highlights it.
+  const focusDish = params.get('dish');
   usePageTitle(menu.data?.restaurant.name);
   const startGroup = useMutation({
     mutationFn: () => api<GroupOrder>('/api/groups', { method: 'POST', json: { restaurant_id: id } }),
@@ -40,6 +42,14 @@ export function RestaurantPage() {
   }, [menu.data, filter, onlyEligible]);
 
   const listRef = useReveal<HTMLUListElement>([id, dishes.length, onlyEligible, filter]);
+
+  useEffect(() => {
+    if (!focusDish || !menu.data) return;
+    const d = menu.data.dishes.find((x) => x.dish_id === focusDish);
+    if (d && !d.eligible) setOnlyEligible(false);
+    const t = window.setTimeout(() => document.getElementById(`dish-${focusDish}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+    return () => window.clearTimeout(t);
+  }, [focusDish, menu.data]);
 
   const addDish = async (d: MenuDish, replace = false) => {
     if (!signedIn) {
@@ -144,7 +154,7 @@ export function RestaurantPage() {
 
       <ul ref={listRef} className="mt-4 divide-y divide-line rounded-lg border border-line bg-surface">
         {dishes.map((d) => (
-          <li key={d.dish_id} data-reveal className={`flex items-start gap-4 p-4 max-sm:gap-3 max-sm:px-3.5 ${d.eligible ? '' : 'bg-subtle/40'}`}>
+          <li key={d.dish_id} id={`dish-${d.dish_id}`} data-reveal aria-current={d.dish_id === focusDish ? 'true' : undefined} className={`flex items-start gap-4 p-4 max-sm:gap-3 max-sm:px-3.5 ${d.dish_id === focusDish ? 'bg-brand-soft ring-2 ring-inset ring-brand/40' : d.eligible ? '' : 'bg-subtle/40'}`}>
             <span className="mt-1.5"><VegMark type={d.veg_type} /></span>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">

@@ -5,6 +5,7 @@ import { startStreet, type CameraMode, type StreetEngine, type StreetStats } fro
 interface Props {
   tracking: Tracking;
   customerKind: 'man' | 'woman' | 'neutral';
+  /** Back to the route map (the user's choice: kept until they pick the street view again). */
   onClose: () => void;
 }
 
@@ -22,6 +23,7 @@ export function StreetScene({ tracking, customerKind, onClose }: Props) {
   const [status, setStatus] = useState<{ status: 'loading' | 'ready' | 'error'; message?: string; notice?: string }>({ status: 'loading' });
   const [mode, setMode] = useState<CameraMode>('follow');
   const [stats, setStats] = useState<StreetStats | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('streetdebug');
 
   useEffect(() => {
@@ -31,6 +33,7 @@ export function StreetScene({ tracking, customerKind, onClose }: Props) {
 
   useEffect(() => {
     const el = box.current;
+    setStatus({ status: 'loading' });
     if (!el || !live.current.route || live.current.route.coordinates.length < 2) {
       setStatus({ status: 'error', message: 'The road route is not available yet, so there is no street to show.' });
       return;
@@ -48,25 +51,36 @@ export function StreetScene({ tracking, customerKind, onClose }: Props) {
       engine.current = null;
       e.dispose();
     };
-    // The scene is built once per open; live tracking updates are read through `live`.
+    // The scene is built once per open (and per retry); live tracking updates are read through `live`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
+  const ready = status.status === 'ready';
   const pick = (m: CameraMode) => {
     setMode(m);
     engine.current?.setMode(m);
   };
 
   return (
-    <div className="absolute inset-0 z-20 bg-[#cfdbe4]" role="region" aria-label="Street-level view">
-      <div ref={box} className="absolute inset-0" />
-      {status.status === 'loading' && <div className="pointer-events-none absolute inset-x-0 top-1/2 text-center text-sm text-ink-soft">Loading the streets along your route…</div>}
-      {status.status === 'error' && (
-        <div className="absolute inset-x-4 top-1/3 mx-auto max-w-md rounded-lg border border-danger/25 bg-surface p-4 text-sm text-danger" role="alert">
-          {status.message}
+    // Until the scene is ready the route map underneath stays in view (and usable): only a small
+    // progress pill sits on top. The 3D view fades in when it has something to show.
+    <div className={`absolute inset-0 z-20 ${ready ? '' : 'pointer-events-none'}`} role="region" aria-label="Street-level view">
+      <div ref={box} className={`absolute inset-0 bg-[#cfdbe4] transition-opacity duration-700 ${ready ? 'opacity-100' : 'opacity-0'}`} />
+      {status.status === 'loading' && (
+        <div className="absolute inset-x-0 top-14 flex justify-center" role="status">
+          <span className="inline-flex items-center gap-2 rounded-full bg-surface/95 px-3 py-1.5 text-xs text-ink-soft shadow ring-1 ring-line">
+            <span className="size-2 animate-pulse rounded-full bg-brand" aria-hidden="true" />
+            {status.message ?? 'Preparing the 3D street view…'}
+          </span>
         </div>
       )}
-      <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1.5">
+      {status.status === 'error' && (
+        <div className="pointer-events-auto absolute inset-x-3 top-14 mx-auto flex max-w-md items-center gap-3 rounded-lg border border-danger/25 bg-surface p-3 text-xs text-danger shadow" role="alert">
+          <span className="flex-1">{status.message} The route map below stays live.</span>
+          <button type="button" onClick={() => setAttempt((a) => a + 1)} className="rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:bg-subtle">Retry</button>
+        </div>
+      )}
+      <div className={`pointer-events-auto absolute left-2 top-2 flex flex-wrap items-center gap-1.5 ${ready ? '' : 'hidden'}`}>
         <button type="button" onClick={onClose} className="rounded-md border border-line bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow-sm hover:bg-subtle">
           Route overview
         </button>
@@ -88,14 +102,14 @@ export function StreetScene({ tracking, customerKind, onClose }: Props) {
           {`${stats.fps} fps · ${stats.drawCalls} draws · ${(stats.triangles / 1000).toFixed(0)}k tris\nload ${stats.loadMs ?? '…'} ms · geo ${stats.geometries} · tex ${stats.textures}\nroads ${stats.roads} · bldg ${stats.buildings} · junc ${stats.junctions} · signals ${stats.signals}\ncars ${stats.vehiclesVisible} · people ${stats.pedestriansVisible} · ${stats.phase}${stats.missing.length ? `\nmissing: ${stats.missing.join(', ')}` : ''}`}
         </pre>
       )}
-      <details className="absolute bottom-8 left-2 text-[11px]">
+      {ready && <details className="absolute bottom-16 left-2 text-[11px] sm:bottom-8">
         <summary className="inline-flex cursor-pointer list-none rounded-md bg-surface/90 px-2 py-1 text-ink-soft shadow-sm [&::-webkit-details-marker]:hidden">What's real here?</summary>
         <div className="mt-1 w-72 space-y-1 rounded-md bg-surface/95 p-2.5 text-ink-soft shadow">
           <p><span className="font-medium text-ink">Real:</span> the road route, street layout and road classes (OpenStreetMap), building outlines and heights (Overture Maps), mapped shops.</p>
           <p><span className="font-medium text-ink">Simulated:</span> the rider's timing, traffic, pedestrians, signal timings and positions, façades, shop signs, trees and street furniture.</p>
         </div>
-      </details>
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/40 to-transparent px-2 pb-1 pt-5 text-right text-[10px] text-white">
+      </details>}
+      <div className={`pointer-events-none absolute inset-x-0 bottom-0 ${ready ? '' : 'hidden'} bg-gradient-to-t from-black/40 to-transparent px-2 pb-1 pt-5 text-right text-[10px] text-white`}>
         © OpenStreetMap contributors · OpenFreeMap · Overture Maps · 3D assets: Poly Haven, Kenney, Quaternius (CC0), Microsoft Rocketbox (MIT)
       </div>
     </div>

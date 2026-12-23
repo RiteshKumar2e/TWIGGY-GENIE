@@ -31,6 +31,16 @@ export interface DataResult {
   shops: number[];
   errors: string[];
 }
+/** Sent while loading: how far along the tile downloads are. */
+export interface DataProgress { id: number; progress: string }
+
+/** Rejects after `ms`: a slow or stalled download must never hold the scene back. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    p.then((v) => (clearTimeout(t), resolve(v)), (e) => (clearTimeout(t), reject(e)));
+  });
+}
 
 const Z = 14;
 const N = 2 ** Z;
@@ -54,7 +64,7 @@ const x2lon = (x: number) => (x / N) * 360 - 180;
 const y2lat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / N))) * 180) / Math.PI;
 
 async function fetchTile(url: string): Promise<VectorTile | null> {
-  const r = await fetch(url);
+  const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
   if (r.status === 204 || r.status === 404) return null;
   if (!r.ok) throw new Error(`tile ${r.status}`);
   return new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer())));
@@ -116,7 +126,13 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
   // ---- Roads and businesses (OpenStreetMap via OpenFreeMap) ----
   const roads: RoadLine[] = [];
   const shops: number[] = [];
-  await Promise.all(
+  const total = tilesXY.length * (req.buildings ? 2 : 1);
+  let done = 0;
+  const tick = () => {
+    done++;
+    (self as unknown as Worker).postMessage({ id: req.id, progress: `Downloading map data: ${Math.round((done / total) * 100)}%` } satisfies DataProgress);
+  };
+  const roadsDone = Promise.all(
     tilesXY.map(async ([tx, ty]) => {
       let vt: VectorTile | null = null;
       try {
@@ -124,6 +140,8 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
       } catch (e) {
         errors.push(`roads ${tx}/${ty}: ${String(e)}`);
         return;
+      } finally {
+        tick();
       }
       const tr = vt?.layers['transportation'];
       if (tr) {
@@ -168,18 +186,21 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
 
   // ---- Buildings (Overture) ----
   const buildings: BuildingFoot[] = [];
+  let buildingsDone: Promise<unknown> = Promise.resolve();
   if (req.buildings) {
     const pm = new PMTiles(req.buildings);
     const seen = new Set<string>();
-    await Promise.all(
+    buildingsDone = Promise.all(
       tilesXY.map(async ([tx, ty]) => {
         let vt: VectorTile | null = null;
         try {
-          const r = await pm.getZxy(Z, tx, ty);
+          const r = await withTimeout(pm.getZxy(Z, tx, ty), 15000, 'buildings tile');
           vt = r?.data ? new VectorTile(new Pbf(new Uint8Array(r.data))) : null;
         } catch (e) {
           errors.push(`buildings ${tx}/${ty}: ${String(e)}`);
           return;
+        } finally {
+          tick();
         }
         const layer = vt?.layers['building'];
         if (!layer) return;
@@ -216,6 +237,7 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
     );
   }
 
+  await Promise.all([roadsDone, buildingsDone]);
   const res: DataResult = { id: req.id, roads, buildings, shops, errors };
   (self as unknown as Worker).postMessage(res);
 };

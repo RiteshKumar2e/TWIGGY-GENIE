@@ -20,10 +20,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { handoverClock } from '../lib/handover';
-import { buildingsUrl } from '../lib/buildings';
 import { buildRider } from '../components/riderModel';
 import { customerHumanId, loadHuman, warmUp, type Human } from '../components/humans';
-import type { DataRequest, DataResult } from './data.worker';
+import type { DataResult } from './data.worker';
+import { CORRIDOR, loadStreetData } from './streetData';
 import { at, buildNetwork, type Lane, type Network, type V2 } from './network';
 import { buildRoads, KERB } from './roads';
 import { buildBuildings, type BuildingsResult } from './buildings';
@@ -65,8 +65,6 @@ export interface StreetEngine {
   dispose: () => void;
 }
 
-const CORRIDOR = 140;
-const TILEJSON = 'https://tiles.openfreemap.org/planet';
 
 function skyTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -244,23 +242,21 @@ export function startStreet(o: StreetOptions): StreetEngine {
     })
     .catch(() => missing.push('customer person'));
 
-  // ── Data → scene ──
-  const worker = new Worker(new URL('./data.worker.ts', import.meta.url), { type: 'module' });
-  (async () => {
-    let roadTiles = '';
-    try {
-      const tj = await (await fetch(TILEJSON)).json();
-      roadTiles = String(tj.tiles?.[0] ?? '');
-    } catch {
-      /* roads unavailable: the route alone is drawn */
-    }
-    const bUrl = await buildingsUrl().catch(() => null);
-    if (!alive) return;
-    const req: DataRequest = { id: 1, route: routeLL, origin: origin as [number, number], corridor: CORRIDOR, roadTiles, buildings: bUrl };
-    worker.postMessage(req);
-  })();
-  worker.onerror = () => build({ id: 1, roads: [], buildings: [], shops: [], errors: ['worker failed'] });
-  worker.onmessage = (e: MessageEvent<DataResult>) => build(e.data);
+  // ── Data → scene ── (usually already downloaded: the tracking page starts it in the background)
+  const timing: Record<string, number> = {};
+  let got = false;
+  const data = loadStreetData(routeLL, (p) => {
+    if (!got) o.onStatus({ status: 'loading', message: p });
+  });
+  void data.promise.then((d) => {
+    data.unlisten();
+    if (!alive || got) return;
+    got = true;
+    timing.data = Math.round(performance.now() - t0);
+    o.onStatus({ status: 'loading', message: 'Building the street…' });
+    setTimeout(() => build(d), 40); // let the message paint before the synchronous build
+  });
+  disposers.push(data.unlisten);
 
   let loadMs: number | null = null;
   let door: { x: number; z: number; nx: number; nz: number } | null = null;
@@ -274,7 +270,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       world.add(roads.group);
       const dest = routeLocal.at(-1) ?? [0, 0];
       bld = buildBuildings(d.buildings, net, d.shops, dest, anisotropy);
-      if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetData: unknown }).__streetData = { d, dest, solids: bld.solids, origin, route: routeLL };
+      if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetData: unknown }).__streetData = { timing, d, dest, solids: bld.solids, origin, route: routeLL };
       world.add(bld.group);
       disposers.push(bld.dispose);
       solids = new SolidGrid(bld.solids);
@@ -361,6 +357,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
         .catch(() => missing.push('pedestrians'));
 
       loadMs = Math.round(performance.now() - t0);
+      timing.built = loadMs;
       const thin = d.roads.length === 0 ? 'Street data could not be loaded; showing the route only.' : d.buildings.length === 0 ? 'Building data could not be loaded; showing roads only.' : undefined;
       o.onStatus({ status: 'ready', notice: thin });
     } catch (err) {
@@ -372,7 +369,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let mode: CameraMode = 'follow';
   let yawOff = 0;
   let pitchOff = 0;
-  let zoom = 1;
+  let zoom = 3.4; // starts high and wide, then settles in behind the rider
   let lastInput = -1e9;
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch = 0;
@@ -604,33 +601,39 @@ export function startStreet(o: StreetOptions): StreetEngine {
     const back = (walking ? 3.4 : 6.8) * zoom;
     const up = (walking ? 1.9 : 2.6) * Math.sqrt(zoom) + pitchOff * back;
     const lookAhead = walking ? 3 : 12;
-    const yaw = camHeading + yawOff;
+    // On foot (door, hand-over) the camera stands a little to the side, so both people stay in view.
+    const yaw = camHeading + yawOff + (walking ? 0.6 : 0);
     // Behind the subject: the scooter's forward is (−sin, −cos) of its heading.
     const fwdX = -Math.sin(yaw);
     const fwdZ = -Math.cos(yaw);
     const wantPos = new THREE.Vector3(focus.x - fwdX * back, focus.y + up, focus.z - fwdZ * back);
     const wantLook = new THREE.Vector3(focus.x + fwdX * lookAhead, focus.y + (walking ? 1.4 : 1.2), focus.z + fwdZ * lookAhead);
-    // Collision: pull the camera in front of any building between it and the subject.
-    if (solids) {
+    // Collision: keep a clear line from the subject to the camera, pulling the camera in front of any
+    // building in between. Applied to the target and again to the smoothed position, which lags on
+    // turns and could otherwise swing through a wall.
+    const clear = (pos: THREE.Vector3) => {
+      if (!solids) return;
       const headY = focus.y + 1.5;
       const steps = 24;
       for (let i = 1; i <= steps; i++) {
         const k = i / steps;
-        const x = focus.x + (wantPos.x - focus.x) * k;
-        const z = focus.z + (wantPos.z - focus.z) * k;
-        const y = headY + (wantPos.y - headY) * k;
+        const x = focus.x + (pos.x - focus.x) * k;
+        const z = focus.z + (pos.z - focus.z) * k;
+        const y = headY + (pos.y - headY) * k;
         const top = solids.hit(x, z, 0.35);
         if (top !== null && y < top + 0.3) {
-          const kk = Math.max(0.12, (i - 1) / steps);
-          wantPos.set(focus.x + (wantPos.x - focus.x) * kk, headY + (wantPos.y - headY) * kk, focus.z + (wantPos.z - focus.z) * kk);
-          break;
+          const kk = Math.max(0.12, (i - 1.5) / steps);
+          pos.set(focus.x + (pos.x - focus.x) * kk, headY + (pos.y - headY) * kk, focus.z + (pos.z - focus.z) * kk);
+          return;
         }
       }
-    }
+    };
+    clear(wantPos);
     wantPos.y = Math.max(wantPos.y, 0.6);
     const kc = camInit ? 1 - Math.exp(-(walking ? 3.5 : 4.5) * dt) : 1;
     camPos.lerp(wantPos, kc);
     camLook.lerp(wantLook, kc);
+    clear(camPos);
     camInit = true;
     camera.position.copy(camPos);
     camera.lookAt(camLook);
@@ -697,7 +700,6 @@ export function startStreet(o: StreetOptions): StreetEngine {
       alive = false;
       cancelAnimationFrame(raf);
       ro.disconnect();
-      worker.terminate();
       cv.removeEventListener('pointerdown', onDown);
       cv.removeEventListener('pointermove', onMove);
       cv.removeEventListener('pointerup', onUp);

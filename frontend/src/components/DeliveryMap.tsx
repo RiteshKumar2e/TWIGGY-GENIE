@@ -8,6 +8,8 @@ import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, 
 import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
+import { prefetchStreet } from '../street/streetData';
+import { StreetBoundary } from '../street/StreetBoundary';
 import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings, buildingsOnPlot, buildingsUrl, excludeBuildings } from '../lib/buildings';
 import { createCityDetail } from './cityDetail';
@@ -570,7 +572,15 @@ const angleLerp = (a: number, b: number, t: number) => a + ((((b - a) % 360) + 5
  */
 /** Street-level view on Google's real 3D city: its own chunk, loaded only when opened. */
 // Street-level follow view: its own three.js scene, loaded only when opened.
-const StreetScene = lazy(() => import('../street/StreetScene').then((m) => ({ default: m.StreetScene })));
+const loadStreetScene = () => import('../street/StreetScene');
+const StreetScene = lazy(() => loadStreetScene().then((m) => ({ default: m.StreetScene })));
+
+/**
+ * Which view the tracking area shows. 'auto' follows the delivery: the route map until the rider sets
+ * off, the 3D street view while riding and at the door, the route map again once the hand-over is
+ * over. Picking a view by hand ('overview' / 'street') is respected until the user picks again.
+ */
+type ViewChoice = 'auto' | 'overview' | 'street';
 
 export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const box = useRef<HTMLDivElement>(null);
@@ -582,7 +592,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const followRef = useRef(true);
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
-  const [streetView, setStreetView] = useState(false);
+  const [viewChoice, setViewChoice] = useState<ViewChoice>('auto');
+  const [handoverOver, setHandoverOver] = useState(false);
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
   const [satellite, setSatellite] = useState(loadSatellitePref);
   const satelliteRef = useRef(satellite);
@@ -612,6 +623,30 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   useEffect(() => {
     live.current = tracking;
   }, [tracking]);
+
+  // Warm up the 3D street view in the background as soon as the route is known, so it is ready by the
+  // time the rider sets off: the scene's code and the street data along the route.
+  const finished = tracking.state === 'delivered' || tracking.state === 'cancelled';
+  useEffect(() => {
+    if (!route || finished) return;
+    void loadStreetScene().catch(() => {});
+    prefetchStreet(route);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey, finished]);
+
+  // Is the doorstep hand-over over? Checked now and again when the server's schedule says it ends.
+  useEffect(() => {
+    const check = () => {
+      const t = live.current;
+      const c = handoverClock(t, offset.current);
+      setHandoverOver(c !== null ? c >= HANDOVER_SECONDS : t.state === 'delivered' || t.state === 'cancelled');
+      return c;
+    };
+    const c = check();
+    if (c === null || c >= HANDOVER_SECONDS) return;
+    const id = setTimeout(check, (HANDOVER_SECONDS - c) * 1000 + 400);
+    return () => clearTimeout(id);
+  }, [tracking.state, tracking.handover?.arrived_at, tracking.handover?.ends_at, tracking.computed_at]);
   // The server stamps every view; the gap to this device's clock keeps the per-frame formula in step.
   useEffect(() => {
     const server = Date.parse(tracking.computed_at);
@@ -1013,6 +1048,26 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     m.fitBounds(b, { padding: { top: 70, bottom: 70, left: 60, right: 60 }, pitch: 45, bearing: -12, maxZoom: 16, duration: reducedMotion() ? 0 : 1200 });
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
+  // The rider is on the road or at the door: the street view's moment.
+  const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door');
+  const streetView = viewChoice === 'street' || (viewChoice === 'auto' && streetMoment);
+
+  // Transitions. Into the street view: the map swoops down behind the rider while the 3D scene gets
+  // ready (it fades in over the map), so the view never jumps. Back out once the hand-over is over:
+  // the whole route, with the delivery confirmed.
+  const wasStreet = useRef(false);
+  useEffect(() => {
+    const m = map.current;
+    const was = wasStreet.current;
+    wasStreet.current = streetView;
+    if (!m || !ready.current || was === streetView) return;
+    if (streetView) {
+      const r = rider.current;
+      if (!r.visible) return;
+      m.flyTo({ center: [r.lng, r.lat], zoom: 18, pitch: 72, bearing: r.heading, duration: reducedMotion() ? 0 : 2600, essential: true });
+    } else if (handoverOver) overview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streetView, handoverOver]);
 
   if (webglError) {
     return <div className="grid size-full place-items-center p-6 text-center text-sm text-muted">This device cannot draw the map (WebGL is unavailable). Order status and arrival time are still live.</div>;
@@ -1021,17 +1076,19 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     <div className="relative size-full">
       <div ref={box} className="size-full" aria-label="Delivery map" role="region" />
       {streetView && (
-        <Suspense fallback={<div className="absolute inset-0 z-20 grid place-items-center bg-[#cfdbe4] text-sm text-ink-soft">Loading street view…</div>}>
-          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={() => setStreetView(false)} />
+        <StreetBoundary onClose={() => setViewChoice('overview')}>
+        <Suspense fallback={<div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center" role="status"><span className="rounded-full bg-surface/95 px-3 py-1.5 text-xs text-ink-soft shadow ring-1 ring-line">Preparing the 3D street view…</span></div>}>
+          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={() => setViewChoice('overview')} />
         </Suspense>
+        </StreetBoundary>
       )}
       {tracking.route && !streetView && (
         <button
           type="button"
-          onClick={() => setStreetView(true)}
+          onClick={() => setViewChoice(streetMoment ? 'auto' : 'street')}
           className="absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
         >
-          <Box className="size-3.5" aria-hidden="true" />Street view (3D)
+          <Box className="size-3.5" aria-hidden="true" />{streetMoment ? 'Follow rider in 3D' : 'Street view (3D)'}
         </button>
       )}
       {(moving || arrived) && !follow && (
@@ -1056,7 +1113,10 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         </details>
         <button
           type="button"
-          onClick={overview}
+          onClick={() => {
+            if (streetView) setViewChoice('overview');
+            overview();
+          }}
           className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle"
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />Overview

@@ -274,6 +274,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       world.add(roads.group);
       const dest = routeLocal.at(-1) ?? [0, 0];
       bld = buildBuildings(d.buildings, net, d.shops, dest, anisotropy);
+      if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetData: unknown }).__streetData = { d, dest, solids: bld.solids, origin, route: routeLL };
       world.add(bld.group);
       disposers.push(bld.dispose);
       solids = new SolidGrid(bld.solids);

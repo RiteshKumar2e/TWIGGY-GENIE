@@ -1,0 +1,27 @@
+# Live MCP check: 2026-12-23
+# Client: official MCP TypeScript SDK (StreamableHTTPClientTransport) against https://twiggy-backend.vercel.app/mcp
+# Fresh eval user per run; orders are simulated and the test order was cancelled.
+
+1. eval token: issued {"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+2. connected: twiggy-mcp 1.0.0
+3. tools: search_restaurants[in][out] get_menu[in][out] add_to_cart[in][out] view_cart[in][out] preview_order[in][out] place_order[in][out] track_order[in][out] cancel_order[in][out]
+4. search_restaurants paneer ≤₹300: 8 restaurants, hidden_for_safety=0, applied={"diet":"veg","allergens":["peanut"]} → Kadai Paneer (Combo) ₹184 at Chaat House 49 (2020 ms)
+   every returned dish veg and peanut-free: true
+5. get_menu R049: 25 dishes, 18 eligible for this user
+6. add_to_cart D1216: ok
+7. view_cart: 1 item(s), total ₹214, valid=true
+8. place_order with a made-up id: refused → {"ok":false,"error":{"code":"CONFIRMATION_INVALID","message":"Confirmation ID is not valid. Call preview_order again."}}
+9. preview_order: confirmation_id=cnf_7F4vjc0B…, total ₹214, expires 2026-12-23T14:03:33.671Z
+10. place_order with the real id: PLACED ord_8ffcc72307714d06b37fd7a94e471a70, status PLACED
+11. place_order with the same id again: refused → {"ok":false,"error":{"code":"CONFIRMATION_USED","message":"This confirmation has already been used. No new order was cre
+12. track_order: status PLACED
+13. cancel_order: status CANCELLED
+14. search "chikki" (peanut sweet) for a peanut-allergic user: 0 results, hidden_for_safety=23
+15. add_to_cart Peanut Chikki (Special) (D0756, lists peanut) directly by id: refused → {"ok":false,"error":{"code":"ALLERGEN_VIOLATION","message":"Peanut Chikki (Special) contains peanut.","details":{"violations":[{"code":"ALLE
+16. add_to_cart Chicken Kathi Roll (non-veg) for a veg user: refused → {"ok":false,"error":{"code":"DIET_VIOLATION","message":"Chicken Kathi Roll is non-vegetarian (vegetarian diet).","details":{"violations":[{"
+17. /mcp without a token: HTTP 401, WWW-Authenticate: present
+
+# MCP Inspector CLI (npx @modelcontextprotocol/inspector --cli <url> --transport http), Jain user in Mumbai:
+tools/list: 8 tools
+search_restaurants dosa: applied {"diet":"jain","allergens":[]} hidden_for_safety 93
+place_order made-up id: isError true {"ok":false,"error":{"code":"CONFIRMATION_INVALID","message":"Confirmation ID is not valid. Call preview_order again."}}

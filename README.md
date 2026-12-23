@@ -87,12 +87,13 @@ Ordering food safely when you follow strict dietary rules or manage food allergi
 - **MCP-backed execution & tool traces** — Connects to the server's own `POST /mcp` endpoint over Streamable HTTP and persists readable tool traces and order previews in Turso.
 - **Live tracking inside the chat (G3)** — Once Genie places an order, a tracking card in the conversation subscribes to `GET /api/orders/:id/stream` (SSE) and moves through each status as the simulator advances it.
 - **Preference memory (G2)** — Past orders (favourite dishes and cuisines) go into the agent's context as a tie-breaker, so Genie can offer "your usual paneer tikka from X?" without ever overriding current restrictions.
+- **Time-aware welcome screen** — A new conversation opens with the meal period for the delivery location's clock ("Lunch recommendations", "What would you like for lunch?"), three real dishes from open restaurants that deliver to you, and three short *Ask Genie* prompts. Picks and prompts respect the diet, allergies and budget: a vegetarian never sees a meat dish or a meat prompt. Tapping either one sends a normal Genie message, so the preview and explicit "yes" still apply. Details: [ARCHITECTURE.md § Genie Welcome Screen](./ARCHITECTURE.md#genie-welcome-screen-time-aware-discovery).
 
 ### Bonus Features
 - **Voice ordering, in and out** — The mic dictates a message (Web Speech API, `en-IN`). Replies to a dictated message are read aloud with speech synthesis (Indian English voice when available); a speaker toggle in the chat header reads every reply, and each reply has its own listen button.
 - **Hinglish** — Genie answers in the user's style ("Bilkul! Yeh raha aapka order…"), the approval gate accepts Hinglish confirmations such as "haan", and starter prompts include Hinglish.
 - **Group orders from a shared link** — A signed-in host taps *Start a group order* on a restaurant page and shares `/group/<code>`. Friends join with just a name (no account needed) and add dishes; the basket shows who ordered what and refreshes live. Friends only see dishes that pass the host's diet and allergy rules (the restrictions themselves stay private), each guest can remove only their own items, and only the host can lock the basket and check out. Checkout moves the dishes into the host's own cart through `addToCart`, so every guardrail runs again, and the order still needs the normal preview → explicit confirmation.
-- **Time-of-day and weather suggestions** — The agent knows the current time in IST (breakfast, lunch, evening snacks, dinner, late night) and the live weather in the user's city (Open-Meteo, city-centre coordinates only, never the user's address; 20-minute cache, silent fallback). It uses them only as tie-breakers for open requests ("baarish ho rahi hai" → something hot and crispy). The empty chat shows matching starter prompts from `GET /api/genie/suggestions`.
+- **Time-of-day and weather suggestions** — The agent knows the current time in IST (breakfast, lunch, evening snacks, dinner, late night) and the live weather in the user's city (Open-Meteo, city-centre coordinates only, never the user's address; 20-minute cache, silent fallback). It uses them only as tie-breakers for open requests ("baarish ho rahi hai" → something hot and crispy). The welcome screen works out the meal period from the delivery location's time zone (browser zone as fallback) and re-checks it every 30 seconds, so it moves from lunch to evening snacks on its own. `GET /api/genie/suggestions` adds a weather prompt when it is raining, hot or cold.
 
 ### Administration (`/admin`)
 - **Role-based admin authentication** — Separate `/admin/login` portal restricted to `admin` and `superadmin` accounts (no public admin registration).
@@ -128,7 +129,13 @@ Recommended screenshots to capture and store under `frontend/public/screenshots/
 
 ## System Architecture
 
-> The full design write-up (request paths, the confirmation engine, the agent's two-phase turn, the data model, access policy, deployment and known limits) is in [ARCHITECTURE.md](./ARCHITECTURE.md).
+> The full design write-up is in [ARCHITECTURE.md](./ARCHITECTURE.md). It covers:
+> - the confirmation gate and how Genie decides to ask or act;
+> - the time-aware welcome screen;
+> - the delivery map and 3D city;
+> - group orders and the simulator;
+> - the data model and access policy;
+> - testing, deployment and known limits.
 
 ```mermaid
 flowchart LR
@@ -180,12 +187,13 @@ flowchart LR
 | Layer | Technologies actually used |
 |---|---|
 | **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, React Router v7, TanStack Query v5, Zustand v5, Lucide React, Inter Variable (`@fontsource-variable/inter`), Newsreader (Google Fonts) |
+| **Maps & 3D** | MapLibre GL 5, three.js (custom layer in the map's WebGL context), PMTiles with `@mapbox/vector-tile` and `pbf` (Overture buildings, decoded in a Web Worker), OSRM routes, Esri World Imagery, OpenFreeMap |
 | **Backend** | Node.js ≥ 20, Express 5, TypeScript 5.9, Zod v4, Helmet, CORS, `express-rate-limit`, `tsx` |
 | **Database** | Turso (hosted libSQL), `@libsql/client`, Drizzle ORM, `drizzle-kit` |
 | **MCP & AI** | `@modelcontextprotocol/sdk` (Streamable HTTP transport), Vercel AI SDK (`ai`), `@ai-sdk/groq`, `@ai-sdk/google` |
 | **Authentication** | JWT (`jsonwebtoken`) with server-side `token_version` revocation, `bcryptjs` password hashing |
 | **Motion & UI Interaction** | GSAP (`gsap`, `@gsap/react`) with reduced-motion checks, Glide.js (`@glidejs/glide`) carousels |
-| **Testing & Eval** | Vitest v5, Supertest v7, custom 40-intent evaluation runner (`backend/scripts/run-evals.ts`) |
+| **Testing & Eval** | Vitest v5 (backend and frontend), Supertest v7, custom 40-intent evaluation runner (`backend/scripts/run-evals.ts`) |
 | **API Docs** | OpenAPI 3.0.3 JSON generated from Zod schemas (`/api/openapi.json`) + Scalar UI (`/api/docs`) |
 
 ---
@@ -263,6 +271,33 @@ curl -X POST http://localhost:8787/mcp \
     }
   }'
 ```
+
+### Verified With Real MCP Clients
+
+On 23 Dec 2026 the live server (`https://twiggy-backend.vercel.app/mcp`) was exercised with two clients.
+
+**Official MCP TypeScript SDK client.** A fresh eval user (veg, no peanuts, Bengaluru, budget ₹500) ran these 17 steps. The full log is in [`backend/eval-results/mcp-live-check.txt`](./backend/eval-results/mcp-live-check.txt).
+
+| Step | Result |
+|---|---|
+| `tools/list` | All 8 tools, each with an input **and** an output schema |
+| `search_restaurants` "paneer", max ₹300 | 8 restaurants; every dish veg and peanut-free; `applied_restrictions` echoes the profile |
+| `get_menu` → `add_to_cart` → `view_cart` | 1 item, total ₹214 (incl. ₹25 delivery, ₹5 platform fee), `valid: true` |
+| `place_order` with a made-up id | Refused: `CONFIRMATION_INVALID` |
+| `preview_order` → `place_order` with the real id | Order placed (`PLACED`) |
+| `place_order` with the same id again | Refused: `CONFIRMATION_USED`, no second order |
+| `track_order` → `cancel_order` | `PLACED` → `CANCELLED` |
+| Search "chikki" for the peanut-allergic user | 0 results, 23 dishes hidden for safety |
+| `add_to_cart` Peanut Chikki by dish id | Refused: `ALLERGEN_VIOLATION` |
+| `add_to_cart` Chicken Kathi Roll for a veg user | Refused: `DIET_VIOLATION` |
+| `POST /mcp` without a token | `401` with a `WWW-Authenticate` header |
+
+**MCP Inspector** (`npx @modelcontextprotocol/inspector --cli … --transport http`) with a Jain user in Mumbai:
+- `tools/list` returned all 8 tools.
+- `search_restaurants` "dosa" applied the Jain diet and hid 93 dishes; no dosa is Jain-friendly in the dataset.
+- `place_order` with a made-up id came back `isError: true`, `CONFIRMATION_INVALID`.
+
+Reproduce with the commands in [Exact Evaluator Token Contract](#exact-evaluator-token-contract-post-apievaltoken).
 
 ---
 
@@ -343,25 +378,25 @@ TWIGGY-GENIE/
 │   ├── tsconfig.json
 │   ├── vitest.config.ts
 │   ├── data/                   # Official dataset (120 restaurants, 3,000 dishes, 40 intents) + audit
-│   ├── drizzle/                # SQL migrations (0000_init.sql, 0001_admin.sql)
-│   ├── eval-results/           # Latest evaluation report.json
+│   ├── drizzle/                # SQL migrations 0000–0008 (init, admin, group orders, delivery tracking, guardrail events, payments, avatar)
+│   ├── eval-results/           # Latest evaluation report.json + live MCP client check (mcp-live-check.txt)
 │   ├── scripts/                # migrate, seed, bootstrap-admin, audit-dataset, run-evals
 │   ├── src/
 │   │   ├── agent/              # Genie agent loop, prompt, compaction, confirmation gate, LLM config
 │   │   ├── auth/               # JWT signing/verification & bcryptjs password hashing
 │   │   ├── config/             # Zod-validated environment configuration
 │   │   ├── db/                 # Turso client & Drizzle relational schema
-│   │   ├── domain/             # Allergens, diet rules, ETA estimator, guardrails
+│   │   ├── domain/             # Allergens, diet rules, ETA estimator, guardrails, pricing, route, doorstep hand-over
 │   │   ├── lib/                # Errors, ID generation, structured logger
 │   │   ├── mcp/                # Streamable HTTP router, MCP server builder, 8 tool definitions
 │   │   ├── middleware/         # Auth, RBAC, validation, rate limiting, error handling
-│   │   ├── routes/             # auth, commerce, genie, admin, health, docs
-│   │   ├── services/           # catalog, cart, order, user, conversation, insights
+│   │   ├── routes/             # auth, commerce, genie, group, admin, health, docs
+│   │   ├── services/           # catalog, cart, order, user, conversation, insights, group, tracking, payment, address, ambient
 │   │   ├── app.ts
 │   │   └── index.ts
 │   └── tests/
-│       ├── integration/        # auth, commerce, mcp integration suites
-│       └── unit/               # eta, confirmation gate, lifecycle, guardrails
+│       ├── integration/        # auth, access, commerce, mcp, groups, checkout, handover
+│       └── unit/               # eta + gate + lifecycle, guardrails, grounding, pricing, tracking, llm fallback, ambient + groups
 └── frontend/
     ├── .env.example
     ├── index.html
@@ -375,10 +410,10 @@ TWIGGY-GENIE/
     └── src/
         ├── animations/         # GSAP presets, Glide.js slider config & hooks
         ├── brand/              # Logo & LogoMark React components
-        ├── components/         # AuthSplitLayout, PasswordInput, Carousel, Layout, OrderTimeline, etc.
+        ├── components/         # Layout, GenieWelcome, ToolTrace, PreviewCard, CartSummary, DeliveryMap (+ cityDetail worker, home/street/rider models), etc.
         ├── data/               # Static featured restaurants & cuisine metadata
-        ├── lib/                # API client, SSE helper, formatting, types
-        ├── pages/              # Landing, Auth, Discover, Restaurant, Genie, Cart, Checkout, Orders, Profile, Admin, Legal
+        ├── lib/                # API client, SSE helper, formatting, types, mealTime (meal period, ranking, prompts) + tests, buildings
+        ├── pages/              # Landing, Auth, Discover, Restaurant, Genie, Cart, Checkout, Orders, TrackOrder, Profile, Favourites, GroupHub/GroupOrder, Help, Admin, Legal
         └── store/              # Zustand auth & admin stores
 ```
 
@@ -561,15 +596,22 @@ npm test
 npm run typecheck
 ```
 
-Frontend type-check and production build:
+Frontend tests, type-check and production build:
 
 ```bash
 cd frontend
+npm test            # Vitest: meal periods, recommendation ranking, Ask Genie prompts
 npm run typecheck
 npm run build
 ```
 
 Test suites currently included:
+- **Frontend:** `frontend/src/lib/mealTime.test.ts`, 31 tests:
+  - all five meal periods at controlled timestamps and in several time zones;
+  - vegetarian and Jain users never get non-vegetarian dishes or prompts, including mislabelled ones;
+  - budget is a hard limit, and prices vary when no budget is set;
+  - meal-period ranking, with a "(Combo)" size not counting as a lunch combo;
+  - variety rules, and real ids and prices kept from the source.
 - **Unit:** `backend/tests/unit/eta-gate-lifecycle.test.ts`, `backend/tests/unit/guardrails.test.ts`, `backend/tests/unit/ambient-group.test.ts` (IST meal moments, weather classification, suggestions, group display names), `backend/tests/unit/pricing.test.ts` (subtotal, fees, configured tax, no invented discounts, integer paise)
 - **Integration:** `backend/tests/integration/auth.test.ts`, `backend/tests/integration/commerce.test.ts`, `backend/tests/integration/mcp.test.ts`, `backend/tests/integration/groups.test.ts` (guest join, item ownership, host-only checkout, diet refusal, locked basket), `backend/tests/integration/checkout.test.ts` (UPI/Card/COD demo checkout, payment records, price mismatch, expiry, replay, changed cart, idempotent retries, rollback of a failed simulation, data isolation, admin payments, SSE tracking)
 
@@ -617,17 +659,21 @@ The simulator writes `DELIVERED` only once the hand-over has ended, and the stre
 |---|---|
 | Satellite imagery (Esri World Imagery), streets (OpenStreetMap via OpenFreeMap), building outlines across the whole map (Overture Maps: OpenStreetMap, Google Open Buildings and Microsoft footprints), the OSRM road route, the customer's saved pin | The rider's position and timing, building heights where none are mapped (1–4 floors, varied per building), the delivery partner and customer, the customer's house model, houses along the route only when the building data cannot load, street details (centre-line markings, footpaths, streetlights, trees, parked cars, people on foot) |
 
-**A 3D city everywhere.** Most Indian areas have few buildings in OpenStreetMap, so the map loads Overture Maps' building footprints (PMTiles, no key) and extrudes them in 3D over the satellite photo. Overture keeps each release for about 60 days, so the map looks up the newest one from Overture's public catalog when it opens; `VITE_BUILDINGS_PMTILES` pins an archive URL, or `off` falls back to OpenStreetMap buildings. The route is drawn as a road: an asphalt band about 7 m wide when zoomed in, with a highlighted edge and centre line, and the part already ridden tinted. The scooter is kept small enough to sit among the buildings. Generated houses are used only as a fallback when the Overture data cannot load, so parks and open ground stay open.
+**A 3D city everywhere.** Most Indian areas have few buildings in OpenStreetMap, so the map loads Overture Maps' building footprints (PMTiles, no key) and extrudes them in 3D over the satellite photo. Overture keeps each release for about 60 days, so the map looks up the newest one from Overture's public catalog when it opens; `VITE_BUILDINGS_PMTILES` pins an archive URL, or `off` falls back to OpenStreetMap buildings. The route is drawn as a road: an asphalt band about 7 m wide when zoomed in, with a highlighted edge and centre line, and the part already ridden tinted. The scooter is kept small enough to sit among the buildings. No buildings are invented: parks and open ground stay open.
+
+**Building detail up close.** Within about 650 m of the camera (zoom 15.6 and above), a Web Worker (`cityDetail.worker.ts`) decodes the same Overture tiles and adds façades: plaster, paint, brick or concrete finishes, windows with frames and sunshades, balconies on the street side, parapets, rooftop water tanks and stair cabins. Façades face the nearest mapped road. Shop shutters and signs appear only where the basemap has a shop or other commercial point of interest. Detail fades out by on-screen size, so distant walls stay clean.
+
+**House and camera.** The customer's house is drawn at true scale on its plot at every zoom. Overture buildings overlapping that plot are filtered out of the map (`buildingsOnPlot`, `excludeBuildings`), so the house never intersects a real building. The camera checks its line of sight against building heights every frame. If a building would block the view or swallow the camera, it lowers the pitch a little at a time until the view is clear, then springs back.
 
 All 3D models are built in code (three.js, `homeModel.ts`, `streetModel.ts`, `riderModel.ts`). No third-party models or textures are downloaded, and no API keys are needed. The street details are instanced meshes drawn only from the zoom where they can be made out, with fewer people and trees on phones. The scene is true to scale in the door close-up. Lighting and sky switch to an evening look between 18:00 and 06:00 on the device's clock. Without WebGL the page keeps the live status, ETA and timeline.
 
-**Limitations.** Imagery is available to zoom 19, so the close-up at zoom 22 is upscaled and soft. The customer's house is a generic two-storey model placed at the end of the route, not the real building. The real one is faded in the close-up so they do not overlap. Streets are dressed by rule, not from survey data. People on foot do not avoid each other.
+**Limitations.** Imagery is available to zoom 19, so the close-up at zoom 22 is upscaled and soft. The customer's house is a generic two-storey model placed at the end of the route, not the real building; the real footprint on that plot is hidden so the two never overlap. Façade details are rule-based, not surveyed. Streets are dressed by rule, not from survey data. People on foot do not avoid each other.
 
 ---
 
 ## Deployment
 
-Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Step-by-step commands are in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#9-deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app** and the backend at **https://twiggy-backend.vercel.app** (MCP: `https://twiggy-backend.vercel.app/mcp`). When deploying:
+Deployment manifests are committed: `backend/Dockerfile` (verified locally: health, HTTPS redirect, public catalogue and authenticated `/mcp` all answer correctly from the container), `backend/fly.toml` for Fly.io, and `frontend/vercel.json` for Vercel. Hosting, environment variables and the serverless simulator are described in [ARCHITECTURE.md § Deployment](./ARCHITECTURE.md#deployment). The frontend is live at **https://twiggy-genie-henna-eight.vercel.app** and the backend at **https://twiggy-backend.vercel.app** (MCP: `https://twiggy-backend.vercel.app/mcp`). When deploying:
 
 - **Database:** Provision a hosted Turso database and run `npm run db:migrate && npm run db:seed` against it. Migration `0004_group_orders` adds the two group-order tables; it is additive, so on an existing database `npm run db:migrate` is enough.
 - **Backend:** Build with `npm run build` and start with `npm start` (`node dist/src/index.js`) on any Node.js 20+ host with HTTPS termination. Set `NODE_ENV=production`, `CORS_ORIGINS` to the deployed frontend origin, and `PUBLIC_BASE_URL` to the backend origin.

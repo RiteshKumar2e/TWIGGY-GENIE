@@ -183,6 +183,8 @@ function mappedStreets(map: MLMap, lng: number, lat: number, radius: number): { 
   return { roads: new Float32Array(roads), shops: new Float32Array(shops) };
 }
 
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
 export type CityDetail = {
   /** Call every frame: keeps the area around the view built (in the worker) and visible when it should be. */
   update: (map: MLMap, opts: { url: string | null; hidden: boolean }) => void;
@@ -257,7 +259,7 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
     if (r.solid.index.length) {
       // Colours arrive as display (sRGB) values, like the map's; three lights in linear space.
       const c = r.solid.color;
-      for (let i = 0; i < c.length; i++) c[i] = THREE.SRGBToLinear(c[i]!);
+      for (let i = 0; i < c.length; i++) c[i] = srgbToLinear(c[i]!);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(r.solid.position, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(r.solid.normal, 3));
@@ -309,7 +311,12 @@ export function createCityDetail(addLights: (scene: THREE.Scene) => void, evenin
       lastCentre = null;
       return;
     }
-    apply(e.data);
+    try {
+      apply(e.data);
+    } catch (err) {
+      console.warn('Building detail could not be built:', err);
+      return;
+    }
     // Tiles still on their way (or a gap in the data): look again shortly.
     if (e.data.buildings === 0) {
       retryAt = performance.now() + 4000;

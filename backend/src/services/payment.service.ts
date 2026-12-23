@@ -7,6 +7,7 @@
 import { and, desc, eq, gte, like, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import type { PaymentMethod, PaymentStatus } from '../db/schema.js';
+import { env } from '../config/env.js';
 import { AppError, isAppError } from '../lib/errors.js';
 import { getOrderForUser, placeOrder } from './order.service.js';
 
@@ -158,8 +159,8 @@ export async function paymentForOrder(orderId: string) {
 
 /**
  * Cash on Delivery, settled at the door (demo). When the rider arrives the customer sees a demo
- * QR that pays itself; this marks the COD payment as simulated success. Allowed only on the
- * customer's own delivered order whose payment is still due. Repeating it is harmless: an
+ * QR that pays itself; this marks the COD payment as simulated success. Allowed on the
+ * customer's own order once the rider is at the door (or delivered), while payment is due. Repeating it is harmless: an
  * already-settled payment is returned as is. No real money moves.
  */
 export async function payOnDelivery(userId: string, orderId: string) {
@@ -170,7 +171,15 @@ export async function payOnDelivery(userId: string, orderId: string) {
   if (!row) throw new AppError('NOT_FOUND', 'No payment record for this order.');
   if (row.method !== 'cod_demo') throw new AppError('CONFLICT', 'Only Cash on Delivery orders are paid at the door.');
   if (row.status === 'SIMULATED_SUCCESS') return { payment: paymentJson(row), replayed: true };
-  if (order.status !== 'DELIVERED') throw new AppError('CONFLICT', 'Payment at the door opens once the order is delivered.');
+  if (order.status !== 'DELIVERED') {
+    // Also open while the rider is at the door (the hand-over before DELIVERED; domain/handover.ts).
+    const out = order.status === 'OUT_FOR_DELIVERY'
+      ? await db.select({ at: schema.orderEvents.createdAt }).from(schema.orderEvents)
+        .where(and(eq(schema.orderEvents.orderId, orderId), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY'))).orderBy(desc(schema.orderEvents.createdAt)).get()
+      : undefined;
+    const arrived = out !== undefined && Date.now() >= out.at + env.DELIVERY_LEG_SECONDS * 1000;
+    if (!arrived) throw new AppError('CONFLICT', 'Payment at the door opens once the rider reaches your door.');
+  }
   if (row.status !== 'PAYMENT_DUE') throw new AppError('CONFLICT', 'Nothing is due on this order.');
   const now = Date.now();
   await db.update(schema.payments).set({ status: 'SIMULATED_SUCCESS', updatedAt: now })

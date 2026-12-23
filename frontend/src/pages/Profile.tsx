@@ -8,6 +8,7 @@ import { useAuth } from '../store/auth';
 import type { Diet, Insights, Profile } from '../lib/types';
 import { ALL_ALLERGENS, allergenLabel, CITIES, DIET_LABEL, inr } from '../lib/format';
 import { Button, ErrorNote, Field, Spinner } from '../components/ui';
+import { AvatarPreferenceCard } from '../components/AvatarPreference';
 
 export function ProfilePage() {
   const profile = useProfile();
@@ -122,6 +123,7 @@ export function ProfilePage() {
       </div>
 
       <aside className="space-y-6 md:pt-[5.25rem]">
+        <AvatarPreferenceCard />
         <div className="card space-y-3 p-5">
           <h2 className="text-xl text-ink">Your favourites</h2>
           {insights.isLoading ? <Spinner /> : insights.data?.order_count ? (

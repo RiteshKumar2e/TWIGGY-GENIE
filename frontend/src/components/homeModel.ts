@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ReceiverKind } from '../lib/receiver';
 
 /**
@@ -31,6 +32,9 @@ const GATE_Z0 = -1.7;
 const GATE_Z1 = 0.5;
 
 /** Height of the walkable ground at x: the porch is reached by three steps between x = −6.0 and −5.1. */
+/** The house stands this far back (−x) from the rider's line, so the scooter parks at the kerb outside the gate. */
+const SETBACK = -1.1;
+
 const groundY = (x: number) => PLINTH * Math.min(1, Math.max(0, (-5.1 - x) / 0.9));
 
 /* ------------------------------------------------------------------------------------------ */
@@ -273,11 +277,15 @@ export interface PersonModel {
   dispose: () => void;
 }
 
+/** The customer's figure, or the delivery partner on foot (same uniform as the seated rider in riderModel.ts). */
+export type PersonKind = ReceiverKind | 'partner';
+
 const SKIN = ['#8d5a3b', '#a2673f', '#b97c55', '#9a6142'];
 const PALETTE = {
   man: { top: ['#5b7fa6', '#e4e0d6', '#7a8f6a', '#a8473a', '#3f5c7a'], bottom: ['#2c3442', '#4a4238', '#22262a'] },
   woman: { top: ['#b8345a', '#2f7f6f', '#cf8426', '#5a4fa3', '#1f6aa5'], bottom: ['#efe9dd', '#e6d5bd', '#d9cfc2'] },
   neutral: { top: ['#6b7f6e', '#7d6a8a', '#8a6d52'], bottom: ['#2e3a4a', '#3b3b3b'] },
+  partner: { top: ['#3D4B41'], bottom: ['#2b3a52'] },
 };
 
 function hash(s: string) {
@@ -293,7 +301,7 @@ function body(profile: Array<[number, number]>, depth: number): THREE.LatheGeome
   return g;
 }
 
-export function buildPerson(kind: ReceiverKind, seed: string): PersonModel {
+export function buildPerson(kind: PersonKind, seed: string): PersonModel {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(x: T) => (disposables.push(x), x);
   const h = hash(seed || kind);
@@ -342,7 +350,13 @@ export function buildPerson(kind: ReceiverKind, seed: string): PersonModel {
   } else {
     // Shirt / t-shirt.
     mesh(body([[0.001, -0.02], [0.152, -0.02], [0.158, 0.08], [0.148, 0.2], [0.156, 0.32], [0.175, 0.43], [0.168, 0.5], [0.13, 0.55], [0.06, 0.575], [0.001, 0.58]], 0.64), top, torso);
-    if (kind === 'man') {
+    if (kind === 'partner') {
+      // Delivery jacket: reflective band across the chest and a brand patch.
+      const band = mesh(new THREE.TorusGeometry(0.163, 0.014, 6, 28), track(new THREE.MeshStandardMaterial({ color: '#e8eee6', roughness: 0.3, metalness: 0.4, emissive: new THREE.Color('#5d6a5f'), emissiveIntensity: 0.25 })), torso, 0, 0.36, 0);
+      band.rotation.x = Math.PI / 2;
+      band.scale.set(1.02, 0.66, 1);
+      mesh(new THREE.BoxGeometry(0.07, 0.05, 0.005), track(new THREE.MeshStandardMaterial({ color: '#d9c27a', roughness: 0.5 })), torso, 0.07, 0.45, 0.106);
+    } else if (kind === 'man') {
       // Collar and button placket.
       mesh(new THREE.TorusGeometry(0.06, 0.013, 6, 18), top, torso, 0, 0.565, 0.005).rotation.x = Math.PI / 2;
       mesh(new THREE.BoxGeometry(0.02, 0.5, 0.005), white, torso, 0, 0.3, 0.103);
@@ -375,6 +389,13 @@ export function buildPerson(kind: ReceiverKind, seed: string): PersonModel {
     // Centre parting and a long plait down the back.
     for (let i = 0; i < 9; i++) mesh(new THREE.SphereGeometry(0.03 - i * 0.0017, 10, 8), hair, head, 0, -0.08 - i * 0.045, -0.1 - Math.min(i, 2) * 0.012);
     mesh(new THREE.SphereGeometry(0.012, 8, 6), track(new THREE.MeshStandardMaterial({ color: '#c33b3b', roughness: 0.5 })), head, 0, -0.48, -0.12);
+  } else if (kind === 'partner') {
+    // Brand cap with a peak (the helmet stays on the scooter).
+    const capMat = track(new THREE.MeshStandardMaterial({ color: '#3D4B41', roughness: 0.7 }));
+    mesh(new THREE.SphereGeometry(0.112, 22, 10, 0, Math.PI * 2, 0, Math.PI / 2), capMat, head, 0, 0.02, -0.005).scale.set(0.92, 0.9, 1.02);
+    const peak = mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.01, 20, 1, false, 0, Math.PI), capMat, head, 0, 0.03, 0.06);
+    peak.rotation.y = -Math.PI / 2;
+    peak.scale.set(0.75, 1, 1); // local x points forward after the turn
   } else if (kind === 'man') {
     mesh(new THREE.SphereGeometry(0.104, 20, 10, 0, Math.PI * 2, 0, 0.5), hair, head, 0, 0.03, 0).scale.set(0.9, 1.25, 1.0); // a little volume on top
   }
@@ -436,14 +457,22 @@ export function buildPerson(kind: ReceiverKind, seed: string): PersonModel {
 /* House                                                                                       */
 /* ------------------------------------------------------------------------------------------ */
 
+export interface HandoverPose {
+  /** The rider sits on the scooter (false while the delivery partner is on foot). */
+  riderSeated: boolean;
+  /** Metres the scooter has moved on along the road as it leaves; Infinity once it has gone. */
+  departed: number;
+}
+
 export interface HomeModel {
   root: THREE.Group;
-  /** Pose everything for `elapsed` seconds after the rider stopped at the gate; null = not arrived yet. */
-  update: (elapsed: number | null, flip: boolean) => void;
+  /**
+   * Pose the doorstep scene `clock` seconds into the hand-over schedule (lib/handover.ts, on the
+   * server's clock); null = the rider is not at the door. Returns what the rider layer must show.
+   */
+  update: (clock: number | null, flip: boolean) => HandoverPose;
   setName: (name: string) => void;
   setReceiver: (kind: ReceiverKind, seed: string) => void;
-  /** Seconds after arrival when the person reaches the gate (the payment pop-up waits for this). */
-  readonly reachGateAt: number;
   dispose: () => void;
 }
 
@@ -489,14 +518,19 @@ export function buildHome(): HomeModel {
     return std({ map: t, roughness: 0.9 });
   })();
 
+  // `root` is the rider's frame (origin on the road where the scooter stops); the plot, house and
+  // yard sit in `lot`, set back from it. The people and the bag move in `root`.
   const root = new THREE.Group();
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], parent: THREE.Object3D = root) => {
+  const lot = new THREE.Group();
+  lot.position.x = SETBACK;
+  root.add(lot);
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], parent: THREE.Object3D = lot) => {
     const m = new THREE.Mesh(track(geo), mat);
     parent.add(m);
     return m;
   };
   /** Axis-aligned box from min/max corners. */
-  const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, mat: THREE.Material, parent: THREE.Object3D = root) => {
+  const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, mat: THREE.Material, parent: THREE.Object3D = lot) => {
     const m = add(new THREE.BoxGeometry(Math.abs(x1 - x0), y1 - y0, Math.abs(z1 - z0)), mat, parent);
     m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     return m;
@@ -539,7 +573,7 @@ export function buildHome(): HomeModel {
   // The door leaf swings out onto the porch around its hinge.
   const doorPivot = new THREE.Group();
   doorPivot.position.set(FRONT + 0.03, PLINTH, DOOR_Z - DOOR_W / 2);
-  root.add(doorPivot);
+  lot.add(doorPivot);
   const leaf = add(new THREE.BoxGeometry(0.05, DOOR_H, DOOR_W - 0.02), [door, door, door, door, door, door], doorPivot);
   leaf.position.set(0, DOOR_H / 2, DOOR_W / 2);
   const handle = add(new THREE.CylinderGeometry(0.012, 0.012, 0.18, 8), brass, doorPivot);
@@ -573,7 +607,7 @@ export function buildHome(): HomeModel {
   box(-10.79, -10.76, PT, PT + 2.0, -3.4, -2.6, std({ color: '#3f5a4d', roughness: 0.6 }));
   const tankGroup = new THREE.Group();
   tankGroup.position.set(-12.4, PT + 2.5, -2.9);
-  root.add(tankGroup);
+  lot.add(tankGroup);
   add(new THREE.CylinderGeometry(0.55, 0.55, 1.1, 28), tank, tankGroup).position.y = 0.55;
   for (const y of [0.25, 0.55, 0.85]) {
     const rib = add(new THREE.TorusGeometry(0.556, 0.022, 6, 32), tank, tankGroup);
@@ -605,7 +639,7 @@ export function buildHome(): HomeModel {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     g.rotation.y = faceRot;
-    root.add(g);
+    lot.add(g);
     const gl = add(new THREE.PlaneGeometry(w, h), alt ? glass2 : glass, g);
     gl.position.set(0, h / 2, 0.012);
     const t = 0.07;
@@ -662,7 +696,7 @@ export function buildHome(): HomeModel {
     const p = new THREE.Group();
     p.position.set(WALL_X, 0.08, hingeZ);
     p.rotation.y = -dir * open;
-    root.add(p);
+    lot.add(p);
     const z0 = 0;
     const z1 = dir * leafW;
     box(-0.025, 0.025, 0, 0.05, Math.min(z0, z1), Math.max(z0, z1), metal, p);
@@ -681,15 +715,19 @@ export function buildHome(): HomeModel {
   /* Tree on the lawn and pots by the steps. */
   const tree = new THREE.Group();
   tree.position.set(-3.9, 0, 3.3);
-  root.add(tree);
+  lot.add(tree);
   add(new THREE.CylinderGeometry(0.09, 0.16, 2.6, 10), bark, tree).position.y = 1.3;
   const tr = rng(77);
   for (let i = 0; i < 9; i++) {
-    const geo = new THREE.IcosahedronGeometry(0.75 + tr() * 0.45, 2);
-    // Lumpy foliage: push each vertex in or out a little.
+    // Weld the faces first so the canopy shades smoothly, then make it lumpy.
+    const ico = new THREE.IcosahedronGeometry(0.75 + tr() * 0.45, 3);
+    ico.deleteAttribute('normal');
+    ico.deleteAttribute('uv');
+    const geo = mergeVertices(ico);
+    ico.dispose();
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let v = 0; v < pos.count; v++) {
-      const k = 0.85 + tr() * 0.3;
+      const k = 0.88 + tr() * 0.24;
       pos.setXYZ(v, pos.getX(v) * k, pos.getY(v) * k, pos.getZ(v) * k);
     }
     geo.computeVertexNormals();
@@ -709,7 +747,7 @@ export function buildHome(): HomeModel {
   const barMesh = new THREE.InstancedMesh(track(new THREE.BoxGeometry(0.018, 1, 0.018)), metal, barMatrices.length);
   barMatrices.forEach((m, i) => barMesh.setMatrixAt(i, m));
   barMesh.instanceMatrix.needsUpdate = true;
-  root.add(barMesh);
+  lot.add(barMesh);
 
   /* Delivery bag. Origin at its base. */
   const bag = new THREE.Group();
@@ -724,55 +762,109 @@ export function buildHome(): HomeModel {
   bag.visible = false;
   root.add(bag);
 
-  /* The person and the hand-over. */
-  let person: PersonModel | null = null;
+  /*
+   * The hand-over, timed to the server's phase schedule (lib/handover.ts, 36 s):
+   *   parking 0–3          scooter stops; the partner gets off and takes the bag out of the box
+   *   walking_to_door 3–10 partner walks through the gate to the steps and waits
+   *   door_opening 10–12   the door opens
+   *   customer_coming_out 12–17   the customer comes out of the house onto the porch
+   *   handing_over 17–22   the partner holds the bag out; it passes into the customer's hands
+   *   customer_going_in 22–27     the customer goes back inside; the partner walks back
+   *   door_closing 27–29   the door closes
+   *   rider_leaving 29–36  the partner gets back on and the scooter rides away
+   */
+  const K = {
+    dismount: 1.8,
+    pick0: 2.0,
+    pick1: 2.8,
+    walk0: 3.1,
+    walk1: 9.3,
+    door0: 10.2,
+    door1: 11.7,
+    out0: 12.3,
+    out1: 14.9,
+    offer0: 17.0,
+    offer1: 17.8,
+    reach0: 17.3,
+    reach1: 18.1,
+    pass0: 18.3,
+    pass1: 19.3,
+    in0: 22.4,
+    in1: 25.0,
+    back0: 22.6,
+    back1: 28.6,
+    shut0: 27.1,
+    shut1: 28.8,
+    mount: 29.0,
+    leave0: 30.0,
+    end: 36,
+  };
+
+  let customer: PersonModel | null = null;
   const setReceiver = (kind: ReceiverKind, seed: string) => {
-    if (person) {
-      root.remove(person.root);
-      person.dispose();
+    if (customer) {
+      root.remove(customer.root);
+      customer.dispose();
     }
-    person = buildPerson(kind, seed);
-    person.root.visible = false;
-    root.add(person.root);
+    customer = buildPerson(kind, seed);
+    customer.root.visible = false;
+    root.add(customer.root);
   };
   setReceiver('neutral', '');
+  const partner = buildPerson('partner', 'rider');
+  partner.root.visible = false;
+  root.add(partner.root);
 
-  // Walk path: hallway → steps → yard → gate → beside the rider's delivery box.
-  const WALK = 1.25; // m/s, an unhurried walk
-  const pathFor = (flip: boolean) =>
-    new THREE.CatmullRomCurve3(
+  // Positions in `root` (the rider's frame). X() moves a plot coordinate out of `lot`.
+  const X = (lotX: number) => lotX + SETBACK;
+  const groundAt = (x: number) => groundY(x - SETBACK);
+  const GATE_MID = (GATE_Z0 + GATE_Z1) / 2;
+  // The partner waits at the foot of the steps, to the side the door does not swing to.
+  const PARTNER_DOOR = new THREE.Vector3(X(-5.0), 0, DOOR_Z + 0.2);
+  // The customer comes from the hallway onto the top step.
+  const CUSTOMER_IN = new THREE.Vector3(X(FRONT - 1.4), 0, DOOR_Z);
+  const CUSTOMER_OUT = new THREE.Vector3(X(-5.72), 0, DOOR_Z + 0.12);
+  const customerPath = new THREE.LineCurve3(CUSTOMER_IN, CUSTOMER_OUT);
+  const customerLen = customerPath.getLength();
+
+  // Scooter forward along z in this frame: −Z normally, +Z when the scene is turned for a pin on the right.
+  const fwdZ = (flip: boolean) => (flip ? 1 : -1);
+  const partnerPathFor = (flip: boolean) => {
+    const back = -fwdZ(flip);
+    return new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(FRONT - 0.45, 0, DOOR_Z),
-        new THREE.Vector3(FRONT + 0.2, 0, DOOR_Z),
-        new THREE.Vector3(-4.6, 0, DOOR_Z + 0.1),
-        new THREE.Vector3(-3.2, 0, -0.9),
-        new THREE.Vector3(WALL_X, 0, (GATE_Z0 + GATE_Z1) / 2),
-        new THREE.Vector3(-1.05, 0, flip ? -0.55 : 0.55),
+        new THREE.Vector3(-0.62, 0, back * 0.66), // beside the delivery box, kerb side
+        new THREE.Vector3(-1.9, 0, (back * 0.66 + GATE_MID) / 2),
+        new THREE.Vector3(X(WALL_X) + 0.5, 0, GATE_MID),
+        new THREE.Vector3(X(WALL_X) - 0.9, 0, GATE_MID - 0.15),
+        new THREE.Vector3(X(-4.35), 0, DOOR_Z + 0.22),
+        PARTNER_DOOR.clone(),
       ],
       false,
       'centripetal',
     );
-  let path = pathFor(false);
-  let pathFlip = false;
-  let pathLen = path.getLength();
-  const walkTime = () => pathLen / WALK;
-
-  // Timeline (seconds after the rider stops).
-  const T = () => {
-    const out0 = 0.6;
-    const atGate = out0 + walkTime();
-    return { open: 0, out0, atGate, bag0: atGate + 0.55, bag1: atGate + 1.45, back0: atGate + 3.9, home: atGate + 3.9 + walkTime() };
   };
+  let partnerPath = partnerPathFor(false);
+  let pathFlip = false;
+  let partnerLen = partnerPath.getLength();
+
   const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
   const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+  const span = (c: number, a: number, b: number) => clamp01((c - a) / (b - a));
+  /** Walking progress with a gentle start and stop (half linear, half eased, so the pace stays even). */
+  const stroll = (c: number, a: number, b: number) => {
+    const x = span(c, a, b);
+    return 0.5 * x + 0.5 * ease(x);
+  };
+  /** 0..1 how much the legs are stepping: ramps in and out over the first and last 0.4 s of a walk. */
+  const stepping = (c: number, a: number, b: number) => (c <= a || c >= b ? 0 : Math.min(1, (c - a) / 0.4, (b - c) / 0.4));
   const angleTo = (a: number, b: number, t: number) => a + ((((b - a) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * t;
-
-  const tmpA = new THREE.Vector3();
-  const tmpB = new THREE.Vector3();
+  const yawTowards = (from: THREE.Vector3, to: THREE.Vector3) => Math.atan2(to.x - from.x, to.z - from.z);
 
   type ArmPose = { sh: number; el: number; in: number };
   const RECEIVE: ArmPose = { sh: -0.95, el: -0.62, in: 0.16 };
   const CARRY: ArmPose = { sh: -0.38, el: -1.18, in: 0.2 };
+  const OFFER: ArmPose = { sh: -1.12, el: -0.32, in: 0.14 };
   const mixPose = (a: ArmPose, b: ArmPose, k: number): ArmPose => ({ sh: a.sh + (b.sh - a.sh) * k, el: a.el + (b.el - a.el) * k, in: a.in + (b.in - a.in) * k });
 
   /** Walk cycle for the legs and body; the arms swing naturally, blended (by `b`) into a held pose. */
@@ -789,7 +881,6 @@ export function buildHome(): HomeModel {
     p.hips.rotation.y = -0.07 * s * walking;
     p.torso.rotation.y = 0.12 * s * walking;
     p.torso.rotation.x = 0.04 * walking;
-    // Arms: natural swing, blended into reaching out or carrying the bag in front.
     const swingL = 0.38 * s * walking;
     if (!target) {
       target = RECEIVE;
@@ -803,84 +894,130 @@ export function buildHome(): HomeModel {
     p.armR.lower.rotation.x = -0.2 - 0.15 * Math.max(0, s) * walking * (1 - b) + (target.el + 0.2) * b;
   }
 
-  /** Midpoint between the hands, in scene space, where the bag is held. */
-  function handsMid(p: PersonModel, out: THREE.Vector3) {
-    p.root.updateMatrixWorld(true);
+  const tmpA = new THREE.Vector3();
+  const tmpB = new THREE.Vector3();
+  /** Where a person holds the bag (between the hands, bag hanging below), in `root` coordinates. */
+  function heldAt(p: PersonModel, out: THREE.Vector3) {
+    root.updateMatrixWorld(true);
     p.armL.end.getWorldPosition(tmpA);
     p.armR.end.getWorldPosition(tmpB);
-    return out.addVectors(tmpA, tmpB).multiplyScalar(0.5);
+    out.addVectors(tmpA, tmpB).multiplyScalar(0.5);
+    root.worldToLocal(out);
+    out.y -= 0.15;
+    return out;
   }
 
-  const bagStart = new THREE.Vector3();
-  const held = new THREE.Vector3();
+  const boxTop = new THREE.Vector3();
+  const fromP = new THREE.Vector3();
+  const toC = new THREE.Vector3();
+  const SEATED: HandoverPose = { riderSeated: true, departed: 0 };
 
-  function update(elapsed: number | null, flip: boolean) {
+  function hideAll() {
+    doorPivot.rotation.y = 0;
+    partner.root.visible = false;
+    if (customer) customer.root.visible = false;
+    bag.visible = false;
+  }
+
+  function update(clock: number | null, flip: boolean): HandoverPose {
     if (flip !== pathFlip) {
-      path = pathFor(flip);
+      partnerPath = partnerPathFor(flip);
       pathFlip = flip;
-      pathLen = path.getLength();
+      partnerLen = partnerPath.getLength();
     }
-    const p = person!;
-    const t = T();
-    // Rider's box top, in this scene's frame (the scene is turned 180° when the house is on the right).
-    bagStart.set(0, 1.42, flip ? -0.76 : 0.76);
-    if (elapsed === null || elapsed >= t.home + 1.2) {
-      doorPivot.rotation.y = 0;
-      p.root.visible = false;
-      bag.visible = false;
-      return;
+    const c = clock;
+    if (c === null || c < 0) {
+      hideAll();
+      return SEATED;
     }
-    // Door: open as the person comes out, close behind them on the way back.
-    const opening = ease(clamp01(elapsed / 0.9));
-    const closing = ease(clamp01((elapsed - (t.home - 0.1)) / 1.0));
-    doorPivot.rotation.y = 1.5 * opening * (1 - closing); // swings outwards (+X) onto the porch
-
-    const outWalk = clamp01((elapsed - t.out0) / walkTime());
-    const backWalk = clamp01((elapsed - t.back0) / walkTime());
-    const goingBack = elapsed >= t.back0;
-    const u = goingBack ? 1 - backWalk : outWalk;
-    const pt = path.getPointAt(u);
-    const tan = path.getTangentAt(Math.min(0.999, Math.max(0.001, u)));
-    p.root.visible = elapsed >= t.out0 - 0.05 && elapsed < t.home;
-    p.root.position.set(pt.x, groundY(pt.x), pt.z);
-
-    const walkingOut = elapsed > t.out0 && elapsed < t.atGate;
-    const walkingBack = elapsed > t.back0 && elapsed < t.home;
-    // Ease in and out of the walk so the first and last steps are not abrupt.
-    const walking = walkingOut ? Math.min(1, (elapsed - t.out0) / 0.35, (t.atGate - elapsed) / 0.35) : walkingBack ? Math.min(1, (elapsed - t.back0) / 0.35, (t.home - elapsed) / 0.35) : 0;
-    const dist = goingBack ? (2 - u) * pathLen : u * pathLen;
-    const phase = (dist / 0.68) * Math.PI;
-
-    // Facing: along the path while walking; towards the rider at the gate.
-    const along = Math.atan2(goingBack ? -tan.x : tan.x, goingBack ? -tan.z : tan.z);
-    const faceRider = Math.atan2(-p.root.position.x, bagStart.z - p.root.position.z);
-    if (elapsed < t.atGate) p.root.rotation.y = along;
-    else if (elapsed < t.back0) p.root.rotation.y = angleTo(along, faceRider, ease(clamp01((elapsed - t.atGate) / 0.45)));
-    else p.root.rotation.y = angleTo(faceRider, along, ease(clamp01((elapsed - t.back0) / 0.35)));
-
-    // Arms swing on the way out, reach for the bag at the gate, then hold it in front on the way back.
-    if (elapsed < t.atGate) poseLimbs(p, phase, walking, null, 0);
-    else if (!goingBack) {
-      const reach = ease(clamp01((elapsed - t.atGate - 0.15) / 0.5));
-      const toCarry = ease(clamp01((elapsed - t.bag1 - 0.6) / 0.5));
-      poseLimbs(p, phase, 0, mixPose(RECEIVE, CARRY, toCarry), reach);
-    } else poseLimbs(p, phase, walking, CARRY, 1);
-    // A small nod of thanks once the bag is in hand.
-    p.head.rotation.x = 0.2 * Math.sin(Math.PI * clamp01((elapsed - t.bag1 - 0.1) / 0.7));
-
-    // The bag: lifted out of the rider's box in an arc into the person's hands, then carried inside.
-    if (elapsed < t.bag0) {
-      bag.visible = false;
-    } else {
-      bag.visible = p.root.visible || elapsed < t.back0;
-      handsMid(p, held).y -= 0.15;
-      const k = ease(clamp01((elapsed - t.bag0) / (t.bag1 - t.bag0)));
-      if (k < 1) {
-        bag.position.lerpVectors(bagStart, held, k);
-        bag.position.y += Math.sin(Math.PI * k) * 0.3;
-      } else bag.position.copy(held);
-      bag.rotation.y = p.root.rotation.y;
+    if (c >= K.end) {
+      hideAll();
+      return { riderSeated: true, departed: Infinity };
     }
+    const cu = customer!;
+    const pa = partner;
+    // Top of the delivery box on the scooter's rack, in this frame.
+    boxTop.set(0, 1.42, -fwdZ(flip) * 0.76);
+
+    // Door: opens for the customer, closes once they are back in.
+    doorPivot.rotation.y = 1.5 * ease(span(c, K.door0, K.door1)) * (1 - ease(span(c, K.shut0, K.shut1)));
+
+    /* Delivery partner: off the scooter, to the door, back. */
+    pa.root.visible = c >= K.dismount && c < K.mount;
+    const goingBack = c >= K.back0;
+    const u = goingBack ? 1 - stroll(c, K.back0, K.back1) : stroll(c, K.walk0, K.walk1);
+    const pt = partnerPath.getPointAt(u);
+    const tan = partnerPath.getTangentAt(Math.min(0.999, Math.max(0.001, u)));
+    pa.root.position.set(pt.x, groundAt(pt.x), pt.z);
+    const walkOut = stepping(c, K.walk0, K.walk1);
+    const walkBack = stepping(c, K.back0, K.back1);
+    const paPhase = ((goingBack ? (2 - u) * partnerLen : u * partnerLen) / 0.68) * Math.PI;
+    const alongOut = Math.atan2(tan.x, tan.z);
+    const alongBack = Math.atan2(-tan.x, -tan.z);
+    const faceBox = yawTowards(pa.root.position, boxTop);
+    const faceDoor = -Math.PI / 2; // towards −x, the house
+    if (c < K.walk0) pa.root.rotation.y = angleTo(faceBox, alongOut, ease(span(c, K.pick1, K.walk0 + 0.3)));
+    else if (c < K.walk1) pa.root.rotation.y = alongOut;
+    else if (c < K.back0) pa.root.rotation.y = angleTo(alongOut, faceDoor, ease(span(c, K.walk1 - 0.2, K.walk1 + 0.5)));
+    else pa.root.rotation.y = angleTo(faceDoor, alongBack, ease(span(c, K.back0, K.back0 + 0.45)));
+    // Arms: reach into the box, carry the bag to the door, hold it out, then walk back empty-handed.
+    if (c < K.walk0) poseLimbs(pa, 0, 0, mixPose(RECEIVE, CARRY, ease(span(c, K.pick0 + 0.3, K.pick1 + 0.1))), ease(span(c, K.dismount, K.pick0 + 0.2)));
+    else if (c < K.offer0) poseLimbs(pa, paPhase, walkOut, CARRY, 1);
+    else if (c < K.back0) {
+      const offer = ease(span(c, K.offer0, K.offer1));
+      const release = ease(span(c, K.pass1 + 0.2, K.pass1 + 0.9));
+      poseLimbs(pa, 0, 0, mixPose(CARRY, OFFER, offer), 1 - release);
+    } else poseLimbs(pa, paPhase, walkBack, null, 0);
+    // A nod of thanks after the hand-over.
+    pa.head.rotation.x = 0.18 * Math.sin(Math.PI * span(c, K.pass1 + 0.6, K.pass1 + 1.3));
+
+    /* Customer: out of the door, takes the bag, back inside. */
+    cu.root.visible = c >= K.out0 - 0.05 && c < K.in1;
+    const goingIn = c >= K.in0;
+    const v = goingIn ? 1 - stroll(c, K.in0, K.in1) : stroll(c, K.out0, K.out1);
+    const cp = customerPath.getPointAt(v);
+    cu.root.position.set(cp.x, groundAt(cp.x), cp.z);
+    const cuPhase = ((goingIn ? (2 - v) * customerLen : v * customerLen) / 0.62) * Math.PI;
+    const facePartner = yawTowards(cu.root.position, PARTNER_DOOR);
+    const outYaw = yawTowards(CUSTOMER_IN, CUSTOMER_OUT);
+    const inYaw = outYaw + Math.PI;
+    if (c < K.out1 - 0.3) cu.root.rotation.y = outYaw;
+    else if (c < K.in0) cu.root.rotation.y = angleTo(outYaw, facePartner, ease(span(c, K.out1 - 0.3, K.out1 + 0.4)));
+    else cu.root.rotation.y = angleTo(facePartner, inYaw, ease(span(c, K.in0, K.in0 + 0.5)));
+    if (c < K.reach0) poseLimbs(cu, cuPhase, stepping(c, K.out0, K.out1), null, 0);
+    else if (c < K.in0) {
+      const reach = ease(span(c, K.reach0, K.reach1));
+      const toCarry = ease(span(c, K.pass1 + 0.2, K.pass1 + 0.9));
+      poseLimbs(cu, 0, 0, mixPose(RECEIVE, CARRY, toCarry), reach);
+    } else poseLimbs(cu, cuPhase, stepping(c, K.in0, K.in1), CARRY, 1);
+    cu.head.rotation.x = 0.2 * Math.sin(Math.PI * span(c, K.pass1 + 0.3, K.pass1 + 1.0));
+
+    /* The bag: out of the box into the partner's hands, carried to the door, passed over, taken in. */
+    if (c < K.pick0) bag.visible = false;
+    else {
+      bag.visible = c < K.pass1 ? pa.root.visible : cu.root.visible;
+      if (c < K.pass0) {
+        heldAt(pa, fromP);
+        const k = ease(span(c, K.pick0, K.pick1));
+        if (k < 1) {
+          bag.position.lerpVectors(boxTop, fromP, k);
+          bag.position.y += Math.sin(Math.PI * k) * 0.25;
+        } else bag.position.copy(fromP);
+        bag.rotation.y = pa.root.rotation.y;
+      } else if (c < K.pass1) {
+        heldAt(pa, fromP);
+        heldAt(cu, toC);
+        bag.position.lerpVectors(fromP, toC, ease(span(c, K.pass0, K.pass1)));
+        bag.rotation.y = angleTo(pa.root.rotation.y, cu.root.rotation.y, ease(span(c, K.pass0, K.pass1)));
+      } else {
+        bag.position.copy(heldAt(cu, toC));
+        bag.rotation.y = cu.root.rotation.y;
+      }
+    }
+
+    // The scooter pulls away: steady acceleration, about 30 m by the end of the schedule.
+    const t = Math.max(0, c - K.leave0);
+    return { riderSeated: !pa.root.visible, departed: (30 / ((K.end - K.leave0) ** 2)) * t * t };
   }
 
   return {
@@ -892,11 +1029,9 @@ export function buildHome(): HomeModel {
       plateTex.needsUpdate = true;
     },
     setReceiver,
-    get reachGateAt() {
-      return T().atGate;
-    },
     dispose: () => {
-      person?.dispose();
+      customer?.dispose();
+      partner.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };

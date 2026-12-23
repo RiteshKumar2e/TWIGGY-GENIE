@@ -440,8 +440,11 @@ export async function advanceDueOrders(
   // OUT_FOR_DELIVERY → DELIVERED waits for the simulated rider to finish the road route
   // (tracking.service computes the rider from the same dispatch time and leg length).
   legMs = stepMs === env.SIMULATOR_STEP_SECONDS * 1000 ? env.DELIVERY_LEG_SECONDS * 1000 : stepMs,
+  // ...and then for the doorstep hand-over (domain/handover.ts): DELIVERED only once it is complete.
+  handoverMs = legMs === env.DELIVERY_LEG_SECONDS * 1000 ? env.HANDOVER_SECONDS * 1000 : 0,
 ): Promise<number> {
   const nowMs = Date.now();
+  const outMs = legMs + handoverMs;
   const due = await db
     .select({ id: schema.orders.id, status: schema.orders.status })
     .from(schema.orders)
@@ -449,7 +452,7 @@ export async function advanceDueOrders(
       and(
         notInArray(schema.orders.status, [...TERMINAL]),
         // Outer brackets matter: and() does not wrap raw SQL, and OR binds looser than AND.
-        sql`((${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - legMs}))`,
+        sql`((${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - outMs}))`,
         onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined,
       ),
     )

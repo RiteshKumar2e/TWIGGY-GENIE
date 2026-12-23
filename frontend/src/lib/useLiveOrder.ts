@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, streamSse } from './api';
 import { qk } from './queries';
-import type { Order, OrderEvent, Tracking } from './types';
+import type { HandoverPhase, Order, OrderEvent, Tracking } from './types';
 
 export const trackingKey = (id: string) => ['tracking', id] as const;
 
@@ -35,7 +35,7 @@ export function useLiveOrder(id: string, opts: { tracking?: boolean } = {}) {
             setLastEventAt(Date.now());
             if (event === 'snapshot') qc.setQueryData(qk.order(id), data as Order);
             if (event === 'tracking') {
-              const t = data as { type: string; tracking?: Tracking; latitude?: number; longitude?: number; bearing?: number; progress?: number; remaining_distance_km?: number | null; eta_minutes?: number | null; timestamp?: string };
+              const t = data as { type: string; tracking?: Tracking; latitude?: number; longitude?: number; bearing?: number; progress?: number; remaining_distance_km?: number | null; eta_minutes?: number | null; timestamp?: string; phase?: HandoverPhase };
               if (t.type === 'SNAPSHOT' && t.tracking) qc.setQueryData(trackingKey(id), t.tracking);
               else if (t.type === 'RIDER_LOCATION_UPDATED') {
                 qc.setQueryData<Tracking>(trackingKey(id), (cur) => {
@@ -43,17 +43,21 @@ export function useLiveOrder(id: string, opts: { tracking?: boolean } = {}) {
                   if (!cur || (cur.rider && (t.progress ?? 0) < cur.rider.progress)) return cur;
                   return {
                     ...cur,
-                    state: (t.progress ?? 0) >= 1 ? 'arriving' : 'in_transit',
+                    // The server announces the door itself (RIDER_AT_DOOR); here only the last 150 m.
+                    state: t.remaining_distance_km != null && t.remaining_distance_km <= 0.15 ? 'arriving' : 'in_transit',
                     rider: { lat: t.latitude!, lng: t.longitude!, bearing: t.bearing ?? 0, progress: t.progress ?? 0 },
                     remaining_distance_km: t.remaining_distance_km ?? null,
                     eta_minutes: t.eta_minutes ?? null,
                     computed_at: t.timestamp ?? cur.computed_at,
                   };
                 });
+              } else if (t.type === 'HANDOVER_UPDATED') {
+                qc.setQueryData<Tracking>(trackingKey(id), (cur) => (cur?.handover ? { ...cur, handover: { ...cur.handover, phase: t.phase ?? cur.handover.phase }, computed_at: t.timestamp ?? cur.computed_at } : cur));
+                if (!qc.getQueryData<Tracking>(trackingKey(id))?.handover) void qc.invalidateQueries({ queryKey: trackingKey(id) });
               } else if (t.type === 'ETA_UPDATED') {
                 qc.setQueryData<Tracking>(trackingKey(id), (cur) => (cur ? { ...cur, eta_minutes: t.eta_minutes ?? null } : cur));
               } else {
-                // DELIVERY_STARTED / COMPLETED / CANCELLED change the state: take the server's full view.
+                // DELIVERY_STARTED / RIDER_AT_DOOR / COMPLETED / CANCELLED change the state: take the server's full view.
                 void qc.invalidateQueries({ queryKey: trackingKey(id) });
               }
             }

@@ -163,7 +163,7 @@ export function commerceRouter(): Router {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     send('snapshot', initial);
-    // ?tracking=1 adds typed delivery events (DELIVERY_STARTED, RIDER_LOCATION_UPDATED, ETA_UPDATED,
+    // ?tracking=1 adds typed delivery events (DELIVERY_STARTED, RIDER_LOCATION_UPDATED, ETA_UPDATED, RIDER_AT_DOOR, HANDOVER_UPDATED,
     // DELIVERY_COMPLETED, DELIVERY_CANCELLED) to the same authenticated stream: no second channel.
     const withTracking = req.query.tracking === '1';
     let tInputs: TrackingInputs | null = null;

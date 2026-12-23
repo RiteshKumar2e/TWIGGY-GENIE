@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
-import type { Diet } from '../db/schema.js';
+import type { AvatarPreference, Diet } from '../db/schema.js';
 import { AppError } from '../lib/errors.js';
 import { newId, parseJsonArray } from '../lib/ids.js';
 import { hashPassword, verifyPassword, DUMMY_HASH } from '../auth/password.js';
@@ -26,6 +26,7 @@ export interface ProfileView {
   deliveryLat: number | null;
   deliveryLng: number | null;
   selectedAddressId: string | null;
+  avatarPreference: AvatarPreference | null;
   diet: Diet;
   allergens: string[];
   defaultBudget: number | null;
@@ -40,6 +41,7 @@ export interface ProfileInput {
   diet?: Diet;
   allergens?: string[];
   defaultBudget?: number | null;
+  avatarPreference?: AvatarPreference | null;
 }
 
 /** Resolves the caller from a bearer token. Identity never comes from request bodies. */
@@ -171,6 +173,7 @@ export async function getProfile(userId: string): Promise<ProfileView> {
       deliveryLat: schema.userProfiles.deliveryLat,
       deliveryLng: schema.userProfiles.deliveryLng,
       selectedAddressId: schema.userProfiles.selectedAddressId,
+      avatarPreference: schema.userProfiles.avatarPreference,
       diet: schema.userPreferences.diet,
       allergensJson: schema.userPreferences.allergensJson,
       defaultBudget: schema.userPreferences.defaultBudget,
@@ -193,6 +196,7 @@ export async function updateProfile(userId: string, input: ProfileInput): Promis
   if (input.deliveryAddress !== undefined) profilePatch.deliveryAddress = input.deliveryAddress;
   if (input.deliveryLat !== undefined) profilePatch.deliveryLat = input.deliveryLat;
   if (input.deliveryLng !== undefined) profilePatch.deliveryLng = input.deliveryLng;
+  if (input.avatarPreference !== undefined) profilePatch.avatarPreference = input.avatarPreference;
   // Editing the delivery fields by hand detaches them from any saved address.
   if (input.city !== undefined || input.deliveryAddress !== undefined || input.deliveryLat !== undefined || input.deliveryLng !== undefined) {
     profilePatch.selectedAddressId = null;
@@ -202,6 +206,12 @@ export async function updateProfile(userId: string, input: ProfileInput): Promis
   if (input.allergens !== undefined) prefPatch.allergensJson = JSON.stringify(normalizeAllergens(input.allergens));
   if (input.defaultBudget !== undefined) prefPatch.defaultBudget = input.defaultBudget;
 
+  // Only the avatar choice changing affects nothing about an order: leave confirmations alone.
+  const avatarOnly = Object.entries(input).every(([k, v]) => k === 'avatarPreference' || v === undefined);
+  if (avatarOnly) {
+    await db.update(schema.userProfiles).set(profilePatch).where(eq(schema.userProfiles.userId, userId));
+    return getProfile(userId);
+  }
   await db.batch([
     db.update(schema.userProfiles).set(profilePatch).where(eq(schema.userProfiles.userId, userId)),
     db.update(schema.userPreferences).set(prefPatch).where(eq(schema.userPreferences.userId, userId)),

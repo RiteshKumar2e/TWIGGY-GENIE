@@ -1,3 +1,4 @@
+export type AvatarPreference = 'male' | 'female' | 'neutral';
 export type Diet = 'veg' | 'nonveg' | 'jain' | 'eggetarian';
 export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PREPARING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED';
 
@@ -7,6 +8,8 @@ export interface Profile {
   kind: 'standard' | 'eval' | 'demo';
   role?: 'customer' | 'admin' | 'superadmin';
   name: string | null;
+  /** Who comes out of the house on the delivery map; chosen by the customer, never guessed. */
+  avatar_preference?: AvatarPreference | null;
   city: string | null;
   delivery_address: string | null;
   delivery_lat: number | null;
@@ -312,7 +315,18 @@ export interface GenieSuggestions {
   suggestions: string[];
 }
 
-export type TrackingState = 'awaiting_dispatch' | 'in_transit' | 'arriving' | 'delivered' | 'cancelled' | 'unavailable';
+/** in_transit → arriving (last 150 m) → at_door (doorstep hand-over) → delivered. */
+export type TrackingState = 'awaiting_dispatch' | 'in_transit' | 'arriving' | 'at_door' | 'delivered' | 'cancelled' | 'unavailable';
+
+export type HandoverPhase = 'parking' | 'walking_to_door' | 'door_opening' | 'customer_coming_out' | 'handing_over' | 'customer_going_in' | 'door_closing' | 'rider_leaving' | 'complete';
+
+/** Doorstep hand-over on the server clock (backend domain/handover.ts). */
+export interface Handover {
+  arrived_at: string;
+  ends_at: string;
+  seconds: number;
+  phase: HandoverPhase;
+}
 
 /** Server-computed delivery tracking. `mode` is always 'simulated': this is not rider GPS. */
 export interface Tracking {
@@ -332,5 +346,6 @@ export interface Tracking {
   leg_seconds: number;
   estimated_arrival_at: string | null;
   delivered_at: string | null;
+  handover?: Handover | null;
   computed_at: string;
 }

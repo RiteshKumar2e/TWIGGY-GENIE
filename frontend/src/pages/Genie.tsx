@@ -431,6 +431,9 @@ function LiveOrderCard({ id }: { id: string }) {
     const msg = { key: 'APPROACHING', at: t.computed_at, text: 'Your rider is almost there. Keep your phone handy.' };
     if (dIdx === -1) updates.push(msg);
   }
+  if (t?.state === 'at_door' && !updates.some((u) => u.key === 'DELIVERED')) {
+    updates.push({ key: 'AT_DOOR', at: t.handover?.arrived_at ?? t.computed_at, text: 'Your rider is at your door with the order.' });
+  }
   // Cancelling is a plain API call, so it works even when the AI service is down.
   const cancel = useMutation({
     mutationFn: () => api<Order>(`/api/orders/${id}/cancel`, { method: 'POST', json: {} }),

@@ -10,6 +10,8 @@ export interface RiderModel {
   lean: THREE.Group;
   wheels: THREE.Group[];
   torso: THREE.Group;
+  /** The seated rider (not the scooter): hidden while the rider is off the scooter at a door. */
+  body: THREE.Group;
   ring: THREE.Mesh;
   brakeLight: THREE.MeshStandardMaterial;
   dispose: () => void;
@@ -162,20 +164,22 @@ export function buildRider(): RiderModel {
   at(mesh(new RoundedBoxGeometry(0.5, 0.46, 0.46, 4, 0.05), boxMat), 0, 1.17, 0.76);
 
   // Rider, seated and leaning slightly forward. The torso group sways a little at speed.
+  const body = new THREE.Group();
+  lean.add(body);
   const torso = new THREE.Group();
   torso.position.set(0, 0.95, 0.3);
-  lean.add(torso);
+  body.add(torso);
   const hipL = v(0.12, 0.95, 0.28);
   const hipR = v(-0.12, 0.95, 0.28);
   const kneeL = v(0.17, 1.02, -0.12);
   const kneeR = v(-0.17, 1.02, -0.12);
   const ankleL = v(0.15, 0.45, -0.22);
   const ankleR = v(-0.15, 0.45, -0.22);
-  limb(hipL, kneeL, 0.085, denim);
-  limb(hipR, kneeR, 0.085, denim);
-  limb(kneeL, ankleL, 0.065, denim);
-  limb(kneeR, ankleR, 0.065, denim);
-  for (const a of [ankleL, ankleR]) at(mesh(new RoundedBoxGeometry(0.11, 0.08, 0.24, 2, 0.03), shoe), a.x, 0.4, a.z - 0.05);
+  limb(hipL, kneeL, 0.085, denim, body);
+  limb(hipR, kneeR, 0.085, denim, body);
+  limb(kneeL, ankleL, 0.065, denim, body);
+  limb(kneeR, ankleR, 0.065, denim, body);
+  for (const a of [ankleL, ankleR]) at(mesh(new RoundedBoxGeometry(0.11, 0.08, 0.24, 2, 0.03), shoe, body), a.x, 0.4, a.z - 0.05);
   // Torso, in torso-local space (origin at the hips).
   const chest = at(mesh(new THREE.CapsuleGeometry(0.18, 0.34, 8, 18), jacket, torso), 0, 0.3, -0.06, -0.32, 0, 0);
   chest.scale.set(1.15, 1, 0.82);
@@ -185,9 +189,9 @@ export function buildRider(): RiderModel {
     const shoulder = v(s * 0.21, 1.43, 0.14);
     const elbow = v(s * 0.3, 1.24, -0.2);
     const hand = v(s * 0.33, 1.11, -0.58);
-    limb(shoulder, elbow, 0.058, jacket);
-    limb(elbow, hand, 0.05, jacket);
-    at(mesh(new THREE.SphereGeometry(0.05, 14, 10), glove), hand.x, hand.y, hand.z);
+    limb(shoulder, elbow, 0.058, jacket, body);
+    limb(elbow, hand, 0.05, jacket, body);
+    at(mesh(new THREE.SphereGeometry(0.05, 14, 10), glove, body), hand.x, hand.y, hand.z);
   }
   // Head and helmet.
   at(mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 12), jacket, torso), 0, 0.6, -0.17, -0.3, 0, 0);
@@ -203,6 +207,7 @@ export function buildRider(): RiderModel {
     lean,
     wheels: [front, rear],
     torso,
+    body,
     ring,
     brakeLight,
     dispose: () => disposables.forEach((d) => d.dispose()),

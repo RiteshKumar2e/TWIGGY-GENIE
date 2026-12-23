@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Bike, ChefHat, CircleCheck, CircleX, Clock, MapPinOff, Navigation, Radio, Route as RouteIcon, WifiOff } from 'lucide-react';
+import { ArrowLeft, Bike, ChefHat, CircleCheck, CircleX, Clock, DoorOpen, MapPinOff, Navigation, Radio, Route as RouteIcon, WifiOff } from 'lucide-react';
+import { HANDOVER_LABEL } from '../lib/handover';
 import { errorMessage } from '../lib/api';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Tracking } from '../lib/types';
@@ -19,6 +20,7 @@ const STAGE: Record<Tracking['state'], { label: string; icon: typeof Bike }> = {
   awaiting_dispatch: { label: 'Being prepared', icon: ChefHat },
   in_transit: { label: 'On the way', icon: Bike },
   arriving: { label: 'Arriving now', icon: Navigation },
+  at_door: { label: 'At your door', icon: DoorOpen },
   delivered: { label: 'Delivered', icon: CircleCheck },
   cancelled: { label: 'Cancelled', icon: CircleX },
   unavailable: { label: 'Map unavailable', icon: MapPinOff },
@@ -55,7 +57,7 @@ export function TrackOrderPage() {
   const t = tracking.data;
   const terminal = o.status === 'DELIVERED' || o.status === 'CANCELLED';
   const stale = !terminal && lastEventAt !== null && now - lastEventAt > STALE_MS;
-  const stage = t ? STAGE[t.state] : null;
+  const stage = t ? (t.state === 'at_door' && t.handover ? { ...STAGE.at_door, label: HANDOVER_LABEL[t.handover.phase] } : STAGE[t.state]) : null;
   const showMap = Boolean(t && (t.route || (t.restaurant && t.destination)));
 
   return (
@@ -85,6 +87,8 @@ export function TrackOrderPage() {
                   ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
                   : t.state === 'in_transit' || t.state === 'arriving'
                     ? 'Rider on the way · simulated, not GPS'
+                    : t.state === 'at_door'
+                      ? `${HANDOVER_LABEL[t.handover?.phase ?? 'parking']} · simulated, not GPS`
                     : t.state === 'delivered'
                       ? 'Delivered · this is the route your order took (simulated)'
                       : 'Simulated rider · not live GPS'}
@@ -137,7 +141,7 @@ export function TrackOrderPage() {
           </div>
           <div className="card p-4">
             <OrderTimeline status={o.status} events={o.events} payment={o.payment} />
-            <PayAtDoor order={o} />
+            <PayAtDoor order={o} tracking={t} />
           </div>
         </aside>
       </div>

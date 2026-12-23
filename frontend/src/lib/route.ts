@@ -56,7 +56,7 @@ export function liveProgress(
   offsetMs: number,
   now = Date.now(),
 ): number | null {
-  if (t.state === 'delivered') return 1;
+  if (t.state === 'delivered' || t.state === 'at_door') return 1;
   if (t.state === 'awaiting_dispatch') return 0;
   if (t.state !== 'in_transit' && t.state !== 'arriving') return null;
   const server = t.rider?.progress ?? 0;

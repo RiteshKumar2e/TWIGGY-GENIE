@@ -78,7 +78,7 @@ Ordering food safely when you follow strict dietary rules or manage food allergi
 - **Single-restaurant cart** — Add, adjust exact quantities, remove items, clear cart, or explicitly replace when switching restaurants.
 - **Order preview & checkout** — Transparent subtotal, delivery fee (₹25 default), platform fee (₹5 default), ETA, and confirmation-gated placement.
 - **Live order tracking & history** — Real-time Server-Sent Events (`GET /api/orders/:id/stream`) progressing from `PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED` (or `CANCELLED` in `PLACED`/`ACCEPTED`), driven by a database-backed order simulator.
-- **Map tracking (`/orders/:id/track`)** — MapLibre map with the restaurant, your saved delivery pin, the OSRM road route and a rider marker. The rider is **simulated, not GPS**: its position is computed on the server from the `OUT_FOR_DELIVERY` time and the route, so it is deterministic and survives restarts. `GET /api/orders/:id/tracking` returns the view; `GET /api/orders/:id/stream?tracking=1` adds `DELIVERY_STARTED`, `RIDER_LOCATION_UPDATED`, `ETA_UPDATED`, `DELIVERY_COMPLETED` and `DELIVERY_CANCELLED` events. Only the order's owner can read either. The map also shows in the dashboard's Active order card and is linked from the Genie order card. Save a pin with *Use my current location* on the Profile page.
+- **Map tracking (`/orders/:id/track`)** — MapLibre map with the restaurant, your saved delivery pin, the OSRM road route and a rider marker. The rider is **simulated, not GPS**: its position is computed on the server from the `OUT_FOR_DELIVERY` time and the route, so it is deterministic and survives restarts. `GET /api/orders/:id/tracking` returns the view; `GET /api/orders/:id/stream?tracking=1` adds `DELIVERY_STARTED`, `RIDER_LOCATION_UPDATED`, `ETA_UPDATED`, `RIDER_AT_DOOR`, `HANDOVER_UPDATED`, `DELIVERY_COMPLETED` and `DELIVERY_CANCELLED` events. Only the order's owner can read either. The map also shows in the dashboard's Active order card and is linked from the Genie order card. Save a pin with *Use my current location* on the Profile page. When the rider arrives, a 3D doorstep hand-over plays on the map and the order becomes `DELIVERED` only after it (see [3D doorstep hand-over](#3d-doorstep-hand-over)).
 - **Customer profile & insights** — Manage delivery city, address, dietary preferences, allergies, default budget, and view ordering preference insights.
 
 ### Genie (Conversational Ordering)
@@ -487,6 +487,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
 | `DELIVERY_LEG_SECONDS` | How long the simulated rider takes from pickup to doorstep (default `180`). | No |
+| `HANDOVER_SECONDS` | Length of the doorstep hand-over after the rider arrives, before the order becomes `DELIVERED` (default `36`, `0` delivers on arrival). | No |
 | `ROUTING_BASE_URL` / `ROUTING_TIMEOUT_MS` | OSRM server for road routes (default public `router.project-osrm.org`, `6000` ms). | No |
 | `TRACKING_MAX_ROUTE_KM` | Destinations farther than this from the restaurant get no map (default `40`). | No |
 | `RATE_LIMIT_*_PER_MIN` | Per-IP rate limits for API, auth, eval token, MCP, and Genie routes. | No |
@@ -499,7 +500,8 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `VITE_API_URL` | Backend base URL without trailing slash (default `http://localhost:8787`). | **Yes** |
 | `VITE_SITE_URL` | Deployed frontend origin for `sitemap.xml`, `robots.txt`, and OG tags. | Production |
 | `VITE_CONTACT_EMAIL` | Optional contact address displayed on Privacy and Terms pages. | No |
-| `VITE_MAP_STYLE_URL` | MapLibre style for the tracking map (default OpenFreeMap Positron, no key). | No |
+| `VITE_MAP_STYLE_URL` | MapLibre style for the tracking map (default OpenFreeMap Liberty, no key). | No |
+| `VITE_SATELLITE_TILES` | Raster tile URL template for the map's satellite view (default Esri World Imagery, no key). Use imagery you are licensed to show. | No |
 
 ---
 
@@ -587,7 +589,36 @@ Opening hours do not limit ordering by default (`ENFORCE_OPEN_HOURS=false`): eve
 
 ### Checkout and demo payments
 
-All three payment methods are demos: **UPI (demo)** shows a QR that completes itself after 5 seconds, **Card (demo)** asks for no card details, and **Cash on Delivery (demo)** stays `PAYMENT_DUE`. The QR holds a plain-text note, not a `upi://` link, so a real UPI app cannot pay it. Orders and their `payments` row are written in one transaction with the confirmation ID, so a failed simulation leaves nothing behind. MCP and Genie orders use the unchanged `place_order` contract and are recorded as Cash on Delivery (demo). Admin → Payments (demo) shows every record; collected revenue is always ₹0.
+All three payment methods are demos: **UPI (demo)** shows a QR that completes itself after 5 seconds, **Card (demo)** asks for no card details, and **Cash on Delivery (demo)** stays `PAYMENT_DUE` until it is paid at the door: `POST /api/orders/:id/pay-on-delivery` is accepted once the rider has reached the door (during the hand-over) or after delivery, and the tracking page opens a self-completing demo QR as the bag changes hands. The QR holds a plain-text note, not a `upi://` link, so a real UPI app cannot pay it. Orders and their `payments` row are written in one transaction with the confirmation ID, so a failed simulation leaves nothing behind. MCP and Genie orders use the unchanged `place_order` contract and are recorded as Cash on Delivery (demo). Admin → Payments (demo) shows every record; collected revenue is always ₹0.
+
+### 3D doorstep hand-over
+
+When the simulated rider reaches the end of the road route, tracking reports `state: "at_door"` with a `handover` object (`arrived_at`, `ends_at`, `phase`), and the map flies down to the customer's door. The hand-over runs on the server's clock, so a refresh or a second device shows the same moment. It lasts `HANDOVER_SECONDS` (36 s), in these phases (`backend/src/domain/handover.ts`, mirrored in `frontend/src/lib/handover.ts`):
+
+| Seconds | Phase | On the map |
+|---|---|---|
+| 0–3 | `parking` | Scooter stops at the kerb; the delivery partner gets off and takes the bag from the box |
+| 3–10 | `walking_to_door` | Partner walks through the gate to the front steps and waits |
+| 10–12 | `door_opening` | The front door opens |
+| 12–17 | `customer_coming_out` | One customer comes out of the house onto the porch |
+| 17–22 | `handing_over` | The bag passes from the partner's hands to the customer's |
+| 22–27 | `customer_going_in` | The customer goes back inside with it; the partner walks back |
+| 27–29 | `door_closing` | The door closes |
+| 29–36 | `rider_leaving` | The partner gets back on and rides away |
+
+The simulator writes `DELIVERED` only once the hand-over has ended, and the stream sends `RIDER_AT_DOOR` and `HANDOVER_UPDATED` on the way.
+
+**Who comes out** is the customer's own choice: *Profile → At your door* (or the *At the door* menu on the map) saves `avatar_preference` (`male`, `female` or `neutral`; `PATCH /api/me`). With no choice the figure is neutral. The profile may *suggest* a figure from a common first name, but nothing is saved until the customer confirms it; gender is never inferred from a name.
+
+**What is real and what is simulated.** The map's *What's real?* panel says the same:
+
+| Real | Simulated |
+|---|---|
+| Satellite imagery (Esri World Imagery), streets and mapped buildings (OpenStreetMap via OpenFreeMap), the OSRM road route, the customer's saved pin | The rider's position and timing, the delivery partner and customer, the customer's house model, houses along the route where OpenStreetMap has no buildings, street details (centre-line markings, footpaths, streetlights, trees, parked cars, people on foot) |
+
+All 3D models are built in code (three.js, `homeModel.ts`, `streetModel.ts`, `riderModel.ts`). No third-party models or textures are downloaded, and no API keys are needed. The street details are instanced meshes drawn only from the zoom where they can be made out, with fewer people and trees on phones. The scene is true to scale in the door close-up. Lighting and sky switch to an evening look between 18:00 and 06:00 on the device's clock. Without WebGL the page keeps the live status, ETA and timeline.
+
+**Limitations.** Imagery is available to zoom 19, so the close-up at zoom 22 is upscaled and soft. The customer's house is a generic two-storey model placed at the end of the route, not the real building. The real one is faded in the close-up so they do not overlap. Streets are dressed by rule, not from survey data. People on foot do not avoid each other.
 
 ---
 

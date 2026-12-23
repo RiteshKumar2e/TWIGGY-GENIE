@@ -28,6 +28,7 @@ import { OrderTimeline } from './OrderTimeline';
 import { RideProgress } from './RideProgress';
 import { RestaurantCover } from './RestaurantCover';
 import { ValidationChecks } from './ValidationChecks';
+import { HANDOVER_LABEL } from '../lib/handover';
 
 const SectionHead = ({ title, action }: { title: string; action?: React.ReactNode }) => (
   <div className="mb-4 flex items-center justify-between gap-3">
@@ -395,7 +396,9 @@ function LiveOrderBody({ id }: { id: string }) {
                 ? 'Road route preview. The rider appears when the order is picked up.'
                 : t.state === 'in_transit' || t.state === 'arriving'
                   ? `Rider on the way${t.remaining_distance_km != null ? ` · ${t.remaining_distance_km.toFixed(1)} km left` : ''}${t.eta_minutes != null ? ` · ~${t.eta_minutes} min` : ''} · simulated, not GPS`
-                  : 'Delivery route · simulated, not GPS'}
+                  : t.state === 'at_door'
+                    ? `${HANDOVER_LABEL[t.handover?.phase ?? 'parking']} · simulated, not GPS`
+                    : 'Delivery route · simulated, not GPS'}
             </span>
             <Link to={`/orders/${o.order_id}/track`} className="font-medium text-brand hover:underline">Full screen →</Link>
           </div>
@@ -457,7 +460,7 @@ function LiveOrderBody({ id }: { id: string }) {
             {o.status === 'DELIVERED' ? 'View delivery route' : o.status === 'OUT_FOR_DELIVERY' ? 'Track rider on map' : 'Track on map'}
           </Link>
         )}
-        {t?.state === 'in_transit' || t?.state === 'arriving' ? (
+        {t?.state === 'in_transit' || t?.state === 'arriving' || t?.state === 'at_door' ? (
           <p className="mt-1 text-[11px] text-muted">Rider position is simulated, not live GPS.</p>
         ) : null}
         {!final && (

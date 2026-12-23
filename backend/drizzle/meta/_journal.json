@@ -57,6 +57,13 @@
       "when": 1797958331665,
       "tag": "0007_checkout_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797968073622,
+      "tag": "0008_avatar_preference",
+      "breakpoints": true
     }
   ]
 }

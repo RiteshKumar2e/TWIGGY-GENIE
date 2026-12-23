@@ -1,3 +1,4 @@
+import { HANDOVER_LABEL } from '../lib/handover';
 import { useEffect, useRef, useState } from 'react';
 import { Bike, ChefHat, Home } from 'lucide-react';
 import type { Tracking } from '../lib/types';
@@ -73,6 +74,7 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
   const label =
     tracking.state === 'awaiting_dispatch' ? 'Waiting for pickup at the restaurant'
       : tracking.state === 'arriving' ? 'Arriving now'
+        : tracking.state === 'at_door' ? HANDOVER_LABEL[tracking.handover?.phase ?? 'parking']
         : tracking.state === 'delivered' ? 'Delivered'
           : 'On the way to you';
 

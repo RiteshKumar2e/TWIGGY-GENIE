@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { DIETS } from '../db/schema.js';
+import { AVATAR_PREFERENCES, DIETS } from '../db/schema.js';
 import { parse } from '../middleware/validate.js';
 import { requireAuth, currentUser } from '../middleware/auth.js';
 import { authLimiter, evalTokenLimiter } from '../middleware/rateLimit.js';
@@ -41,6 +41,8 @@ const ProfilePatch = z
     diet: z.enum(DIETS).optional(),
     allergens: allergens.optional(),
     budget: z.number().int().positive().max(100000).nullable().optional(),
+    /** Who comes out of the house on the delivery map; null clears the choice (neutral figure). */
+    avatar_preference: z.enum(AVATAR_PREFERENCES).nullable().optional(),
   })
   .strict();
 
@@ -68,6 +70,7 @@ export const profileJson = (p: Awaited<ReturnType<typeof getProfile>>) => ({
   diet: p.diet,
   allergens: p.allergens,
   budget: p.defaultBudget,
+  avatar_preference: p.avatarPreference,
 });
 
 export function authRouter(): Router {
@@ -119,6 +122,7 @@ export function authRouter(): Router {
     const p = await updateProfile(currentUser(req).id, {
       displayName: b.name, city: b.city === undefined ? undefined : normalizeCity(b.city), deliveryAddress: b.delivery_address,
       deliveryLat: b.delivery_lat, deliveryLng: b.delivery_lng, diet: b.diet, allergens: b.allergens, defaultBudget: b.budget,
+      avatarPreference: b.avatar_preference,
     });
     res.json(profileJson(p));
   });

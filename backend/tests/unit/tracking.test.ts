@@ -103,10 +103,44 @@ describe('rider simulation', () => {
 
   it('stops at the destination when the leg is over, even before the status flips', () => {
     const v = computeTracking(inputs(), T0 + LEG + 60_000);
-    expect(v.state).toBe('arriving');
+    expect(v.state).toBe('at_door');
     expect(v.rider).toMatchObject({ lat: 12.98, lng: 77.6, progress: 1 });
     expect(v.remaining_distance_km).toBe(0);
     expect(v.eta_minutes).toBe(0);
+  });
+
+  it('walks through the doorstep hand-over on the server clock after arrival', () => {
+    const H = 36_000;
+    const at = (ms: number) => computeTracking(inputs({ handoverMs: H }), T0 + LEG + ms);
+    expect(at(1_000).handover).toMatchObject({ arrived_at: new Date(T0 + LEG).toISOString(), ends_at: new Date(T0 + LEG + H).toISOString(), seconds: 36, phase: 'parking' });
+    expect(at(5_000).handover!.phase).toBe('walking_to_door');
+    expect(at(11_000).handover!.phase).toBe('door_opening');
+    expect(at(14_000).handover!.phase).toBe('customer_coming_out');
+    expect(at(20_000).handover!.phase).toBe('handing_over');
+    expect(at(24_000).handover!.phase).toBe('customer_going_in');
+    expect(at(28_000).handover!.phase).toBe('door_closing');
+    expect(at(30_000).handover!.phase).toBe('rider_leaving');
+    // Still OUT_FOR_DELIVERY past the end: complete, waiting for the simulator to mark it delivered.
+    expect(at(40_000)).toMatchObject({ state: 'at_door', handover: { phase: 'complete' } });
+    // The same moment always gives the same phase (refresh / reconnect safe).
+    expect(at(20_000)).toEqual(at(20_000));
+    // Before arrival there is no hand-over; the last 150 m is "arriving".
+    expect(computeTracking(inputs({ handoverMs: H }), T0 + 30_000).handover).toBeNull();
+  });
+
+  it('emits RIDER_AT_DOOR once and HANDOVER_UPDATED on each phase change', () => {
+    const H = 36_000;
+    const at = (ms: number) => computeTracking(inputs({ handoverMs: H }), T0 + LEG + ms);
+    const ride = computeTracking(inputs({ handoverMs: H }), T0 + LEG - 5_000);
+    const first = trackingEvents(ride, at(1_000)).map((e) => e.type);
+    expect(first).toEqual(['RIDER_AT_DOOR', 'HANDOVER_UPDATED']);
+    expect(trackingEvents(at(1_000), at(2_000))).toEqual([]);
+    expect(trackingEvents(at(2_000), at(5_000)).map((e) => e.type)).toEqual(['HANDOVER_UPDATED']);
+  });
+
+  it('reports the hand-over window on a delivered order', () => {
+    const d = computeTracking(inputs({ status: 'DELIVERED', deliveredAtMs: T0 + LEG + 36_000, handoverMs: 36_000 }), T0 + 10 * LEG);
+    expect(d.handover).toMatchObject({ arrived_at: new Date(T0 + LEG).toISOString(), ends_at: new Date(T0 + LEG + 36_000).toISOString(), phase: 'complete' });
   });
 
   it('does not move after delivery or cancellation', () => {

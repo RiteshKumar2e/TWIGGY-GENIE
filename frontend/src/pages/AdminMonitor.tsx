@@ -120,7 +120,7 @@ function LiveMap({ deliveries, focus, onSelect }: { deliveries: LiveDelivery[]; 
         entry = { pins };
         markers.current.set(d.order_id, entry);
       }
-      const onRoad = d.state === 'in_transit' || d.state === 'arriving';
+      const onRoad = d.state === 'in_transit' || d.state === 'arriving' || d.state === 'at_door';
       if (onRoad && !entry.rider && d.rider) {
         const el = riderEl();
         el.addEventListener('click', () => onSelect(d.order_id));

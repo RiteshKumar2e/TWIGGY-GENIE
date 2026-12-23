@@ -69,6 +69,9 @@ const EnvSchema = z.object({
   // Delivery tracking (simulated rider). The OUT_FOR_DELIVERY leg lasts this long; the rider's
   // position is a pure function of time along the road route, so it is the same on every instance.
   DELIVERY_LEG_SECONDS: z.coerce.number().int().min(10).max(3600).default(180),
+  // Doorstep hand-over after the ride (the rider walks to the door, the customer comes out and takes
+  // the order; see domain/handover.ts). The order becomes DELIVERED only when it ends. 0 = on arrival.
+  HANDOVER_SECONDS: z.coerce.number().int().min(0).max(600).default(36),
   // OSRM-compatible routing server. The public demo server is fine for light use; set your own for load.
   ROUTING_BASE_URL: z.string().url().default('https://router.project-osrm.org'),
   ROUTING_TIMEOUT_MS: z.coerce.number().int().min(500).max(20000).default(6000),

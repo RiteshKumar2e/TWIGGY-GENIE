@@ -72,6 +72,9 @@ export const adminAuditLogs = sqliteTable(
   ],
 );
 
+export const AVATAR_PREFERENCES = ['male', 'female', 'neutral'] as const;
+export type AvatarPreference = (typeof AVATAR_PREFERENCES)[number];
+
 export const userProfiles = sqliteTable('user_profiles', {
   userId: text('user_id')
     .primaryKey()
@@ -84,6 +87,11 @@ export const userProfiles = sqliteTable('user_profiles', {
   deliveryLng: real('delivery_lng'),
   /** The saved address (user_addresses) currently copied into the delivery fields above, if any. */
   selectedAddressId: text('selected_address_id'),
+  /**
+   * Who walks out of the house on the delivery map, chosen by the customer. Null means not chosen
+   * (a neutral figure). Never inferred from the name or email.
+   */
+  avatarPreference: text('avatar_preference', { enum: AVATAR_PREFERENCES }),
   updatedAt: integer('updated_at').notNull().default(now),
 });
 

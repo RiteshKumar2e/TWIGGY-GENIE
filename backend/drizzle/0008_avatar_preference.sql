@@ -1,0 +1,1 @@
+ALTER TABLE `user_profiles` ADD `avatar_preference` text;

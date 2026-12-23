@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
-import { House, Layers, LocateFixed } from 'lucide-react';
+import { Info, Layers, LocateFixed, Maximize2 } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { useProfile } from '../lib/queries';
-import { loadReceiverChoice, resolveReceiver, saveReceiverChoice, type ReceiverChoice, type ReceiverKind } from '../lib/receiver';
+import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
+import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
+import { AvatarPreferenceSelect } from './AvatarPreference';
 import { buildRider } from './riderModel';
 import { buildHome } from './homeModel';
+import { buildStreet, planDressing, planLots, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
 
 /**
  * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
@@ -41,7 +44,15 @@ function applyBasemap(m: MLMap, satellite: boolean) {
   for (const l of layers) {
     if (OWN_LAYERS.has(l.id)) continue;
     const sourceLayer = (l as { 'source-layer'?: string })['source-layer'];
-    if (l.type === 'background' || l.type === 'fill' || l.type === 'fill-extrusion') {
+    if (l.type === 'fill-extrusion') {
+      // Real mapped buildings stay in 3D on the photo, painted like Indian plastered houses
+      // (warm and low, greyer as they get taller).
+      const key = `${l.id}|col`;
+      if (!(key in memo)) memo[key] = m.getPaintProperty(l.id, 'fill-extrusion-color');
+      m.setPaintProperty(l.id, 'fill-extrusion-color', satellite
+        ? ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 0], 0, '#eadcc2', 10, '#e2d5bf', 25, '#cfcac1', 60, '#b9bec2']
+        : memo[key]);
+    } else if (l.type === 'background' || l.type === 'fill') {
       const key = `${l.id}|vis`;
       if (!(key in memo)) memo[key] = m.getLayoutProperty(l.id, 'visibility') ?? 'visible';
       m.setLayoutProperty(l.id, 'visibility', satellite ? 'none' : (memo[key] as 'visible' | 'none'));
@@ -167,16 +178,23 @@ interface RiderState {
 
 const LENGTH_M = 1.9;
 const SCREEN_PX = 64; // the scooter stays about this long on screen at any zoom
-/** Exaggeration of model size over real size at this zoom (1 = true scale). Shared by rider and house. */
+/**
+ * Exaggeration of model size over real size at this zoom (1 = true scale), shared by rider, house and
+ * people. Zoomed out it keeps the scooter readable; from zoom 19 to 21 it settles to true scale, so
+ * the close-up at the door matches the real street, the satellite image and the houses along it.
+ */
 const exaggeration = (lat: number, zoom: number) => {
   const metresPerPixel = (40_075_016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
-  return Math.min(700, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
+  const e = Math.min(700, Math.max(1, (metresPerPixel * SCREEN_PX) / LENGTH_M));
+  const s = Math.min(1, Math.max(0, (zoom - 19) / 2));
+  return Math.max(1, e ** (1 - s * s * (3 - 2 * s)));
 };
 /** The 3D house is drawn only when zoomed in close (about zoom 18.5+); further out the home pin shows. */
 const HOUSE_MAX_EXAGGERATION = 7;
-/** Exaggeration for the close-up at the door: rider and house both readable, the house about 20 m across. */
-const DOOR_VIEW_EXAGGERATION = 2.6;
-const zoomForExaggeration = (lat: number, e: number) => Math.log2((40_075_016.686 * Math.cos((lat * Math.PI) / 180) * SCREEN_PX) / (512 * LENGTH_M * e));
+/** Zoom of the close-up at the door: true scale, the house filling much of the view. */
+const DOOR_VIEW_ZOOM = 22;
+/** Camera flight down to the door when the rider arrives (during the parking phase). */
+const ARRIVAL_CAMERA_MS = 2600;
 
 interface HomeState {
   visible: boolean;
@@ -184,26 +202,90 @@ interface HomeState {
   lat: number;
   heading: number; // degrees; the house faces the road from the rider's left
   flip: boolean; // true when the customer's pin is on the rider's right
-  elapsed: number | null; // seconds since the rider stopped at the gate
+  clock: number | null; // seconds into the server's hand-over schedule (lib/handover.ts); null = not at the door
   kind: ReceiverKind;
   seed: string;
   name: string;
 }
 
-function addLights(scene: THREE.Scene) {
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6355, 2.0));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-  const sun = new THREE.DirectionalLight(0xfff6e5, 2.4);
-  sun.position.set(-4, 9, -3);
+interface StreetState {
+  version: number; // bumps when the lots change
+  lots: StreetLot[];
+  dressing: StreetDressing;
+  route: Array<[number, number]>; // the road route in the street frame (local metres)
+  lng0: number;
+  lat0: number;
+  ghost: boolean; // faded during the close-up at the customer's door
+}
+
+/** Real-building footprints (local-metre boxes) from the loaded map tiles, so street houses never cover one. */
+function mappedBuildings(m: MLMap, toLocal: (lng: number, lat: number) => [number, number]): Array<[number, number, number, number]> {
+  const layer = m.getStyle().layers.find((l) => l.type === 'fill-extrusion') as { source?: string; 'source-layer'?: string } | undefined;
+  if (!layer?.source || !layer['source-layer']) return [];
+  const out: Array<[number, number, number, number]> = [];
+  for (const f of m.querySourceFeatures(layer.source, { sourceLayer: layer['source-layer'] })) {
+    const g = f.geometry;
+    const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((p: number[][][]) => p[0]) : [];
+    for (const ring of rings) {
+      if (!ring?.length) continue;
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const c of ring) {
+        const [x, z] = toLocal(c[0]!, c[1]!);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+      }
+      out.push([x0, z0, x1, z1]);
+    }
+  }
+  return out;
+}
+
+/** Evening light from 6 pm to 6 am on this device's clock: lower, warmer sun; streetlights on. */
+const isEvening = () => {
+  const h = new Date().getHours();
+  return h >= 18 || h < 6;
+};
+const NO_DRESSING: StreetDressing = { dashes: [], lights: [], trees: [], cars: [], walkers: [] };
+/** Fewer people and trees on phones and low-core devices. */
+const liteDevice = () => window.matchMedia('(max-width: 640px)').matches || (navigator.hardwareConcurrency ?? 8) <= 4;
+
+function addLights(scene: THREE.Scene, evening = isEvening()) {
+  scene.add(new THREE.HemisphereLight(evening ? 0xcfd6ff : 0xffffff, 0x5a6355, evening ? 1.3 : 2.0));
+  scene.add(new THREE.AmbientLight(0xffffff, evening ? 0.3 : 0.35));
+  const sun = new THREE.DirectionalLight(evening ? 0xffb27a : 0xfff6e5, evening ? 1.5 : 2.4);
+  sun.position.set(-4, evening ? 3 : 9, -3);
   scene.add(sun);
-  const rim = new THREE.DirectionalLight(0xcfe3ff, 0.8);
+  const rim = new THREE.DirectionalLight(0xcfe3ff, evening ? 0.5 : 0.8);
   rim.position.set(4, 3, 6);
   scene.add(rim);
 }
 
-function riderLayer(state: { current: RiderState }, home: { current: HomeState }): CustomLayerInterface {
+function riderLayer(state: { current: RiderState }, home: { current: HomeState }, street: { current: StreetState }): CustomLayerInterface {
   let renderer: THREE.WebGLRenderer | null = null;
   let map: MLMap | null = null;
+  const streetScene = new THREE.Scene();
+  const streetModel = buildStreet({ evening: isEvening() });
+  streetScene.add(streetModel.root);
+  addLights(streetScene);
+  let streetVersion = -1;
+  /** Houses along the route, true scale, drawn once the city is close enough to make them out. */
+  const drawStreet = (mainMatrix: THREE.Matrix4) => {
+    const st = street.current;
+    const zoom = map?.getZoom() ?? 0;
+    if (!renderer || !map || (!st.lots.length && !st.route.length) || zoom < 14.5) return;
+    if (st.version !== streetVersion) {
+      streetVersion = st.version;
+      streetModel.setLots(st.lots);
+      streetModel.setDressing(st.dressing, st.route);
+    }
+    streetModel.tick(performance.now() / 1000, zoom);
+    streetModel.setGhost(st.ghost);
+    const mc = maplibregl.MercatorCoordinate.fromLngLat([st.lng0, st.lat0], 0);
+    const k = mc.meterInMercatorCoordinateUnits();
+    const world = new THREE.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new THREE.Vector3(k, -k, k)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+    camera.projectionMatrix = mainMatrix.clone().multiply(world);
+    renderer.resetState();
+    renderer.render(streetScene, camera);
+  };
   const scene = new THREE.Scene();
   const camera = new THREE.Camera();
   const model = buildRider();
@@ -215,13 +297,19 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
   addLights(homeScene);
   let builtKind = '';
   let builtName = '';
+  let shown = false;
+  let riseStart = 0;
+  // Ease out with a slight overshoot, like a pop-up book.
+  const riseEase = (x: number) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2;
   const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
   const drawHome = (mainMatrix: THREE.Matrix4) => {
     const h = home.current;
-    if (!renderer || !map || !h.visible) return;
-    const e = exaggeration(h.lat, map.getZoom());
-    if (e > HOUSE_MAX_EXAGGERATION) return;
+    const e = map ? exaggeration(h.lat, map.getZoom()) : Infinity;
+    if (!renderer || !map || !h.visible || e > HOUSE_MAX_EXAGGERATION) {
+      shown = false;
+      return;
+    }
     if (builtKind !== `${h.kind}|${h.seed}`) {
       builtKind = `${h.kind}|${h.seed}`;
       house.setReceiver(h.kind, h.seed);
@@ -230,7 +318,12 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       builtName = h.name;
       house.setName(h.name);
     }
-    house.update(h.elapsed, h.flip);
+    // The house rises out of the ground each time it comes into view (as the camera closes in).
+    const t = performance.now();
+    if (!shown) riseStart = t;
+    shown = true;
+    const r = reducedMotion() ? 1 : riseEase(Math.min(1, (t - riseStart) / 900));
+    house.root.scale.set(0.9 + 0.1 * r, Math.max(0.001, r), 0.9 + 0.1 * r);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([h.lng, h.lat], 0);
     const k = mc.meterInMercatorCoordinateUnits() * e;
     const world = new THREE.Matrix4()
@@ -257,8 +350,13 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
       const s = state.current;
       if (!renderer || !map) return;
       const mainMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
+      drawStreet(mainMatrix);
+      // The hand-over is posed every frame, even zoomed out, because it also decides the rider's state.
+      const h = home.current;
+      const pose = house.update(h.visible ? h.clock : null, h.flip);
       drawHome(mainMatrix);
-      if (!s.visible) return;
+      if (!s.visible || pose.departed === Infinity) return;
+      model.body.visible = pose.riderSeated;
       const mc = maplibregl.MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
       const k = mc.meterInMercatorCoordinateUnits() * exaggeration(s.lat, map.getZoom());
 
@@ -278,7 +376,12 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
         .makeTranslation(mc.x, mc.y, mc.z)
         .scale(new THREE.Vector3(k, -k, k))
         .multiply(rotX)
-        .multiply(new THREE.Matrix4().makeRotationY((-s.heading * Math.PI) / 180));
+        .multiply(new THREE.Matrix4().makeRotationY((-s.heading * Math.PI) / 180))
+        // Riding away from the door: forward (−Z) along the road, at true distance.
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0, -pose.departed / Math.max(1, exaggeration(s.lat, map.getZoom()))));
+      if (pose.departed > 0 && !reducedMotion()) {
+        for (const w of model.wheels) w.rotation.x = s.wheel - pose.departed / 0.3;
+      }
       camera.projectionMatrix = mainMatrix.multiply(world);
       renderer.resetState();
       renderer.render(scene, camera);
@@ -286,6 +389,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
     onRemove() {
       model.dispose();
       house.dispose();
+      streetModel.dispose();
       // dispose() also detaches three's webglcontextlost listener from MapLibre's canvas.
       renderer?.dispose();
       renderer = null;
@@ -318,15 +422,16 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
   const [satellite, setSatellite] = useState(loadSatellitePref);
   const satelliteRef = useRef(satellite);
-  const [receiverChoice, setReceiverChoice] = useState<ReceiverChoice>(loadReceiverChoice);
-  const profileName = useProfile().data?.name ?? null;
+  const profile = useProfile().data;
+  const profileName = profile?.name ?? null;
   const firstName = (profileName ?? '').trim().split(/\s+/)[0] ?? '';
-  const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, elapsed: null, kind: 'neutral', seed: '', name: '' });
-  home.current.kind = resolveReceiver(receiverChoice, profileName);
+  const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, clock: null, kind: 'neutral', seed: '', name: '' });
+  home.current.kind = receiverFromPreference(profile?.avatar_preference);
   home.current.seed = profileName ?? '';
   home.current.name = firstName ? firstName[0]!.toUpperCase() + firstName.slice(1) : 'Home';
+  const street = useRef<StreetState>({ version: 0, lots: [], dressing: NO_DRESSING, route: [], lng0: 0, lat0: 0, ghost: false });
   const homePin = useRef<HTMLElement | null>(null);
-  const arrivedAt = useRef<number | null>(null); // performance.now() when the rider stopped at the gate
+  const arrivedRef = useRef(false); // the rider has reached the door (hand-over under way or done)
   const [arrived, setArrived] = useState(false);
 
   const route = tracking.route?.coordinates as LngLat[] | undefined;
@@ -380,13 +485,23 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       } catch {
         /* imagery is optional: the drawn map still works */
       }
+      // On a narrow map the full credits would cover the controls: keep them behind the (i) button.
+      if (m.getContainer().clientWidth < 640) m.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+      try {
+        // A sky at the horizon when tilted: daylight, or dusk in the evening (device clock).
+        m.setSky(isEvening()
+          ? { 'sky-color': '#2c3e64', 'horizon-color': '#f2a36b', 'fog-color': '#c9a58f', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.85 }
+          : { 'sky-color': '#8fbbe3', 'horizon-color': '#e6eef4', 'fog-color': '#eef2f4', 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.9 });
+      } catch {
+        /* older renderer: no sky */
+      }
       m.addSource('route', { type: 'geojson', data: EMPTY_LINE });
       m.addSource('travelled', { type: 'geojson', data: EMPTY_LINE });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 11, 'line-opacity': 0.95 } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': SAGE, 'line-width': 6, 'line-dasharray': [1.2, 1.2] } });
       m.addLayer({ id: 'travelled', type: 'line', source: 'travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': FOREST, 'line-width': 7 } });
       try {
-        m.addLayer(riderLayer(rider, home));
+        m.addLayer(riderLayer(rider, home, street));
       } catch {
         setWebglError(true);
       }
@@ -446,6 +561,55 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey, tracking.restaurant?.lat, tracking.destination?.lat, mapGen]);
 
+  // Houses along the whole route: real mapped buildings where the map has them, generated houses in
+  // the gaps. Re-planned as more of the map loads, so a house never sits on a real building.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !route || route.length < 2) {
+      street.current = { ...street.current, version: street.current.version + 1, lots: [], dressing: NO_DRESSING, route: [] };
+      return;
+    }
+    const frame = streetFrame(route[0]![0], route[0]![1]);
+    const local = route.map(([lng, lat]) => frame.toLocal(lng, lat));
+    let known = -1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const plan = () => {
+      if (!ready.current) return;
+      let occupied: Array<[number, number, number, number]> = [];
+      try {
+        occupied = mappedBuildings(m, frame.toLocal);
+      } catch {
+        /* style without building data: plan without it */
+      }
+      if (occupied.length === known) return;
+      known = occupied.length;
+      street.current = {
+        ...street.current,
+        version: street.current.version + 1,
+        lots: planLots(local, occupied, { clearStart: 30, clearEnd: 75 }),
+        dressing: planDressing(local, occupied, { lite: liteDevice() }),
+        route: local,
+        lng0: frame.lng0,
+        lat0: frame.lat0,
+      };
+      m.triggerRepaint();
+    };
+    const onIdle = () => {
+      clearTimeout(timer);
+      timer = setTimeout(plan, 300);
+    };
+    if (ready.current) plan();
+    else m.once('twiggy:ready', plan);
+    m.on('idle', onIdle);
+    return () => {
+      clearTimeout(timer);
+      m.off('idle', onIdle);
+      m.off('twiggy:ready', plan);
+    };
+    // routeKey stands for the route geometry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey, mapGen]);
+
   // One animation loop: rider position, heading, wheels, travelled line and follow camera.
   useEffect(() => {
     let raf = 0;
@@ -457,6 +621,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     let lastNow = 0;
     let lastKm = 0;
     let homeFor: LngLat[] | undefined;
+    let mappedGhost = false;
+    let approached = false;
+    let lastClock: number | null = null;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const m = map.current;
@@ -496,10 +663,17 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         Object.assign(home.current, { lng: end[0], lat: end[1], heading: hd, flip });
       }
       home.current.visible = true;
-      // Close in, the 3D house replaces the flat home pin.
+      // Close in, the 3D house replaces the flat home pin and the rest of the street fades back.
+      const doorClose = exaggeration(home.current.lat, m.getZoom()) <= HOUSE_MAX_EXAGGERATION;
       if (homePin.current) {
-        const v = exaggeration(home.current.lat, m.getZoom()) > HOUSE_MAX_EXAGGERATION ? 'visible' : 'hidden';
+        const v = doorClose ? 'hidden' : 'visible';
         if (homePin.current.style.visibility !== v) homePin.current.style.visibility = v;
+      }
+      // The real (mapped) building under the customer's pin would hide the house: fade the mapped
+      // buildings in the close-up. Street houses need no fading: none are planned near the door.
+      if (mappedGhost !== doorClose) {
+        mappedGhost = doorClose;
+        for (const l of m.getStyle().layers) if (l.type === 'fill-extrusion') m.setPaintProperty(l.id, 'fill-extrusion-opacity', doorClose ? 0.25 : 0.95);
       }
       const moving = t.state === 'in_transit' || (t.state === 'arriving' && target < 1);
       // Ease toward the target so reconnects and catch-ups glide instead of jumping.
@@ -543,18 +717,34 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         m.jumpTo({ center: here.point, bearing: angleLerp(m.getBearing(), s.heading, 0.025) });
       }
       wasMoving = moving;
-
-      // At the gate: the door opens and someone walks out for the order. A fresh arrival plays in
-      // real time (joining part-way if the page opened late); an old delivery shows the settled scene.
-      const atDoor = (t.state === 'delivered' || (t.state === 'arriving' && target >= 1)) && s.progress > 0.995;
-      if (atDoor && arrivedAt.current === null) {
-        const deliveredMs = t.delivered_at ? Date.parse(t.delivered_at) : NaN;
-        const age = Number.isFinite(deliveredMs) ? Date.now() + offset.current - deliveredMs : 0;
-        arrivedAt.current = age > 90_000 || reducedMotion() ? -Infinity : now - Math.max(0, age);
-        setArrived(true);
-        if (followRef.current) doorView(m, 2600);
+      // Approach: in the last stretch the camera comes down so the house rises into view.
+      if (t.state === 'arriving' && followRef.current && !approached && !reducedMotion()) {
+        approached = true;
+        m.flyTo({ center: here.point, zoom: 18.7, pitch: 62, bearing: s.heading, duration: 2200, essential: true });
       }
-      home.current.elapsed = arrivedAt.current === null ? null : (now - arrivedAt.current) / 1000;
+
+      // At the door: the hand-over runs on the server's clock (tracking.handover), so a refresh or a
+      // second device shows the same moment. A delivered order shows the settled scene.
+      const there = (t.state === 'at_door' || t.state === 'delivered') && s.progress > 0.995;
+      const clock = there ? (handoverClock(t, offset.current) ?? (t.state === 'delivered' ? Infinity : 0)) : null;
+      home.current.clock = clock;
+      // After the scooter has gone, pull back a little to show the house and the street.
+      if (clock !== null && lastClock !== null && lastClock < HANDOVER_SECONDS && clock >= HANDOVER_SECONDS && followRef.current) {
+        const h = home.current;
+        m.flyTo({ center: [h.lng, h.lat], zoom: 19.4, pitch: 50, bearing: h.heading + (h.flip ? 90 : -90), duration: reducedMotion() ? 0 : 2500, essential: true });
+      }
+      lastClock = clock;
+      if (clock !== null && !arrivedRef.current) {
+        arrivedRef.current = true;
+        setArrived(true);
+        // Arriving now (or mid hand-over): swoop down to the door. An old delivery stays put unless following.
+        const live = clock < HANDOVER_SECONDS && !reducedMotion();
+        if (live || followRef.current) {
+          followRef.current = true;
+          setFollow(true);
+          doorView(m, live && clock < 3 ? ARRIVAL_CAMERA_MS : 1200);
+        }
+      }
       m.triggerRepaint();
     };
     raf = requestAnimationFrame(loop);
@@ -565,8 +755,10 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   function doorView(m: MLMap, duration: number) {
     const h = home.current;
     const towardHouse = h.heading + (h.flip ? 90 : -90);
-    const centre = offsetMetres([h.lng, h.lat], towardHouse, 5.5 * DOOR_VIEW_EXAGGERATION);
-    m.flyTo({ center: centre, zoom: zoomForExaggeration(h.lat, DOOR_VIEW_EXAGGERATION), pitch: 58, bearing: towardHouse, duration: reducedMotion() ? 0 : duration, essential: true });
+    // Centred near the front steps (about 7 m in from the scooter), seen from 30° to the side the
+    // door does not swing to, so the rider and the customer stand side by side, not one behind the other.
+    const centre = offsetMetres([h.lng, h.lat], towardHouse, 5.5);
+    m.flyTo({ center: centre, zoom: DOOR_VIEW_ZOOM, pitch: 58, bearing: towardHouse + 30, duration: reducedMotion() ? 0 : duration, essential: true });
   }
 
   useEffect(() => {
@@ -591,8 +783,18 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     setFollow(true);
     const m = map.current;
     const s = rider.current;
-    if (m && arrivedAt.current !== null) doorView(m, 1200);
+    if (m && arrivedRef.current) doorView(m, 1200);
     else if (m && s.visible) m.flyTo({ center: [s.lng, s.lat], zoom: 17, pitch: 62, bearing: s.heading, duration: reducedMotion() ? 0 : 1200, essential: true });
+  };
+  /** Reset: the whole route from above. Following stops until "Follow rider" / "View the door". */
+  const overview = () => {
+    const m = map.current;
+    const pts: LngLat[] = route?.length ? route : [tracking.restaurant, tracking.destination].filter(Boolean).map((p) => [p!.lng, p!.lat] as LngLat);
+    if (!m || pts.length < 2) return;
+    followRef.current = false;
+    setFollow(false);
+    const b = pts.reduce((acc, p) => acc.extend(p), new maplibregl.LngLatBounds(pts[0], pts[0]));
+    m.fitBounds(b, { padding: { top: 70, bottom: 70, left: 60, right: 60 }, pitch: 45, bearing: -12, maxZoom: 16, duration: reducedMotion() ? 0 : 1200 });
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
 
@@ -606,12 +808,28 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         <button
           type="button"
           onClick={recentre}
-          className="absolute right-3 bottom-10 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
+          className="absolute right-3 bottom-10 inline-flex sm:bottom-16 items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
         >
           <LocateFixed className="size-3.5" />{arrived ? 'View the door' : 'Follow rider'}
         </button>
       )}
-      <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-1.5">
+      <div className="absolute bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
+        <details className="relative">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle [&::-webkit-details-marker]:hidden">
+            <Info className="size-3.5" aria-hidden="true" />What's real?
+          </summary>
+          <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
+            <p><span className="font-medium text-ink">Real:</span> {satellite ? 'satellite imagery (Esri World Imagery), ' : ''}streets and mapped buildings (OpenStreetMap), the road route and your delivery pin.</p>
+            <p><span className="font-medium text-ink">Simulated:</span> the rider's position and timing, the people, your house model, houses along the route where the map has none, and street details (markings, lights, trees, parked cars).</p>
+          </div>
+        </details>
+        <button
+          type="button"
+          onClick={overview}
+          className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle"
+        >
+          <Maximize2 className="size-3.5" aria-hidden="true" />Overview
+        </button>
         <button
           type="button"
           onClick={() => setSatellite((v) => !v)}
@@ -620,24 +838,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         >
           <Layers className="size-3.5" />{satellite ? 'Map view' : 'Satellite'}
         </button>
-        <label className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 py-1 pr-2 pl-3 text-xs text-ink shadow ring-1 ring-line" title="Who comes out to take the order. Auto goes by your first name, otherwise a neutral figure.">
-          <House className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">At the door</span>
-          <select
-            value={receiverChoice}
-            onChange={(e) => {
-              const c = e.target.value as ReceiverChoice;
-              setReceiverChoice(c);
-              saveReceiverChoice(c);
-            }}
-            aria-label="Who comes out to take the order"
-            className="cursor-pointer rounded bg-transparent py-0.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand"
-          >
-            <option value="auto">Auto</option>
-            <option value="man">Man</option>
-            <option value="woman">Woman</option>
-          </select>
-        </label>
+        <AvatarPreferenceSelect />
       </div>
     </div>
   );

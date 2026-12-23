@@ -1,39 +1,57 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { QrCode } from 'lucide-react';
 import { api, errorMessage } from '../lib/api';
+import { HANDOVER_SECONDS, handoverClock, phaseStart } from '../lib/handover';
 import { qk } from '../lib/queries';
-import type { Order } from '../lib/types';
+import type { Order, Tracking } from '../lib/types';
 import { UpiQrDialog } from './UpiQrDialog';
 import { Button } from './ui';
 
 const seenKey = (id: string) => `twiggy:pay-at-door:${id}`;
-/** Time from the rider stopping to the person reaching the gate on the tracking map (homeModel.ts). */
-const DOOR_WALK_MS = 6500;
+/** Schedule second (lib/handover.ts) when the bag is in the customer's hands on the map (homeModel.ts). */
+const BAG_HANDED_OVER = phaseStart('handing_over') + 2.5;
 
 /**
- * Cash on Delivery demo: when the order is delivered (the rider is at the door) a demo QR opens
- * and pays itself, then the payment shows as settled. It opens by itself once per order and
- * browser session; after Cancel, a button reopens it. No real money moves.
+ * Cash on Delivery demo: once the rider is at the door and has handed the bag over (the server's
+ * hand-over phase, shown on the map), a demo QR opens and pays itself, then the payment shows as
+ * settled. It opens by itself once per order and browser session; after Cancel, a button reopens
+ * it. No real money moves. Without tracking (order page) it opens when the order is delivered.
  */
-export function PayAtDoor({ order }: { order: Order }) {
+export function PayAtDoor({ order, tracking }: { order: Order; tracking?: Tracking | null }) {
   const qc = useQueryClient();
-  const due = order.status === 'DELIVERED' && order.payment?.method === 'cod_demo' && order.payment.status === 'PAYMENT_DUE';
+  const cashDue = order.payment?.method === 'cod_demo' && order.payment.status === 'PAYMENT_DUE';
+  const atDoor = order.status === 'OUT_FOR_DELIVERY' && tracking?.state === 'at_door' && Boolean(tracking.handover);
+  const due = cashDue && (order.status === 'DELIVERED' || atDoor);
   const [open, setOpen] = useState(false);
 
-  // Just delivered: wait until the person on the map has walked out to the gate (about 6 s), then
-  // open. Opened later (or on another page), it shows straight away.
-  const deliveredAt = order.events.find((e) => e.status === 'DELIVERED')?.at;
+  // Server time minus device time, so the opening lines up with what the map shows.
+  const offset = useRef(0);
+  const computedAt = tracking?.computed_at;
+  useEffect(() => {
+    const server = computedAt ? Date.parse(computedAt) : NaN;
+    if (Number.isFinite(server)) offset.current = server - Date.now();
+  }, [computedAt]);
+
+  const handover = atDoor ? tracking?.handover ?? null : null;
+  const arrivedAt = handover?.arrived_at;
+  const endsAt = handover?.ends_at;
   useEffect(() => {
     if (!due || sessionStorage.getItem(seenKey(order.order_id))) return;
-    const age = deliveredAt ? Date.now() - Date.parse(deliveredAt) : Infinity;
-    const wait = age >= 0 && age < 60_000 ? Math.max(0, DOOR_WALK_MS - age) : 0;
+    let wait = 0;
+    if (arrivedAt && endsAt) {
+      // At the door: wait until the bag has changed hands in the scene.
+      const clock = handoverClock({ handover: { arrived_at: arrivedAt, ends_at: endsAt, seconds: HANDOVER_SECONDS, phase: 'handing_over' } }, offset.current) ?? 0;
+      const spanMs = Date.parse(endsAt) - Date.parse(arrivedAt);
+      const msPerSecond = Number.isFinite(spanMs) && spanMs > 0 ? spanMs / HANDOVER_SECONDS : 1000;
+      wait = Math.max(0, (BAG_HANDED_OVER - clock) * msPerSecond);
+    }
     const timer = setTimeout(() => {
       sessionStorage.setItem(seenKey(order.order_id), '1');
       setOpen(true);
     }, wait);
     return () => clearTimeout(timer);
-  }, [due, order.order_id, deliveredAt]);
+  }, [due, order.order_id, arrivedAt, endsAt]);
 
   const pay = useMutation({
     mutationFn: () => api(`/api/orders/${order.order_id}/pay-on-delivery`, { method: 'POST' }),

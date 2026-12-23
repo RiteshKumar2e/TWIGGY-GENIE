@@ -228,3 +228,37 @@ describe('realistic ride timing', () => {
     expect(distanceAtProgress(cumKm, profile, 0.03)).toBeLessThan(0.03 * cumKm.at(-1)! * 0.6);
   });
 });
+
+describe('restaurant pickup', () => {
+  const PICK = 30_000;
+
+  it('keeps the rider at the restaurant through the pickup, in schedule order', () => {
+    const at = (ms: number) => computeTracking(inputs({ pickupMs: PICK }), T0 + ms);
+    expect(at(1_000).state).toBe('at_restaurant');
+    expect(at(1_000).pickup?.phase).toBe('parking');
+    expect(at(12_000).pickup?.phase).toBe('collecting');
+    expect(at(25_000).pickup?.phase).toBe('loading_box');
+    expect(at(29_000).rider).toMatchObject({ lng: ROUTE[0]![0], lat: ROUTE[0]![1], progress: 0 });
+  });
+
+  it('starts the ride clock when the pickup ends, and moves arrival back by it', () => {
+    const v = computeTracking(inputs({ pickupMs: PICK }), T0 + PICK + LEG / 2);
+    expect(v.state).toBe('in_transit');
+    expect(v.pickup?.phase).toBe('complete');
+    expect(v.ride_starts_at).toBe(new Date(T0 + PICK).toISOString());
+    expect(v.rider?.progress).toBeCloseTo(0.5, 2);
+    expect(v.estimated_arrival_at).toBe(new Date(T0 + PICK + LEG).toISOString());
+    expect(computeTracking(inputs({ pickupMs: PICK }), T0 + PICK + LEG + 1).state).toBe('at_door');
+  });
+
+  it('emits one PICKUP_UPDATED per phase change, then DELIVERY_STARTED when the ride begins', () => {
+    const a = computeTracking(inputs({ pickupMs: PICK }), T0 + 1_000);
+    const b = computeTracking(inputs({ pickupMs: PICK }), T0 + 2_000);
+    const c = computeTracking(inputs({ pickupMs: PICK }), T0 + 5_000);
+    const d = computeTracking(inputs({ pickupMs: PICK }), T0 + PICK + 1_000);
+    expect(trackingEvents(null, a).map((e) => e.type)).toEqual(['PICKUP_UPDATED']);
+    expect(trackingEvents(a, b)).toEqual([]);
+    expect(trackingEvents(b, c).map((e) => e.type)).toEqual(['PICKUP_UPDATED']);
+    expect(trackingEvents(c, d).map((e) => e.type)).toContain('DELIVERY_STARTED');
+  });
+});

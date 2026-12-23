@@ -177,7 +177,7 @@ export async function payOnDelivery(userId: string, orderId: string) {
       ? await db.select({ at: schema.orderEvents.createdAt }).from(schema.orderEvents)
         .where(and(eq(schema.orderEvents.orderId, orderId), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY'))).orderBy(desc(schema.orderEvents.createdAt)).get()
       : undefined;
-    const arrived = out !== undefined && Date.now() >= out.at + env.DELIVERY_LEG_SECONDS * 1000;
+    const arrived = out !== undefined && Date.now() >= out.at + (env.PICKUP_SECONDS + env.DELIVERY_LEG_SECONDS) * 1000;
     if (!arrived) throw new AppError('CONFLICT', 'Payment at the door opens once the rider reaches your door.');
   }
   if (row.status !== 'PAYMENT_DUE') throw new AppError('CONFLICT', 'Nothing is due on this order.');

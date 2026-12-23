@@ -29,6 +29,8 @@ export interface BuildingsResult {
   /** Shop fronts: centre of the shop on the pavement side, wall normal, kind. */
   shopFronts: Array<{ x: number; z: number; nx: number; nz: number; width: number; kind: number }>;
   door: Door | null;
+  /** The restaurant's entrance (the building nearest the start of the route), for the pickup. */
+  pickupDoor: Door | null;
   dispose: () => void;
 }
 
@@ -285,7 +287,7 @@ const area = (r: V2[]) => {
   return a / 2;
 };
 
-export function buildBuildings(foots: BuildingFoot[], net: Network, shops: number[], destination: V2, anisotropy: number): BuildingsResult {
+export function buildBuildings(foots: BuildingFoot[], net: Network, shops: number[], destination: V2, anisotropy: number, pickup?: V2): BuildingsResult {
   const atlas = atlasTexture();
   const signTex = signTexture();
   const awnTex = awningTexture();
@@ -315,6 +317,25 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     if (d < homeD) [homeIdx, homeD] = [i, d];
   });
   let door: Door | null = null;
+  // The restaurant: the building nearest the route's start (where the rider collects the order).
+  let restIdx = -1;
+  let restD = 40;
+  if (pickup) {
+    foots.forEach((b, i) => {
+      if (i === homeIdx) return;
+      let cx = 0;
+      let cz = 0;
+      const n = b.ring.length / 2;
+      for (let k = 0; k < n; k++) {
+        cx += b.ring[k * 2]!;
+        cz += b.ring[k * 2 + 1]!;
+      }
+      const d = Math.hypot(cx / n - pickup[0], cz / n - pickup[1]);
+      if (d < restD) [restIdx, restD] = [i, d];
+    });
+  }
+  let pickupDoor: Door | null = null;
+  let pickupDoorD = Infinity;
 
   foots.forEach((b, bi) => {
     let ring: V2[] = [];
@@ -353,7 +374,8 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     const cz = (minZ + maxZ) / 2;
     const near = shopPts.filter(([x, z]) => Math.abs(x - cx) < (maxX - minX) / 2 + 8 && Math.abs(z - cz) < (maxZ - minZ) / 2 + 8);
     const isHome = bi === homeIdx;
-    let shopKind = near.length ? shops[shopPts.indexOf(near[0]!) * 3 + 2]! : -1;
+    const isRestaurant = bi === restIdx;
+    let shopKind = isRestaurant ? 1 : near.length ? shops[shopPts.indexOf(near[0]!) * 3 + 2]! : -1;
 
     // Each wall: is it a street front? (faces a road within 14 m)
     for (let k = 0; k < ring.length; k++) {
@@ -369,7 +391,7 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       const mx = (p[0] + q[0]) / 2;
       const mz = (p[1] + q[1]) / 2;
       const ahead = net.roadClearance(mx + nx * 6, mz + nz * 6);
-      const front = len > 3.5 && ahead < 8;
+      const front = (len > 3.5 && ahead < 8) || (isRestaurant && len > 2.5 && ahead < 14);
       const bays = Math.max(1, Math.round(len / BAY));
       const busy = front && net.roadClearance(mx + nx * 2, mz + nz * 2) < 6;
       if (front && shopKind < 0 && !isHome && !isApartment && busy && r() < 0.35) shopKind = 0;
@@ -434,6 +456,10 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
         shopFronts.push({ x: mx + nx * 1.6, z: mz + nz * 1.6, nx, nz, width: len, kind: shopKind });
       }
       if (isHome && front && !door) door = { x: mx + nx * 0.05, z: mz + nz * 0.05, nx, nz, buildingTop: top };
+      if (isRestaurant && front && pickup) {
+        const d = Math.hypot(mx - pickup[0], mz - pickup[1]);
+        if (d < pickupDoorD) [pickupDoor, pickupDoorD] = [{ x: mx + nx * 0.05, z: mz + nz * 0.05, nx, nz, buildingTop: top }, d];
+      }
     }
 
     // Roof slab.
@@ -522,6 +548,7 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     solids,
     shopFronts,
     door,
+    pickupDoor,
     dispose: () => {
       group.traverse((o) => {
         const m = o as THREE.Mesh;

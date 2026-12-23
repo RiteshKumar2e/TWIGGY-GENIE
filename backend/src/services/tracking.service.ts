@@ -15,14 +15,15 @@ import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { CITY_REFERENCE_POINTS, haversineKm, validCoord } from '../domain/eta.js';
 import { handoverPhase, type HandoverPhase } from '../domain/handover.js';
+import { pickupPhase, type PickupPhase } from '../domain/pickup.js';
 import { cumulativeKm, distanceAtProgress, legProgress, timeProfile, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
 import type { OrderStatus } from '../db/schema.js';
 import { getOrderForUser } from './order.service.js';
 
 /**
- * in_transit → arriving (last 150 m) → at_door (the doorstep hand-over, domain/handover.ts) → delivered.
+ * at_restaurant (the pickup, domain/pickup.ts) → in_transit → arriving (last 150 m) → at_door (the doorstep hand-over, domain/handover.ts) → delivered.
  */
-export type TrackingState = 'awaiting_dispatch' | 'in_transit' | 'arriving' | 'at_door' | 'delivered' | 'cancelled' | 'unavailable';
+export type TrackingState = 'awaiting_dispatch' | 'at_restaurant' | 'in_transit' | 'arriving' | 'at_door' | 'delivered' | 'cancelled' | 'unavailable';
 
 /** The doorstep hand-over, on the server clock. Present from arrival on, including after delivery. */
 export interface HandoverView {
@@ -31,6 +32,15 @@ export interface HandoverView {
   ends_at: string;
   seconds: number;
   phase: HandoverPhase;
+}
+
+/** The restaurant pickup, on the server clock. Present from dispatch on. */
+export interface PickupView {
+  started_at: string;
+  /** When the ride starts. */
+  ends_at: string;
+  seconds: number;
+  phase: PickupPhase;
 }
 
 export interface TrackingView {
@@ -49,11 +59,14 @@ export interface TrackingView {
   remaining_distance_km: number | null;
   eta_minutes: number | null;
   dispatched_at: string | null;
+  /** When the ride itself starts: dispatch plus the restaurant pickup. Progress counts from here. */
+  ride_starts_at: string | null;
   /** Length of the simulated ride. With dispatched_at, clients can run the same progress formula between pushes. */
   leg_seconds: number;
   estimated_arrival_at: string | null;
   delivered_at: string | null;
   handover: HandoverView | null;
+  pickup: PickupView | null;
   computed_at: string;
 }
 
@@ -75,6 +88,8 @@ export interface TrackingInputs {
   legMs: number;
   /** Doorstep hand-over length after arrival (HANDOVER_SECONDS). */
   handoverMs?: number;
+  /** Restaurant pickup length before the ride (PICKUP_SECONDS). */
+  pickupMs?: number;
 }
 
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
@@ -93,6 +108,11 @@ function routeTiming(route: LngLat[]) {
 
 /** Pure: the tracking view for `inputs` at `nowMs`. */
 export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView {
+  const pickupMs = i.pickupMs ?? 0;
+  const rideStartMs = i.dispatchedAtMs !== null ? i.dispatchedAtMs + pickupMs : null;
+  const pickup: PickupView | null = i.dispatchedAtMs !== null && rideStartMs !== null
+    ? { started_at: new Date(i.dispatchedAtMs).toISOString(), ends_at: new Date(rideStartMs).toISOString(), seconds: Math.round(pickupMs / 1000), phase: pickupPhase(nowMs - i.dispatchedAtMs, pickupMs) }
+    : null;
   const base: TrackingView = {
     order_id: i.orderId,
     status: i.status,
@@ -107,16 +127,18 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     remaining_distance_km: null,
     eta_minutes: null,
     dispatched_at: i.dispatchedAtMs ? new Date(i.dispatchedAtMs).toISOString() : null,
+    ride_starts_at: rideStartMs !== null ? new Date(rideStartMs).toISOString() : null,
     leg_seconds: Math.round(i.legMs / 1000),
-    estimated_arrival_at: i.dispatchedAtMs ? new Date(i.dispatchedAtMs + i.legMs).toISOString() : null,
+    estimated_arrival_at: rideStartMs !== null ? new Date(rideStartMs + i.legMs).toISOString() : null,
     delivered_at: i.deliveredAtMs ? new Date(i.deliveredAtMs).toISOString() : null,
     handover: null,
+    pickup,
     computed_at: new Date(nowMs).toISOString(),
   };
 
   if (i.status === 'CANCELLED') return { ...base, state: 'cancelled', estimated_arrival_at: null, notice: null };
   const handoverMs = i.handoverMs ?? 0;
-  const arrivedAtMs = i.dispatchedAtMs !== null ? i.dispatchedAtMs + i.legMs : null;
+  const arrivedAtMs = rideStartMs !== null ? rideStartMs + i.legMs : null;
   if (i.status === 'DELIVERED') {
     const end = i.route?.at(-1);
     return {
@@ -135,7 +157,18 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
   // No movement before dispatch: the rider exists only from the real OUT_FOR_DELIVERY event.
   if (i.status !== 'OUT_FOR_DELIVERY' || i.dispatchedAtMs === null) return base;
 
-  const progress = legProgress(i.dispatchedAtMs, i.legMs, nowMs);
+  // At the restaurant first: the rider collects the order, then the ride's clock starts.
+  if (rideStartMs !== null && nowMs < rideStartMs) {
+    const start = i.route?.[0];
+    return {
+      ...base,
+      state: 'at_restaurant',
+      rider: start ? { lng: start[0], lat: start[1], bearing: 0, progress: 0 } : null,
+      remaining_distance_km: i.routeKm ? round(i.routeKm) : null,
+      eta_minutes: Math.ceil((rideStartMs - nowMs + i.legMs) / 60_000),
+    };
+  }
+  const progress = legProgress(rideStartMs!, i.legMs, nowMs);
   const eta = Math.max(0, Math.ceil(((1 - progress) * i.legMs) / 60_000));
   // At the door from arrival until the simulator marks the order DELIVERED (after the hand-over).
   const handover: HandoverView | null = progress >= 1 && arrivedAtMs !== null
@@ -164,6 +197,7 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
 
 export type TrackingEvent =
   | { type: 'DELIVERY_STARTED'; order_id: string; dispatched_at: string | null; estimated_arrival_at: string | null; timestamp: string }
+  | { type: 'PICKUP_UPDATED'; order_id: string; phase: PickupPhase; started_at: string; ends_at: string; timestamp: string }
   | { type: 'RIDER_LOCATION_UPDATED'; order_id: string; latitude: number; longitude: number; bearing: number; progress: number; remaining_distance_km: number | null; eta_minutes: number | null; timestamp: string }
   | { type: 'ETA_UPDATED'; order_id: string; eta_minutes: number | null; estimated_arrival_at: string | null; timestamp: string }
   | { type: 'RIDER_AT_DOOR'; order_id: string; arrived_at: string; timestamp: string }
@@ -177,6 +211,9 @@ const moving = (s: TrackingState | undefined) => s === 'in_transit' || s === 'ar
 export function trackingEvents(prev: TrackingView | null, next: TrackingView): TrackingEvent[] {
   const ts = next.computed_at;
   const out: TrackingEvent[] = [];
+  if (next.state === 'at_restaurant' && next.pickup && prev?.pickup?.phase !== next.pickup.phase) {
+    out.push({ type: 'PICKUP_UPDATED', order_id: next.order_id, phase: next.pickup.phase, started_at: next.pickup.started_at, ends_at: next.pickup.ends_at, timestamp: ts });
+  }
   if (moving(next.state) && !moving(prev?.state)) {
     out.push({ type: 'DELIVERY_STARTED', order_id: next.order_id, dispatched_at: next.dispatched_at, estimated_arrival_at: next.estimated_arrival_at, timestamp: ts });
   }
@@ -341,6 +378,7 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
     routeProblem: destination && !routeCoords ? 'The road route is not available right now. Order status and arrival time are still live.' : null,
     legMs: env.DELIVERY_LEG_SECONDS * 1000,
     handoverMs: env.HANDOVER_SECONDS * 1000,
+    pickupMs: env.PICKUP_SECONDS * 1000,
   };
 }
 

@@ -20,6 +20,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { handoverClock } from '../lib/handover';
+import { PICKUP_SECONDS, pickupClock } from '../lib/pickup';
 import { buildRider } from '../components/riderModel';
 import { customerHumanId, loadHuman, warmUp, type Human } from '../components/humans';
 import type { DataResult } from './data.worker';
@@ -84,6 +85,48 @@ function skyTexture(): THREE.CanvasTexture {
 }
 
 /** A takeaway bag: kraft paper with a folded top, rope handles and the Twiggy label. */
+/**
+ * A small takeaway counter with the restaurant's name, for a pickup where no mapped building stands
+ * near the start of the route. Its open front faces the road (along -n), at `d`.
+ */
+function takeawayCounter(d: { x: number; z: number; nx: number; nz: number }, name: string): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(d.x - d.nx * 1.4, 0, d.z - d.nz * 1.4);
+  g.rotation.y = Math.atan2(d.nx, d.nz); // local +Z faces the road
+  const wall = new THREE.MeshStandardMaterial({ color: 0xe8dcc6, roughness: 0.9 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3b2f2a, roughness: 0.7 });
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  add(new THREE.BoxGeometry(3.6, 3, 0.2), wall, 0, 1.5, -1.3); // back wall
+  add(new THREE.BoxGeometry(0.2, 3, 2.6), wall, -1.8, 1.5, 0); // side walls
+  add(new THREE.BoxGeometry(0.2, 3, 2.6), wall, 1.8, 1.5, 0);
+  add(new THREE.BoxGeometry(3.8, 0.15, 2.8), dark, 0, 3.05, 0); // roof
+  add(new THREE.BoxGeometry(3.4, 1.05, 0.5), dark, 0, 0.52, 1.05); // counter
+  // Signboard with the restaurant's name.
+  const cv = document.createElement('canvas');
+  cv.width = 512;
+  cv.height = 96;
+  const c = cv.getContext('2d')!;
+  c.fillStyle = '#b3261e';
+  c.fillRect(0, 0, 512, 96);
+  c.fillStyle = '#fff8e7';
+  c.font = 'bold 44px system-ui, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(name.slice(0, 22), 256, 50, 490);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  add(new THREE.PlaneGeometry(3.6, 0.68), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), 0, 3.45, 1.31);
+  add(new THREE.BoxGeometry(3.6, 0.7, 0.06), dark, 0, 3.45, 1.26);
+  return g;
+}
+
 function foodBag(): THREE.Group {
   const g = new THREE.Group();
   const c = document.createElement('canvas');
@@ -232,6 +275,17 @@ export function startStreet(o: StreetOptions): StreetEngine {
       walkerPartner = h;
     })
     .catch(() => {});
+  // Restaurant staff for the pickup.
+  let staff: Human | null = null;
+  loadHuman('walker2')
+    .then(async (h) => {
+      if (!alive) return h.dispose();
+      await warm([h]);
+      h.root.visible = false;
+      scene.add(h.root);
+      staff = h;
+    })
+    .catch(() => missing.push('restaurant staff'));
   loadHuman(customerHumanId(o.customerKind))
     .then(async (h) => {
       if (!alive) return h.dispose();
@@ -261,6 +315,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let loadMs: number | null = null;
   let door: { x: number; z: number; nx: number; nz: number } | null = null;
   let park = { x: 0, z: 0, hx: 0, hz: -1, lx: 0, lz: 0 };
+  let pickupDoor: { x: number; z: number; nx: number; nz: number } | null = null;
 
   function build(d: DataResult) {
     if (!alive) return;
@@ -269,7 +324,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const roads = buildRoads(net, anisotropy);
       world.add(roads.group);
       const dest = routeLocal.at(-1) ?? [0, 0];
-      bld = buildBuildings(d.buildings, net, d.shops, dest, anisotropy);
+      bld = buildBuildings(d.buildings, net, d.shops, dest, anisotropy, routeLocal[0]);
       if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetData: unknown }).__streetData = { timing, d, dest, solids: bld.solids, origin, route: routeLL };
       world.add(bld.group);
       disposers.push(bld.dispose);
@@ -303,12 +358,25 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const lz = -endP.dx;
       const kerbLat = route.hw - 0.75;
       park = { x: endP.x + lx * kerbLat, z: endP.z + lz * kerbLat, hx: endP.dx, hz: endP.dz, lx, lz };
+      // The restaurant entrance; where no building stands near the start, a small takeaway counter.
+      {
+        const sp = at(route.pts, route.cum, 0);
+        const slx = sp.dz;
+        const slz = -sp.dx;
+        pickupDoor = bld.pickupDoor;
+        if (!pickupDoor) {
+          const off = route.hw + route.sw + 2.6;
+          pickupDoor = { x: sp.x + slx * off + sp.dx * 3, z: sp.z + slz * off + sp.dz * 3, nx: -slx, nz: -slz };
+          world.add(takeawayCounter(pickupDoor, o.tracking().restaurant?.name ?? 'Restaurant'));
+        }
+      }
       door = bld.door ?? { x: endP.x + lx * (route.hw + route.sw + 3), z: endP.z + lz * (route.hw + route.sw + 3), nx: -lx, nz: -lz };
 
       // Signals on the route turn green for the rider's road as the rider arrives (the rider's timing is
       // the server's; it cannot wait at a red light without disagreeing with the map and the ETA).
       const tr = o.tracking();
-      const dispatched = tr.dispatched_at ? Date.parse(tr.dispatched_at) / 1000 : null;
+      const rideStart = tr.ride_starts_at ?? tr.dispatched_at;
+      const dispatched = rideStart ? Date.parse(rideStart) / 1000 : null;
       for (const j of net.junctions) {
         if (!j.signal) continue;
         const arm = j.arms.find((a) => a.road === route);
@@ -469,7 +537,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const s = frac * route.len;
       const lateralAt = (ss: number) => {
         const base = route.hw / 2;
-        const pull = THREE.MathUtils.smoothstep(ss, route.len - 28, route.len - 3);
+        // At the kerb at both ends: pulling out from the restaurant, pulling in at the address.
+        const pull = Math.max(THREE.MathUtils.smoothstep(ss, route.len - 28, route.len - 3), 1 - THREE.MathUtils.smoothstep(ss, 4, 26));
         return base + (route.hw - 0.75 - base) * pull;
       };
       const pAt = (ss: number): V2 => {
@@ -513,11 +582,72 @@ export function startStreet(o: StreetOptions): StreetEngine {
     if (moving) for (const w of rider.wheels) w.rotation.x -= (Math.max(0, speed) * dt) / 0.24;
     rider.poseSeated(now / 1000, true);
 
+    // ── Restaurant pickup, on the server's pickup clock ──
+    const pk = pickupClock(tr, o.offsetMs());
+    const pickingUp = pk !== null && pk < PICKUP_SECONDS && tr.state === 'at_restaurant';
     // ── Doorstep hand-over, on the server's hand-over clock ──
     const h = handoverClock(tr, o.offsetMs());
     let walkTarget: THREE.Object3D | null = null;
     phase = tr.state;
-    if (h !== null && door && walkerPartner && route) {
+    if (staff && !pickingUp) staff.root.visible = false;
+    if (pickingUp && pickupDoor && walkerPartner && route) {
+      const pd = pickupDoor;
+      const wp = walkerPartner;
+      const entrance: V2 = [pd.x + pd.nx * 1.0, pd.z + pd.nz * 1.0];
+      const counter: V2 = [pd.x + pd.nx * 0.35, pd.z + pd.nz * 0.35];
+      // The rider gets off on the kerb side, beside the delivery box.
+      const kx = rider.root.position.x;
+      const kz = rider.root.position.z;
+      const side: V2 = [kx + -Math.cos(heading) * 0.85 + Math.sin(heading) * 0.55, kz + Math.sin(heading) * 0.85 + Math.cos(heading) * 0.55];
+      const faceDoor = Math.atan2(-pd.nx, -pd.nz);
+      const onFoot = pk >= 3 && pk < 27;
+      rider.body.visible = !onFoot;
+      wp.root.visible = onFoot;
+      if (staff) {
+        staff.root.visible = pk >= 7 && pk < 21;
+        staff.root.position.set(counter[0], KERB, counter[1]);
+        staff.root.rotation.y = Math.atan2(pd.nx, pd.nz);
+        staff.pose([{ clip: pk >= 10 && pk < 15 ? 'documents_take' : 'idle_neutral', time: pk >= 10 ? pk - 10 : pk, weight: 1 }]);
+      }
+      if (pk < 3) phase = 'arriving at the restaurant';
+      else if (pk < 9) {
+        phase = 'walking in';
+        walk(wp, side, entrance, (pk - 3.3) / 5.4);
+      } else if (pk < 17) {
+        phase = 'collecting the order';
+        wp.root.position.set(entrance[0], KERB, entrance[1]);
+        wp.root.rotation.y = faceDoor;
+        wp.pose([{ clip: pk < 15 ? 'documents_take' : 'hold_bag_idle', time: pk - 9, weight: 1 }]);
+      } else if (pk < 23) {
+        phase = 'walking out with the order';
+        walk(wp, entrance, side, (pk - 17.3) / 5.4);
+      } else {
+        phase = pk < 27 ? 'loading the delivery box' : 'setting off';
+        wp.root.position.set(side[0], KERB, side[1]);
+        wp.root.rotation.y = heading + Math.PI / 2;
+        wp.pose([{ clip: 'hold_bag_idle', time: pk - 23, weight: 1 }]);
+      }
+      // The bag: with the staff until they hand it over, then in the rider's hand, then into the box.
+      bag.visible = pk >= 7 && pk < 26;
+      if (bag.visible) {
+        if (pk < 12.5 && staff) {
+          staff.handR.getWorldPosition(hand);
+          bag.position.copy(hand);
+          bag.rotation.y = staff.root.rotation.y;
+        } else if (pk < 23) {
+          wp.handR.getWorldPosition(hand);
+          bag.position.copy(hand);
+          bag.rotation.y = wp.root.rotation.y;
+        } else {
+          wp.handR.getWorldPosition(hand);
+          const boxTop = rider.root.localToWorld(new THREE.Vector3(0, 1.2, 0.76));
+          bag.position.copy(hand).lerp(boxTop, THREE.MathUtils.smoothstep(pk, 23.5, 25.8));
+          bag.rotation.y = heading;
+        }
+      }
+      if (onFoot) walkTarget = wp.root;
+      if (customer) customer.root.visible = false;
+    } else if (h !== null && door && walkerPartner && route) {
       const doorFront: V2 = [door.x + door.nx * 1.1, door.z + door.nz * 1.1];
       const inside: V2 = [door.x - door.nx * 0.6, door.z - door.nz * 0.6];
       const step: V2 = [door.x + door.nx * 0.45, door.z + door.nz * 0.45];

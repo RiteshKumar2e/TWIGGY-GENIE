@@ -29,6 +29,7 @@ import { RideProgress } from './RideProgress';
 import { RestaurantCover } from './RestaurantCover';
 import { ValidationChecks } from './ValidationChecks';
 import { HANDOVER_LABEL } from '../lib/handover';
+import { PICKUP_LABEL } from '../lib/pickup';
 
 const SectionHead = ({ title, action }: { title: string; action?: React.ReactNode }) => (
   <div className="mb-4 flex items-center justify-between gap-3">
@@ -394,6 +395,8 @@ function LiveOrderBody({ id }: { id: string }) {
               <MapIcon className="size-3.5 shrink-0" aria-hidden="true" />
               {t.state === 'awaiting_dispatch'
                 ? 'Road route preview. The rider appears when the order is picked up.'
+                : t.state === 'at_restaurant'
+                  ? `${PICKUP_LABEL[t.pickup?.phase ?? 'parking']} · simulated, not GPS`
                 : t.state === 'in_transit' || t.state === 'arriving'
                   ? `Rider on the way${t.remaining_distance_km != null ? ` · ${t.remaining_distance_km.toFixed(1)} km left` : ''}${t.eta_minutes != null ? ` · ~${t.eta_minutes} min` : ''} · simulated, not GPS`
                   : t.state === 'at_door'

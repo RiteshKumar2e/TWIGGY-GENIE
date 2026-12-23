@@ -315,10 +315,20 @@ export interface GenieSuggestions {
   suggestions: string[];
 }
 
-/** in_transit → arriving (last 150 m) → at_door (doorstep hand-over) → delivered. */
-export type TrackingState = 'awaiting_dispatch' | 'in_transit' | 'arriving' | 'at_door' | 'delivered' | 'cancelled' | 'unavailable';
+/** at_restaurant (pickup) → in_transit → arriving (last 150 m) → at_door (doorstep hand-over) → delivered. */
+export type TrackingState = 'awaiting_dispatch' | 'at_restaurant' | 'in_transit' | 'arriving' | 'at_door' | 'delivered' | 'cancelled' | 'unavailable';
 
 export type HandoverPhase = 'parking' | 'walking_to_door' | 'door_opening' | 'customer_coming_out' | 'handing_over' | 'customer_going_in' | 'door_closing' | 'rider_leaving' | 'complete';
+
+export type PickupPhase = 'parking' | 'walking_in' | 'collecting' | 'walking_out' | 'loading_box' | 'mounting' | 'complete';
+
+/** Restaurant pickup on the server clock (backend domain/pickup.ts). The ride starts at ends_at. */
+export interface Pickup {
+  started_at: string;
+  ends_at: string;
+  seconds: number;
+  phase: PickupPhase;
+}
 
 /** Doorstep hand-over on the server clock (backend domain/handover.ts). */
 export interface Handover {
@@ -343,9 +353,12 @@ export interface Tracking {
   remaining_distance_km: number | null;
   eta_minutes: number | null;
   dispatched_at: string | null;
+  /** When the ride starts (dispatch + pickup). Older servers omit it: the ride then starts at dispatch. */
+  ride_starts_at?: string | null;
   leg_seconds: number;
   estimated_arrival_at: string | null;
   delivered_at: string | null;
   handover?: Handover | null;
+  pickup?: Pickup | null;
   computed_at: string;
 }

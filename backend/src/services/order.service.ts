@@ -442,9 +442,11 @@ export async function advanceDueOrders(
   legMs = stepMs === env.SIMULATOR_STEP_SECONDS * 1000 ? env.DELIVERY_LEG_SECONDS * 1000 : stepMs,
   // ...and then for the doorstep hand-over (domain/handover.ts): DELIVERED only once it is complete.
   handoverMs = legMs === env.DELIVERY_LEG_SECONDS * 1000 ? env.HANDOVER_SECONDS * 1000 : 0,
+  // ...and the restaurant pickup before the ride (domain/pickup.ts).
+  pickupMs = legMs === env.DELIVERY_LEG_SECONDS * 1000 ? env.PICKUP_SECONDS * 1000 : 0,
 ): Promise<number> {
   const nowMs = Date.now();
-  const outMs = legMs + handoverMs;
+  const outMs = pickupMs + legMs + handoverMs;
   const due = await db
     .select({ id: schema.orders.id, status: schema.orders.status })
     .from(schema.orders)

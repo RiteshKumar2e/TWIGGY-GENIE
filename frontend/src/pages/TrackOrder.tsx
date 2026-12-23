@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Bike, ChefHat, CircleCheck, CircleX, Clock, DoorOpen, MapPinOff, Navigation, Radio, Route as RouteIcon, WifiOff } from 'lucide-react';
 import { HANDOVER_LABEL } from '../lib/handover';
+import { PICKUP_LABEL } from '../lib/pickup';
 import { errorMessage } from '../lib/api';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Tracking } from '../lib/types';
@@ -18,6 +19,7 @@ const STALE_MS = 20_000;
 
 const STAGE: Record<Tracking['state'], { label: string; icon: typeof Bike }> = {
   awaiting_dispatch: { label: 'Being prepared', icon: ChefHat },
+  at_restaurant: { label: 'Rider collecting your order', icon: ChefHat },
   in_transit: { label: 'On the way', icon: Bike },
   arriving: { label: 'Arriving now', icon: Navigation },
   at_door: { label: 'At your door', icon: DoorOpen },
@@ -85,6 +87,8 @@ export function TrackOrderPage() {
               <div className="pointer-events-none absolute top-3 left-3 max-w-[75%] rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow">
                 {t.state === 'awaiting_dispatch'
                   ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
+                  : t.state === 'at_restaurant'
+                    ? `${PICKUP_LABEL[t.pickup?.phase ?? 'parking']} · simulated, not GPS`
                   : t.state === 'in_transit' || t.state === 'arriving'
                     ? 'Rider on the way · simulated, not GPS'
                     : t.state === 'at_door'

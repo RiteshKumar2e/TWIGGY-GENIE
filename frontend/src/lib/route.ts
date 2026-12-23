@@ -52,16 +52,17 @@ export function headingBetween(a: LngLat, b: LngLat): number {
  * at the restaurant (0); after delivery it is at the door (1).
  */
 export function liveProgress(
-  t: { state: string; dispatched_at: string | null; leg_seconds?: number; rider: { progress: number } | null },
+  t: { state: string; dispatched_at: string | null; ride_starts_at?: string | null; leg_seconds?: number; rider: { progress: number } | null },
   offsetMs: number,
   now = Date.now(),
 ): number | null {
   if (t.state === 'delivered' || t.state === 'at_door') return 1;
-  if (t.state === 'awaiting_dispatch') return 0;
+  if (t.state === 'awaiting_dispatch' || t.state === 'at_restaurant') return 0;
   if (t.state !== 'in_transit' && t.state !== 'arriving') return null;
   const server = t.rider?.progress ?? 0;
-  if (!t.dispatched_at || !t.leg_seconds) return server;
-  const p = (now + offsetMs - Date.parse(t.dispatched_at)) / (t.leg_seconds * 1000);
+  const start = t.ride_starts_at ?? t.dispatched_at;
+  if (!start || !t.leg_seconds) return server;
+  const p = (now + offsetMs - Date.parse(start)) / (t.leg_seconds * 1000);
   return Math.min(1, Math.max(server, p));
 }
 

@@ -1049,7 +1049,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
   // The rider is on the road or at the door: the street view's moment.
-  const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door');
+  const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door' || tracking.state === 'at_restaurant');
   const streetView = viewChoice === 'street' || (viewChoice === 'auto' && streetMoment);
 
   // Transitions. Into the street view: the map swoops down behind the rider while the 3D scene gets

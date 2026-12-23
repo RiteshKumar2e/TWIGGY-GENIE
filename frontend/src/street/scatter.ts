@@ -73,6 +73,8 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
   const nearShop = (x: number, z: number, d: number) => b.shopFronts.some((s) => Math.hypot(s.x - x, s.z - z) < d);
   const free = (x: number, z: number, pad: number) => solids.hit(x, z, pad) === null && net.roadClearance(x, z) > pad * 0.5;
   const density = lite ? 0.55 : 1;
+  // Junction areas stay open: no tree where turning traffic and crossings are.
+  const nearJunction = (x: number, z: number) => net.junctions.some((j) => Math.hypot(j.x - x, j.z - z) < Math.max(9, ...j.arms.map((m) => m.road.hw + 5)));
 
   for (const road of net.roads) {
     const spans = openSpans(road, 6);
@@ -86,7 +88,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           const lat = road.hw + Math.max(1, road.sw) - 0.55;
           const x = p.x + p.dz * side * lat;
           const z = p.z - p.dx * side * lat;
-          if (r() < 0.7 * density && free(x, z, 1.4) && !nearShop(x, z, 5) && !inCut(road, s, 4)) {
+          if (r() < 0.7 * density && free(x, z, 1.4) && net.roadClearance(x, z) > 1.5 && !nearJunction(x, z) && !nearShop(x, z, 5) && !inCut(road, s, 4)) {
             const id: AssetId = r() < 0.5 ? 'island_tree_01' : 'island_tree_02';
             items.push({ id, x, y: road.sw > 0 ? KERB : 0, z, rot: r() * Math.PI * 2, scale: 0.8 + r() * 0.45 });
             blockers.push([x, z, 0.6]);

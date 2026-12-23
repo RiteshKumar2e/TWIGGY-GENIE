@@ -103,6 +103,107 @@ sequenceDiagram
 
 ---
 
+## Genie Welcome Screen (time-aware discovery)
+
+A new conversation opens on a short discovery view instead of fixed prompt cards (`frontend/src/components/GenieWelcome.tsx`, logic in `frontend/src/lib/mealTime.ts`). It is deliberately small: Genie is still the way to order.
+
+```text
+profile (city, delivery pin, diet, allergens, budget)
+   │
+   ├─► time zone of the delivery pin (India → Asia/Kolkata), else the browser's zone
+   │      └─► meal period: 05–11 breakfast · 11–16 lunch · 16–19 evening · 19–23 dinner · 23–05 late night
+   │
+   └─► GET /api/restaurants (signed in: server applies diet, allergens, city, open hours; max_price = budget)
+          └─► rankRecommendations() → 3 picks      suggestionChips() → 3 prompts
+```
+
+- **No new endpoint and no new storage.** The picks come from the existing search, which already hides dishes that break the user's diet or allergies (`checkDish`). The browser re-checks the diet by name as a second guard and drops dishes above the budget. Nothing here can loosen a server rule.
+- **Ranking:** restaurants taking orders first → meal-period fit (dish words and cuisine; a "(Combo)" size suffix is ignored) → past-order cuisines (`/api/preferences/insights`) → rating. For variety: one size per dish, at most two dishes per restaurant, cuisines interleaved.
+- **Chips** change with the period, diet, budget and the dishes actually nearby, and rotate by the hour. A chip that names a dish appears only if such a dish is on a nearby menu. Vegetarian, Jain and eggetarian users never get a meat prompt. Chips are search requests for Genie, never claims that a match exists.
+- **Tapping a pick or chip sends a normal Genie message** ("I would like Kadai Paneer (Combo) from Chaat House 49"), so the usual tool calls, preview and explicit "yes" apply. The welcome screen cannot add to the cart or order by itself.
+- **Freshness:** the query key holds the city, delivery pin, diet, allergens and budget, so changing the address refetches and a superseded request is aborted. The meal period is re-read every 30 s and only re-ranks the cached results. An open conversation is never replaced by the welcome screen.
+- **States:** loading placeholders, a retry on error, a message when nothing nearby fits, and a prompt to set an address when there is none. The message box works the whole time.
+- The dataset has no dish photographs, so each pick uses its cuisine's photo.
+
+---
+
+## Delivery Map and 3D City
+
+`/orders/:id/track` (`frontend/src/components/DeliveryMap.tsx`) draws the order on a MapLibre GL map with a three.js custom layer sharing the same WebGL context.
+
+- **Road route** from OSRM, stored once per order in `delivery_tracking`. The rider is **simulated, not GPS**: its position is a pure function of the `OUT_FOR_DELIVERY` time, the ride length and the route (`services/tracking.service.ts`), and the browser runs the same formula every frame.
+- **Real buildings:** Overture Maps footprints (PMTiles, no key) are extruded over the satellite photo. The newest Overture release is looked up from the public catalog with a cached fallback (`frontend/src/lib/buildings.ts`).
+- **Building detail near the camera:** a Web Worker (`cityDetail.worker.ts`) decodes the same PMTiles tiles around the view (650 m radius, zoom ≥ 15.6) and builds façades, parapets, balconies, rooftop water tanks and stair cabins off the main thread. Façades face the nearest mapped road, and shop fronts appear only where the basemap has a commercial point of interest. Detail fades out by screen size, so distant walls don't shimmer.
+- **The customer's house** is drawn at true scale on its plot. Overture buildings that overlap the plot are filtered out of the map layer (`buildingsOnPlot`, `excludeBuildings`), so the house never intersects a real building and nothing is faded city-wide.
+- **Camera collision:** each frame, the line of sight from the camera to the map centre is sampled against building tops (`topAt`). If a building is in the way, the pitch is lowered a little at a time and springs back once clear. The camera position is derived from MapLibre's own camera model (field of view, zoom, pitch and bearing), because MapLibre has no `getFreeCameraOptions`.
+- **Performance:** shaders are compiled in the background before the first draw (`compileAsync`), people are attached only after warm-up, seated-rider IK runs only when zoomed in, and the admin pages load lazily. This cut the main bundle from 2.67 MB to 0.82 MB and the worst first-load stall from about 2.5 s to under 1 s.
+- **Doorstep hand-over:** a 36-second scene on the server's clock (`domain/handover.ts`, mirrored in `frontend/src/lib/handover.ts`). The order becomes `DELIVERED` only after it.
+
+---
+
+## Data Model
+
+Twenty tables in Turso (libSQL), defined with Drizzle in `backend/src/db/schema.ts` and migrated by `drizzle/0000`–`0008`. Turso is the only application database; local SQLite files are rejected at startup.
+
+| Area | Tables |
+|---|---|
+| Identity | `users` (role, `token_version` for revocation), `user_profiles` (city, diet, allergens, budget, delivery pin, avatar preference), `user_preferences`, `user_addresses` |
+| Catalogue | `restaurants` (location, open hours, sanitised description, `description_flagged`), `dishes` (veg type, Jain flag, spice, allergens JSON, price, prep time, rating) |
+| Commerce | `carts` (with `version`), `cart_items`, `order_confirmations` (hashed id, cart version, snapshot hash, expiry, single use), `orders`, `order_items`, `order_events` (unique per order and status), `payments` (demo only) |
+| Genie | `conversations`, `conversation_messages` (tool trace and preview stored with each reply) |
+| Group orders | `group_orders`, `group_order_items` |
+| Tracking | `delivery_tracking` (route, last position) |
+| Audit | `guardrail_events` (refusals and ungrounded replies), `admin_audit_logs` |
+
+---
+
+## Access Policy
+
+- Identity always comes from the verified bearer JWT. No REST route or MCP tool takes a user id, and every query filters by the caller.
+- Another user's order, cart or conversation returns **404**, not 403, so its existence is not revealed.
+- Logout and admin suspension bump `token_version`, which invalidates every older token at once.
+- `/api/admin/*` requires the `admin` or `superadmin` role. There is no public admin sign-up.
+- `POST /api/eval/token` creates a fresh, isolated user per call and is rate-limited.
+- Group-order guests hold a random key; only its SHA-256 is stored, and it travels in request bodies, never in URLs.
+
+---
+
+## Testing
+
+- **Backend** (`cd backend && npm test`, Vitest): unit tests for guardrails, ETA, the confirmation gate, lifecycle, grounding, pricing, tracking, the LLM fallback and ambient suggestions; integration tests for auth, access isolation, commerce, MCP, groups, checkout and hand-over. Tests that change rows refuse to run unless `DATABASE_URL` points at a local libSQL server.
+- **Frontend** (`cd frontend && npm test`, Vitest): 31 tests in `src/lib/mealTime.test.ts`:
+  - all five meal periods at controlled timestamps, in several time zones;
+  - vegetarian and Jain never seeing non-vegetarian dishes or prompts;
+  - budget as a hard limit, and a spread of prices when there is no budget;
+  - meal-period ranking and variety rules;
+  - real ids and prices kept from the source.
+- **Evals:** `cd backend && npm run evals` runs the 40 sample intents end to end. Results and their limits are in the README.
+
+---
+
+## Deployment
+
+| Piece | Where | Notes |
+|---|---|---|
+| Frontend | Vercel, https://twiggy-genie-henna-eight.vercel.app | Static Vite build with SPA fallback (`frontend/vercel.json`). Deploys on push to `main`. Build: `tsc --noEmit && vite build`. |
+| Backend and MCP | Vercel, https://twiggy-backend.vercel.app (`/mcp`, `/api/docs`, `/health`) | Express as a serverless function (`backend/vercel.json`, `backend/api/`). There are no background timers on Vercel, so the simulator advances an order when it is read, with a compare-and-set update. |
+| Alternative host | `backend/Dockerfile`, `backend/fly.toml` | Long-running Node.js 20 server. A 5-second timer runs the simulator. |
+| Database | Turso | `npm run db:migrate && npm run db:seed`. Migrations are additive. |
+
+Environment: `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `JWT_SECRET`, an LLM key (`GROQ_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`), `CORS_ORIGINS` and `PUBLIC_BASE_URL` for the backend; `VITE_API_URL` and `VITE_SITE_URL` for the frontend. Full lists are in the two `.env.example` files.
+
+---
+
+## Known Limits
+
+- **Eval pass rate and latency.** The last full run passed 14 of 40 intents with 0 safety violations. 24 intents were stopped by provider rate limits before Genie could act. Turns average about 33.6 s on the free Groq tier. The runner does not yet price `openai/gpt-oss-120b`, so cost is reported as not calculated, with token counts.
+- **The rider is simulated.** The route is real; the position, timing, delivery partner and customer are not.
+- **Photos.** The dataset has no dish photographs; the welcome screen and restaurant covers use per-cuisine photos.
+- **Time zones.** The welcome screen maps any delivery pin inside India's bounding box to `Asia/Kolkata`. That is correct for every city Twiggy serves, but the box also covers parts of neighbouring countries. Opening hours on the server use IST.
+- **3D city.** Building heights are estimated where Overture has none. Satellite imagery is upscaled beyond zoom 19. Street details are placed by rule, not from survey data.
+
+---
+
 ## Group Orders
 
 ```text

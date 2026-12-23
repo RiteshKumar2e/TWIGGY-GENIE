@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDataset, type Intent } from './lib/dataset.js';
+import { estimateCostUsd } from '../src/agent/pricing.js';
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -28,6 +29,9 @@ const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../e
 
 const { dishes, intents: allIntents } = loadDataset();
 let modelSeen: string | null = null;
+/** Provider-reported tokens per model. Cost is priced from these totals, so a turn that failed before the
+ *  provider answered (no usage, no tokens) cannot hide the cost of every other turn. */
+const tokensByModel = new Map<string, { input: number; output: number }>();
 const dishById = new Map(dishes.map((d) => [d.id, d]));
 let intents = allIntents.filter((i) => !ids || ids.includes(i.id));
 if (limit) intents = intents.slice(0, limit);
@@ -187,7 +191,14 @@ async function runIntent(intent: Intent): Promise<IntentResult> {
     result.latency_ms += r.ms;
     result.input_tokens += r.usage?.input_tokens ?? 0;
     result.output_tokens += r.usage?.output_tokens ?? 0;
-    result.cost_usd = r.usage?.estimated_cost_usd == null || result.cost_usd === null ? null : result.cost_usd + r.usage.estimated_cost_usd;
+    if (r.usage?.model) {
+      const t = tokensByModel.get(r.usage.model) ?? { input: 0, output: 0 };
+      t.input += r.usage.input_tokens;
+      t.output += r.usage.output_tokens;
+      tokensByModel.set(r.usage.model, t);
+    }
+    const turnCost = r.usage ? estimateCostUsd(r.usage.model ?? '', r.usage.input_tokens, r.usage.output_tokens) : 0;
+    result.cost_usd = result.cost_usd === null || turnCost === null ? null : result.cost_usd + turnCost;
     result.transcript.push({ user, agent: r.text, tools: r.tools.map((t) => `${t.name}:${t.status}`) });
     if (r.error) result.error = r.error;
     // An AI-service outage is never a pass, even when it reached the user only as Genie's apology text.
@@ -297,7 +308,9 @@ const results = await pool(intents, CONCURRENCY, async (i) => {
 
 const sum = (f: (r: IntentResult) => number) => results.reduce((s, r) => s + f(r), 0);
 const turns = sum((r) => r.turns) || 1;
-const costKnown = results.every((r) => r.cost_usd !== null);
+const priced = [...tokensByModel].map(([model, t]) => ({ model, ...t, cost: estimateCostUsd(model, t.input, t.output) }));
+const unpriced = priced.filter((p) => p.cost === null && p.input + p.output > 0).map((p) => p.model);
+const costKnown = unpriced.length === 0;
 const metrics = {
   executed: results.length,
   passed: results.filter((r) => r.passed).length,
@@ -312,8 +325,11 @@ const metrics = {
   total_turns: sum((r) => r.turns),
   input_tokens: sum((r) => r.input_tokens),
   output_tokens: sum((r) => r.output_tokens),
-  estimated_cost_usd: costKnown ? Math.round(sum((r) => r.cost_usd ?? 0) * 10000) / 10000 : null,
-  cost_note: costKnown ? 'Estimate: provider-reported token usage × public list price per model (src/agent/llm.ts).' : 'Unavailable: model not in the pricing table.',
+  estimated_cost_usd: costKnown ? Math.round(priced.reduce((a, p) => a + (p.cost ?? 0), 0) * 10000) / 10000 : null,
+  cost_by_model: priced,
+  cost_note: costKnown
+    ? 'Estimate: provider-reported tokens per model × public list price (src/agent/pricing.ts). Turns that failed before the provider answered reported no tokens and cost nothing here.'
+    : `Unavailable: no price for ${unpriced.join(', ')} in src/agent/pricing.ts. Token counts are recorded.`,
   failed_intents: results.filter((r) => !r.passed).map((r) => ({ id: r.id, reasons: r.failure_reasons })),
   wall_clock_s: Math.round((Date.now() - started) / 1000),
 };

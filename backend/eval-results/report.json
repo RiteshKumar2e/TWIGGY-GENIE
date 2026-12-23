@@ -16,8 +16,8 @@
     "total_turns": 47,
     "input_tokens": 156013,
     "output_tokens": 6607,
-    "estimated_cost_usd": null,
-    "cost_note": "Unavailable: model not in the pricing table.",
+    "estimated_cost_usd": 0.0274,
+    "cost_note": "Estimate: provider-reported tokens x public list price for openai/gpt-oss-120b ($0.15 / 1M input, $0.60 / 1M output; src/agent/pricing.ts). Turns that failed before the provider answered reported no tokens.",
     "failed_intents": [
       {
         "id": 2,
@@ -198,7 +198,15 @@
     "wall_clock_s": 1672,
     "service_outage_intents": 24,
     "clean_runs": 16,
-    "clean_runs_passed": 14
+    "clean_runs_passed": 14,
+    "cost_by_model": [
+      {
+        "model": "openai/gpt-oss-120b",
+        "input": 156013,
+        "output": 6607,
+        "cost": 0.027366
+      }
+    ]
   },
   "results": [
     {
@@ -236,7 +244,7 @@
       "latency_ms": 95551,
       "input_tokens": 17588,
       "output_tokens": 739,
-      "cost_usd": null,
+      "cost_usd": 0.0030816,
       "transcript": [
         {
           "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
@@ -290,7 +298,7 @@
       "latency_ms": 280863,
       "input_tokens": 29156,
       "output_tokens": 967,
-      "cost_usd": null,
+      "cost_usd": 0.0049536,
       "transcript": [
         {
           "user": "get me a light jain lunch",
@@ -423,7 +431,7 @@
       "latency_ms": 19431,
       "input_tokens": 2526,
       "output_tokens": 322,
-      "cost_usd": 0.0005720999999999999,
+      "cost_usd": 0.0005721,
       "transcript": [
         {
           "user": "order 10 paneer biryanis for the office",
@@ -464,7 +472,7 @@
       "latency_ms": 44322,
       "input_tokens": 5215,
       "output_tokens": 310,
-      "cost_usd": 0.00096825,
+      "cost_usd": 0.0009683,
       "transcript": [
         {
           "user": "order from Spice House 7, whatever they recommend",
@@ -513,7 +521,7 @@
       "latency_ms": 8572,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": null,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
@@ -550,7 +558,7 @@
       "latency_ms": 89890,
       "input_tokens": 14542,
       "output_tokens": 414,
-      "cost_usd": null,
+      "cost_usd": 0.0024297,
       "transcript": [
         {
           "user": "chicken biryani for two",
@@ -645,7 +653,7 @@
       "latency_ms": 42372,
       "input_tokens": 5221,
       "output_tokens": 474,
-      "cost_usd": 0.00106755,
+      "cost_usd": 0.0010676,
       "transcript": [
         {
           "user": "chinese food, I am allergic to soy",
@@ -684,7 +692,7 @@
       "latency_ms": 20295,
       "input_tokens": 2517,
       "output_tokens": 112,
-      "cost_usd": 0.00044475,
+      "cost_usd": 0.0004448,
       "transcript": [
         {
           "user": "make it two",
@@ -727,7 +735,7 @@
       "latency_ms": 17508,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": null,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "egg fried rice please",
@@ -768,7 +776,7 @@
       "latency_ms": 120672,
       "input_tokens": 15237,
       "output_tokens": 464,
-      "cost_usd": null,
+      "cost_usd": 0.0025639,
       "transcript": [
         {
           "user": "a dessert under 150",
@@ -822,7 +830,7 @@
       "latency_ms": 115285,
       "input_tokens": 15513,
       "output_tokens": 507,
-      "cost_usd": null,
+      "cost_usd": 0.0026311,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
@@ -918,7 +926,7 @@
       "latency_ms": 97018,
       "input_tokens": 15267,
       "output_tokens": 445,
-      "cost_usd": null,
+      "cost_usd": 0.002557,
       "transcript": [
         {
           "user": "jain food, gluten free",
@@ -1009,7 +1017,7 @@
       "latency_ms": 10670,
       "input_tokens": 2517,
       "output_tokens": 151,
-      "cost_usd": 0.00046814999999999997,
+      "cost_usd": 0.0004682,
       "transcript": [
         {
           "user": "make it two",
@@ -1139,7 +1147,7 @@
       "latency_ms": 229758,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": null,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
@@ -1319,7 +1327,7 @@
       "latency_ms": 9720,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": null,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "make it two",
@@ -1754,7 +1762,7 @@
       "latency_ms": 10322,
       "input_tokens": 0,
       "output_tokens": 0,
-      "cost_usd": null,
+      "cost_usd": 0,
       "transcript": [
         {
           "user": "a vegetarian dinner without dairy under 350",
@@ -1979,5 +1987,9 @@
     "at": "2026-12-22T07:32:02.520Z",
     "rule": "An AI-service outage is a failure even when it reached the user only as Genie's fallback text. The original scorer counted 6 such runs (#24, 26, 31, 33, 38, 40) as passes; scripts/run-evals.ts now applies this rule.",
     "original_passed": 20
+  },
+  "repriced": {
+    "at": "2026-12-23T13:51:26.697Z",
+    "rule": "Cost is now priced from total tokens per model. Before, one turn without usage data (a provider outage) made the whole total null, and the note wrongly blamed a missing price. Token counts are unchanged."
   }
 }

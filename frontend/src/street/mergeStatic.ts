@@ -39,7 +39,7 @@ export function mergeStaticMeshes(root: THREE.Object3D): THREE.BufferGeometry[] 
       const geos = list.map((m) => {
         const g = m.geometry.clone();
         g.applyMatrix4(m.matrix);
-        for (const k of Object.keys(g.morphAttributes)) delete g.morphAttributes[k];
+        g.morphAttributes = {};
         return g;
       });
       const merged = mergeGeometries(geos, false);

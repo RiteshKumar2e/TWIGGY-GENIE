@@ -80,6 +80,9 @@ const NECK_UNYAW = 0.5;
 const CLAVICLE_REACH = 0.35;
 /** Arms reach at most this fraction of their full length (a locked-straight elbow looks wrong). */
 const ARM_REACH = 0.97;
+/** Extra forward lean / shoulder yaw the rider may add to reach the grips (rad); see reachBody. */
+const REACH_LEAN_MAX = 0.3;
+const REACH_YAW_MAX = 0.4;
 
 type Side = 'L' | 'R';
 interface Limb {
@@ -374,6 +377,7 @@ export class RiderRig {
       h.turn('Bip01 Neck', upW, -torsoYaw * NECK_UNYAW);
     }
     h.root.updateMatrixWorld(true);
+    if (reach > 0) this.reachBody(latX, leanIn);
 
     const L2W = (x: number, y: number, z: number, out = new THREE.Vector3()) => f.lean.localToWorld(out.set(x, y, z));
     const dirW = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).transformDirection(f.lean.matrixWorld);
@@ -419,13 +423,7 @@ export class RiderRig {
         const grip = s === 'L' ? f.gripL : f.gripR;
         const save = [limb.upper, limb.lower, limb.end].map((b) => b.quaternion.clone());
         // Hand frame: fingers forward, a little down and out; palm facing down onto the grip.
-        const gq = grip.getWorldQuaternion(new THREE.Quaternion());
-        const fingers = new THREE.Vector3(sx * 0.12, -0.42, -1).normalize().applyQuaternion(gq);
-        const palm = new THREE.Vector3(0, -1, 0.25).applyQuaternion(gq);
-        palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
-        const gripW = worldPos(grip, new THREE.Vector3());
-        // Wrist: back from the grip along the fingers, and up off it by the palm's thickness + grip radius.
-        const wrist = gripW.clone().addScaledVector(fingers, -0.068).addScaledVector(palm, -0.043);
+        const { fingers, palm, wrist } = this.gripHand(s, grip);
         const pole = dirW(sx * 0.6, -0.55, 0.55);
         this.reachShoulder(s, limb, wrist);
         this.twoBone(limb, wrist, pole);
@@ -524,6 +522,56 @@ export class RiderRig {
         return true;
       default:
         return false;
+    }
+  }
+
+  /** Hand frame on a grip: fingers forward, a little down and out; palm down onto it; the wrist target. */
+  private gripHand(s: Side, grip: THREE.Object3D) {
+    const sx = s === 'L' ? -1 : 1;
+    const gq = grip.getWorldQuaternion(new THREE.Quaternion());
+    const fingers = new THREE.Vector3(sx * 0.12, -0.42, -1).normalize().applyQuaternion(gq);
+    const palm = new THREE.Vector3(0, -1, 0.25).applyQuaternion(gq);
+    palm.addScaledVector(fingers, -palm.dot(fingers)).normalize();
+    const gripW = worldPos(grip, new THREE.Vector3());
+    // Wrist: back from the grip along the fingers, and up off it by the palm's thickness + grip radius.
+    const wrist = gripW.clone().addScaledVector(fingers, -0.068).addScaledVector(palm, -0.043);
+    return { fingers, palm, wrist };
+  }
+
+  /**
+   * Bring both grips within reach with the body: what both arms lack is taken by leaning further
+   * forward, the difference between them by turning the shoulders (toward the far grip), each capped
+   * (REACH_LEAN_MAX, REACH_YAW_MAX); the head stays level and keeps looking ahead. A few passes, as
+   * each change moves both shoulders.
+   */
+  private reachBody(latX: THREE.Vector3, w: number) {
+    const h = this.h;
+    const upW = new THREE.Vector3(0, 1, 0).transformDirection(this.f.lean.matrixWorld);
+    const lack = (s: Side) => {
+      const limb = s === 'L' ? this.limbs.armL : this.limbs.armR;
+      const wrist = this.gripHand(s, s === 'L' ? this.f.gripL : this.f.gripR).wrist;
+      return worldPos(limb.upper, _v).distanceTo(wrist) - (limb.a + limb.b) * ARM_REACH;
+    };
+    let leanSum = 0;
+    let yawSum = 0;
+    for (let i = 0; i < 4; i++) {
+      const dL = lack('L');
+      const dR = lack('R');
+      if (Math.max(dL, dR) < 0.003) break;
+      // Shoulders sit ~0.45 m above the lower spine and ~0.18 m either side of it.
+      const both = Math.max(0, Math.min(dL, dR));
+      const lean = THREE.MathUtils.clamp((both / 0.45) * w, 0, REACH_LEAN_MAX - leanSum);
+      const yaw = THREE.MathUtils.clamp(((dR - dL) / 2 / 0.18) * w, -REACH_YAW_MAX - yawSum, REACH_YAW_MAX - yawSum);
+      if (Math.abs(lean) < 1e-4 && Math.abs(yaw) < 1e-4) break;
+      leanSum += lean;
+      yawSum += yaw;
+      h.turn('Bip01 Spine1', latX, -lean * 0.6);
+      h.turn('Bip01 Spine2', latX, -lean * 0.4);
+      h.turn('Bip01 Spine1', upW, yaw * 0.6);
+      h.turn('Bip01 Spine2', upW, yaw * 0.4);
+      h.turn('Bip01 Neck', latX, lean);
+      h.turn('Bip01 Neck', upW, -yaw * NECK_UNYAW);
+      h.root.updateMatrixWorld(true);
     }
   }
 

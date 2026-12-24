@@ -108,7 +108,7 @@ export interface StreetEngine {
 type RiderExtras = Partial<{
   update: (dt: number, s: { speed: number; steer: number; lean: number; braking: boolean }) => void;
   boxAnchor: () => THREE.Object3D | THREE.Vector3;
-  setPose: (state: 'riding' | 'stopped' | 'mounting' | 'dismounting' | 'idle', opts?: { progress?: number; t?: number }) => void;
+  setPose: (state: 'riding' | 'stopped' | 'mounting' | 'dismounting', opts?: { progress?: number; t?: number }) => void;
   sideSpot: () => { position: THREE.Vector3; heading: number };
 }>;
 /** Optional traffic API (traffic agent): nearest vehicle ahead on a lane. */
@@ -695,7 +695,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
     if (typeof rx.update === 'function') {
       // Pose state on the same server clocks as the pickup / hand-over choreography below: get off
       // before the rider walks away (pickup 1–3 s, door 1–3 s), get on after they come back (pickup
-      // 27–29.5 s, door 35.5–38 s), a foot on the road whenever the scooter stands still.
+      // 27–29.5 s, door 35.5–38 s), a foot on the road whenever the scooter stands still. While the
+      // walking figure is out, the rig stays at the end of getting off (under `body`, hidden with it).
       if (typeof rx.setPose === 'function') {
         const pk0 = pickupClock(tr, off);
         const h0 = handoverClock(tr, off);
@@ -704,10 +705,10 @@ export function startStreet(o: StreetOptions): StreetEngine {
         const still = stillFor > 0.35 ? 'stopped' : 'riding';
         const t0 = now / 1000;
         if (atPickup && pk0 >= 1 && pk0 < 3) rx.setPose('dismounting', { progress: (pk0 - 1) / 2, t: t0 });
-        else if (atPickup && pk0 >= 3 && pk0 < 27) rx.setPose('idle', { t: t0 });
+        else if (atPickup && pk0 >= 3 && pk0 < 27) rx.setPose('dismounting', { progress: 1, t: t0 });
         else if (atPickup && pk0 >= 27) rx.setPose('mounting', { progress: Math.min(1, (pk0 - 27) / 2.5), t: t0 });
         else if (!atPickup && h0 !== null && h0 >= 1 && h0 < 3) rx.setPose('dismounting', { progress: (h0 - 1) / 2, t: t0 });
-        else if (!atPickup && h0 !== null && h0 >= 3 && h0 < 35.5) rx.setPose('idle', { t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 3 && h0 < 35.5) rx.setPose('dismounting', { progress: 1, t: t0 });
         else if (!atPickup && h0 !== null && h0 >= 35.5 && h0 < 38) rx.setPose('mounting', { progress: (h0 - 35.5) / 2.5, t: t0 });
         else rx.setPose(still, { t: t0 });
       }

@@ -138,6 +138,7 @@ export function Landing() {
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [solidNav, setSolidNav] = useState(false);
   const [city, setCity] = useState<string>('Bengaluru');
+  const [restaurantArrows, setRestaurantArrows] = useState<HTMLDivElement | null>(null);
   const [cuisine, setCuisine] = useState<string | null>(null);
   const restaurants = usePublicSearch({ city, cuisine: cuisine ?? undefined, sort_by: 'rating', page_size: 12 });
 
@@ -255,7 +256,6 @@ export function Landing() {
                 <span data-hero-cta>
                   <Link to="/restaurants" className="inline-flex h-11 items-center gap-2 rounded-md bg-surface px-5 text-sm font-semibold text-ink transition-colors hover:bg-sage-light">Explore restaurants <ArrowRight className="size-4" /></Link>
                 </span>
-                <a data-hero-cta href="#how-it-works" className="text-sm font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">Discover how it works</a>
               </div>
             </div>
           </div>
@@ -269,7 +269,7 @@ export function Landing() {
           <div className="mx-auto max-w-7xl px-5 py-20 md:px-8 md:py-24">
             <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
               <EditorialHeading eyebrow="Explore by cuisine">Eight kitchens, one search.</EditorialHeading>
-              <p data-scroll className="max-w-sm text-sm leading-relaxed text-ink-soft">Choose a cuisine to see its best-rated restaurants below. Counts come straight from the menus we carry.</p>
+              <p data-scroll className="max-w-sm text-sm leading-relaxed text-ink-soft">Choose a cuisine to explore top-rated restaurants and dishes near you.</p>
             </div>
             <div className="mt-10" data-scroll>
               {isMobile ? (
@@ -329,8 +329,9 @@ export function Landing() {
         {/* 3 · Restaurants worth discovering (live) */}
         <section id="restaurants" className="scroll-mt-16 border-y border-line bg-surface">
           <div className="mx-auto max-w-7xl px-5 py-20 md:px-8 md:py-24">
-            <EditorialHeading eyebrow="Restaurants worth discovering">The best-rated tables near you.</EditorialHeading>
-            <div className="mt-8 flex flex-wrap items-center gap-2" role="group" aria-label="City">
+            <EditorialHeading eyebrow="Restaurants worth discovering">The top-rated restaurants near you.</EditorialHeading>
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="City">
               {CITIES.map((c) => (
                 <button key={c} type="button" onClick={() => setCity(c)} aria-pressed={city === c} className={`h-9 rounded-full border px-4 text-sm transition-colors ${city === c ? 'border-brand bg-brand text-surface' : 'border-line bg-surface text-ink-soft hover:border-sage hover:text-ink'}`}>
                   {c}
@@ -341,6 +342,9 @@ export function Landing() {
                   {cuisine} <X className="size-3.5" aria-label="Clear cuisine" />
                 </button>
               )}
+            </div>
+            {/* The restaurant carousel's prev/next buttons, level with the city pills. */}
+            <div ref={setRestaurantArrows} className="ml-auto" />
             </div>
             <div className="mt-8 min-h-[22rem]">
               {restaurants.isLoading && (
@@ -370,10 +374,11 @@ export function Landing() {
                   options={RESTAURANT_SLIDER}
                   getKey={(r) => r.restaurant_id}
                   render={(r) => <RestaurantCard r={r} to={{ to: `/restaurants/${r.restaurant_id}` }} />}
+                  controlsIn={restaurantArrows}
                 />
               )}
             </div>
-            <p className="mt-4 text-xs text-muted">Delivery times are estimated from the city centre; your address gives a precise figure at checkout. Restaurant cards use cuisine photography.</p>
+            <p className="mt-6 text-xs text-muted">Delivery times are estimated from the city centre. Enter your address at checkout for exact times. Images are for illustrative purposes.</p>
           </div>
         </section>
 
@@ -399,7 +404,7 @@ export function Landing() {
                 ))}
               </dl>
               <p id="allergen-note" data-scroll className="mt-6 scroll-mt-24 border-l-2 border-brand pl-4 text-xs leading-relaxed text-muted">
-                Allergen filtering uses the allergen information restaurants provide. Kitchens can make mistakes; if an allergy is severe, check with the restaurant.
+                Allergen filtering relies on information provided by restaurants. Because kitchen environments vary, please confirm directly with the restaurant if you have a severe allergy.
               </p>
             </div>
           </div>
@@ -420,9 +425,9 @@ export function Landing() {
           <GranimSurface className="mx-auto max-w-7xl rounded-2xl">
             <div className="grid gap-12 px-5 py-16 md:grid-cols-[0.9fr_1.1fr] md:gap-16 md:px-12 md:py-20">
               <div>
-                <EditorialHeading eyebrow="Ordering with Genie">Say what you're hungry for. Genie does the legwork.</EditorialHeading>
+                <EditorialHeading eyebrow="Meet Genie">Say what you're hungry for. Genie does the legwork.</EditorialHeading>
                 <p data-scroll className="mt-5 max-w-md text-[15px] leading-relaxed text-ink-soft">
-                  Genie is a faster way to order: it searches, builds the cart and prepares the order using the same menus, filters and checkout as the rest of Twiggy. It never places an order on its own.
+                  Genie is a faster way to order: it searches, builds your cart, and prepares your order from your favorite spots. You always review and confirm before checkout.
                 </p>
                 <Link data-scroll {...go('/genie')} className="mt-7 inline-flex h-11 items-center gap-2 rounded-md bg-brand px-5 text-sm font-medium text-surface transition-colors hover:bg-brand-deep">
                   Order with Genie <ArrowRight className="size-4" />
@@ -451,7 +456,7 @@ export function Landing() {
               <PlateShowcase />
             </div>
             <div className="order-1 md:order-2">
-              <EditorialHeading eyebrow="Order with confidence">What you see is exactly what you order.</EditorialHeading>
+              <EditorialHeading eyebrow="Order with confidence">What you see is exactly what you get.</EditorialHeading>
               <dl data-scroll="stagger" className="mt-8 space-y-6">
                 <div>
                   <dt className="text-[15px] font-semibold text-ink">Review the whole cart</dt>

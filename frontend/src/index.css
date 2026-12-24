@@ -18,15 +18,15 @@
   --color-sage: #a8b9a3;        /* soft accent, inactive marks */
   --color-sage-light: #dce5d7;  /* pale accent */
 
-  --color-brand: #647c68;       /* primary actions, active states */
-  --color-brand-deep: #506957;  /* hover */
+  --color-brand: #546b58;       /* primary actions, active states (darkened #647C68 for AA contrast: ≥4.8:1 on every light surface and under white text) */
+  --color-brand-deep: #435a49;  /* hover (kept a visible step darker than brand) */
   --color-brand-soft: #e7ede3;  /* selected backgrounds */
 
   --color-ink: #26342b;         /* main text */
   --color-ink-soft: #3d4b41;    /* body text */
   --color-muted: #68746a;       /* secondary text */
 
-  --color-success: #557a5c;
+  --color-success: #476b4e;     /* darkened #557A5C for AA contrast on success-soft (5.0:1) */
   --color-success-soft: #e4ede3;
   --color-warning: #8f6c35;     /* darkened #B18A4E for AA contrast on light backgrounds */
   --color-warning-soft: #f5eddf;

@@ -55,6 +55,13 @@ const KINDS: Kind[] = [
   { id: 'proc-auto', length: 2.7, weight: 18, wheelAxis: 'x', wheelR: 0.22, maxV: 0.7 },
 ];
 const isProc = (id: string): id is ProcKind => id.startsWith('proc-');
+/** Bus liveries, [lower body, upper body and roof] (sRGB): state-transport greens, reds and blues. */
+const BUS_LIVERIES: Array<[number, number]> = [
+  [0x2f7d4f, 0xe7dcc0],
+  [0xa8322a, 0xe9dfc6],
+  [0x2b5c8f, 0xdfe4e8],
+  [0xd9822b, 0xece3cc],
+];
 
 /** A collider fitted to the model: half length / half width of its ground footprint, and the footprint centre in the model's frame. */
 interface Dims { hl: number; hw: number; cx: number; cz: number }
@@ -257,6 +264,25 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
           (m.material as THREE.MeshStandardMaterial).color.copy(tint);
           (m.material as THREE.Material).userData.perVehicle = true;
         }
+      });
+    }
+    // Buses: a two-tone livery per bus, on the named paint materials (busmaterials.mjs).
+    if (kind.id === 'bus') {
+      const livery = BUS_LIVERIES[Math.floor(r() * BUS_LIVERIES.length)]!;
+      const paint = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+      obj.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const src = m.isMesh ? (m.material as THREE.MeshStandardMaterial) : null;
+        const want = src?.name === 'paint-lower' ? livery[0] : src?.name === 'paint-upper' ? livery[1] : null;
+        if (!src || want === null) return;
+        let c = paint.get(src);
+        if (!c) {
+          c = src.clone();
+          c.color.setHex(want);
+          c.userData.perVehicle = true;
+          paint.set(src, c);
+        }
+        m.material = c;
       });
     }
     obj.visible = false;

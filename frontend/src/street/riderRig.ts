@@ -365,13 +365,13 @@ export class RiderRig {
     h.turn('Bip01 Neck', latX, lean * 0.45);
     h.turn('Bip01 Head', latX, lean * 0.4);
     // Into the turn: shoulders follow the handlebar (more once fully seated and riding).
-    const yaw = this.steerAngle() * TORSO_YAW * leanIn;
-    if (yaw !== 0) {
+    const torsoYaw = this.steerAngle() * TORSO_YAW * leanIn;
+    if (torsoYaw !== 0) {
       const upW = _v.set(0, 1, 0).transformDirection(f.lean.matrixWorld).clone();
-      h.turn('Bip01 Spine', upW, yaw * 0.4);
-      h.turn('Bip01 Spine1', upW, yaw * 0.35);
-      h.turn('Bip01 Spine2', upW, yaw * 0.25);
-      h.turn('Bip01 Neck', upW, -yaw * NECK_UNYAW);
+      h.turn('Bip01 Spine', upW, torsoYaw * 0.4);
+      h.turn('Bip01 Spine1', upW, torsoYaw * 0.35);
+      h.turn('Bip01 Spine2', upW, torsoYaw * 0.25);
+      h.turn('Bip01 Neck', upW, -torsoYaw * NECK_UNYAW);
     }
     h.root.updateMatrixWorld(true);
 

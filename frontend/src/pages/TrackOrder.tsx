@@ -11,7 +11,7 @@ import { OrderTimeline } from '../components/OrderTimeline';
 import { PayAtDoor } from '../components/PayAtDoor';
 import { RideProgress } from '../components/RideProgress';
 import { ErrorNote, Spinner } from '../components/ui';
-import { displayedRider } from '../lib/displayedRider';
+import { displayedRider, fmtRemaining } from '../lib/displayedRider';
 
 // MapLibre is large; load it only on this page.
 const DeliveryMap = lazy(() => import('../components/DeliveryMap').then((m) => ({ default: m.DeliveryMap })));
@@ -107,7 +107,7 @@ export function TrackOrderPage() {
                       const shown = displayedRider(t.order_id);
                       const min = shown ? shown.etaMin : t.eta_minutes;
                       const km = shown ? shown.remainingM / 1000 : t.remaining_distance_km;
-                      return [min != null ? `${min} min` : null, km != null ? `${km.toFixed(1)} km left` : null].filter(Boolean).join(' · ');
+                      return [min != null ? `${min} min` : null, km != null ? `${fmtRemaining(km * 1000)} left` : null].filter(Boolean).join(' · ');
                     })()}
                   </div>
                 )}

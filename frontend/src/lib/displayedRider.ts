@@ -10,11 +10,21 @@ export interface DisplayedRider {
   frac: number;
   remainingM: number;
   etaMin: number;
+  /** Its doorstep scene is over (until then the page keeps the street view, even if the server's
+   * schedule already says delivered: the displayed scooter may still be on its way). */
+  done: boolean;
   /** performance.now() of this value. */
   at: number;
 }
 
 let current: DisplayedRider | null = null;
+
+/** Distance left along the route: km with one decimal far out, metres near the door, never "0.0 km". */
+export function fmtRemaining(m: number): string {
+  if (m >= 1000) return `${(m / 1000).toFixed(1)} km`;
+  if (m >= 100) return `${Math.round(m / 10) * 10} m`;
+  return `${Math.max(1, Math.round(m))} m`;
+}
 
 export function publishDisplayedRider(r: DisplayedRider | null) {
   current = r;

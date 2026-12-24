@@ -8,6 +8,7 @@ import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, 
 import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
+import { displayedRider } from '../lib/displayedRider';
 import { prefetchStreet, prefetchStreetAssets } from '../street/streetData';
 import { StreetBoundary, webglAvailable } from '../street/StreetBoundary';
 import { RouteSketch } from './RouteSketch';
@@ -607,7 +608,12 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const StreetScene = useMemo(lazyStreetScene, [sceneKey]);
   const [viewChoice, setViewChoice] = useState<ViewChoice>('auto');
-  const [handoverOver, setHandoverOver] = useState(false);
+  const [handoverOver, setHandoverOver] = useState(() => {
+    // From the server's schedule on first render (a page opened after the delivery never flashes 3D).
+    const c = handoverClock(tracking, 0);
+    const done = tracking.state === 'delivered' || tracking.state === 'cancelled';
+    return c !== null ? c >= HANDOVER_SECONDS || (done && c < 0) : done;
+  });
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
   const [satellite, setSatellite] = useState(loadSatellitePref);
   const satelliteRef = useRef(satellite);
@@ -659,12 +665,21 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       const c = handoverClock(t, offset.current);
       const done = t.state === 'delivered' || t.state === 'cancelled';
       // Delivered is final, even if the schedule says the hand-over has not started.
-      setHandoverOver(c !== null ? c >= HANDOVER_SECONDS || (done && c < 0) : done);
-      return c;
+      const serverOver = c !== null ? c >= HANDOVER_SECONDS || (done && c < 0) : done;
+      // ...but while the street view shows a rider still riding to the door (or in its door scene),
+      // the delivery is not over on screen yet: keep the street view until that scene has played out.
+      const shown = displayedRider(t.order_id);
+      const over = serverOver && t.state !== 'cancelled' && shown ? shown.done : serverOver; // (a && b && c) ? …
+      setHandoverOver(over);
+      return { c, waiting: serverOver && !over };
     };
-    const c = check();
-    if (c === null || c >= HANDOVER_SECONDS) return;
-    const id = setTimeout(check, (HANDOVER_SECONDS - c) * 1000 + 400);
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const again = () => {
+      const r = check();
+      if (r.waiting) id = setTimeout(again, 500);
+      else if (r.c !== null && r.c < HANDOVER_SECONDS) id = setTimeout(again, (HANDOVER_SECONDS - r.c) * 1000 + 400);
+    };
+    again();
     return () => clearTimeout(id);
   }, [tracking.state, tracking.handover?.arrived_at, tracking.handover?.ends_at, tracking.computed_at]);
   // The server stamps every view; the gap to this device's clock keeps the per-frame formula in step.
@@ -1079,7 +1094,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   };
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
   // The rider is on the road or at the door: the street view's moment.
-  const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door' || tracking.state === 'at_restaurant');
+  const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door' || tracking.state === 'at_restaurant' || tracking.state === 'delivered');
   const streetView = !streetUnavailable && !webglError && (viewChoice === 'street' || (viewChoice === 'auto' && streetMoment));
   // Delivery confirmed and the hand-over over: back to the automatic choice, i.e. the completed overview.
   useEffect(() => {

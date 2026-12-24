@@ -5,7 +5,7 @@ import { Bike, ChefHat, Home } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { liveProgress } from '../lib/route';
 import { gsap, prefersReducedMotion } from '../animations/gsap/presets';
-import { displayedRider } from '../lib/displayedRider';
+import { displayedRider, fmtRemaining } from '../lib/displayedRider';
 
 /** Number that tweens to each new value with GSAP instead of jumping. */
 function Tween({ value, format }: { value: number; format: (n: number) => string }) {
@@ -29,7 +29,7 @@ function Tween({ value, format }: { value: number; format: (n: number) => string
   return <span ref={ref}>{format(shown.current)}</span>;
 }
 
-const km = (n: number) => `${n.toFixed(1)} km`;
+const km = (n: number) => fmtRemaining(n * 1000);
 const mins = (n: number) => `${Math.max(0, Math.round(n))} min`;
 
 /**
@@ -119,7 +119,7 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
         <div className="rounded-lg bg-subtle/70 p-3">
           <div className="text-xs text-muted">Distance left</div>
           <div className="text-lg font-semibold tabular-nums text-ink">
-            {leftKm != null ? <Tween value={Math.round(leftKm * 10) / 10} format={km} /> : '—'}
+            {leftKm != null ? <Tween value={leftKm >= 1 ? Math.round(leftKm * 10) / 10 : Math.round(leftKm * 1000) / 1000} format={km} /> : '—'}
           </div>
           {totalKm !== null && <div className="text-xs text-muted">{km(totalKm)} by road</div>}
         </div>

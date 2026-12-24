@@ -260,7 +260,8 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
       {ready && notice && <div className="absolute inset-x-2 top-14 mx-auto w-fit max-w-sm rounded-md bg-surface/95 px-2 py-1 text-center text-[11px] text-ink-soft shadow-sm" role="note">{notice}</div>}
       {debug && stats && (
         <pre className="pointer-events-none absolute right-2 top-14 rounded bg-black/60 p-2 text-[10px] leading-tight text-white">
-          {`${stats.fps} fps · ${stats.drawCalls} draws · ${(stats.triangles / 1000).toFixed(0)}k tris\nload ${stats.loadMs ?? '…'} ms · geo ${stats.geometries} · tex ${stats.textures}\nroads ${stats.roads} · bldg ${stats.buildings} · junc ${stats.junctions} · signals ${stats.signals}\ncars ${stats.vehiclesVisible} · people ${stats.pedestriansVisible} · ${stats.phase}${stats.missing.length ? `\nmissing: ${stats.missing.join(', ')}` : ''}\ndata ${source?.source ?? '…'} · try ${attempt}`}
+          {`${stats.fps} fps · ${stats.drawCalls} draws · ${(stats.triangles / 1000).toFixed(0)}k tris\nload ${stats.loadMs ?? '…'} ms · geo ${stats.geometries} · tex ${stats.textures}\nroads ${stats.roads} · bldg ${stats.buildings} · junc ${stats.junctions} · signals ${stats.signals}\ncars ${stats.vehiclesVisible} · people ${stats.pedestriansVisible} · ${stats.phase}
+${stats.rider}${stats.missing.length ? `\nmissing: ${stats.missing.join(', ')}` : ''}\ndata ${source?.source ?? '…'} · try ${attempt}`}
         </pre>
       )}
       {ready && <RouteOverview tracking={tracking} register={registerOverview} debug={debug} />}

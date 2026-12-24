@@ -3,7 +3,8 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import type { RiderFix } from './engine';
-import { publishDisplayedRider } from '../lib/displayedRider';
+import { fmtRemaining, publishDisplayedRider } from '../lib/displayedRider';
+import { B_COMF } from './riderMotion';
 
 /**
  * The route overview under the 3D street view: the whole road route, the restaurant, the door, the
@@ -52,36 +53,37 @@ export function RouteOverview({ tracking, register, debug }: {
 
   useEffect(() => {
     if (!geo) return;
-    const fmtKm = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
-    const put = (fix: Pick<RiderFix, 'lng' | 'lat' | 'frac' | 'remainingM' | 'speed' | 'state' | 'signal'>) => {
+    const put = (fix: Pick<RiderFix, 'lng' | 'lat' | 'frac' | 'remainingM' | 'speed' | 'state' | 'signal'> & Partial<Pick<RiderFix, 'paceMps' | 'stopReason' | 'targetMps' | 'sceneDone'>>) => {
       const t = live.current;
       const here = along(route, geo.cum, fix.frac);
       const trail = [...here.travelled.slice(0, -1), [fix.lng, fix.lat] as LngLat];
       done.current?.setAttribute('points', trail.map(geo.proj).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
       const [x, y] = geo.proj([fix.lng, fix.lat]);
       marker.current?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-      const riding = t.state === 'in_transit' || t.state === 'arriving';
-      if (left.current) left.current.textContent = t.state === 'delivered' ? 'Delivered' : `${fmtKm(fix.remainingM)} left`;
-      // ETA from the displayed rider's distance at the server's planned pace, so it stays consistent
-      // with what the views show (it grows a little while the rider waits at a red light).
-      const pace = t.remaining_distance_km && t.eta_minutes ? (t.remaining_distance_km * 1000) / (t.eta_minutes * 60) : 6.7;
-      const v = Math.min(15, Math.max(3, pace));
-      const etaMin = Math.max(1, Math.ceil(fix.remainingM / v / 60));
-      if (eta.current) eta.current.textContent = riding ? `ETA ~${etaMin} min` : '';
-      if (fix.state !== 'idle') publishDisplayedRider({ orderId: t.order_id, frac: fix.frac, remainingM: fix.remainingM, etaMin, at: performance.now() });
+      // Everything below describes the DISPLAYED rider (the same one the 3D view draws), not the
+      // server's own timing: the overview, the 3D scene and the numbers can never disagree.
+      const parked = fix.state === 'parked';
+      const before = t.state === 'at_restaurant' || t.state === 'awaiting_dispatch';
+      const riding = !before && !parked && fix.state !== 'idle';
+      if (left.current) left.current.textContent = parked ? (t.state === 'delivered' ? 'Delivered' : 'Arrived') : `${fmtRemaining(fix.remainingM)} left`;
+      // ETA: remaining distance along the route at the rider's own planned pace (a red light makes it grow).
+      const v = Math.min(11.1, Math.max(4, fix.paceMps ?? 6.7));
+      const etaSec = fix.remainingM / v;
+      const etaMin = Math.max(1, Math.ceil(etaSec / 60));
+      if (eta.current) eta.current.textContent = riding ? (etaSec < 60 ? 'ETA < 1 min' : `ETA ~${etaMin} min`) : '';
+      if (fix.state !== 'idle') publishDisplayedRider({ orderId: t.order_id, frac: fix.frac, remainingM: fix.remainingM, etaMin, done: fix.sceneDone ?? false, at: performance.now() });
       const stoppedRed = fix.state === 'signal' && fix.speed < 0.3 && fix.signal?.state !== 'green';
-      const label = t.state === 'delivered' ? 'Order delivered'
-        : t.state === 'at_door' ? 'Rider at your door'
-        : t.state === 'at_restaurant' || t.state === 'awaiting_dispatch' ? 'At the restaurant'
+      const label = parked ? (t.state === 'delivered' ? 'Order delivered' : 'Rider at your door')
+        : before ? 'At the restaurant'
         : stoppedRed ? 'Waiting at a red light'
         : fix.state === 'follow' && fix.speed < 0.5 ? 'Waiting in traffic'
-        : t.state === 'arriving' ? 'Arriving' : 'On the way';
+        : fix.state === 'arrive' || fix.remainingM < 150 ? 'Arriving' : 'On the way';
       if (status.current) status.current.textContent = label;
       if (dbg.current) {
-        const brake = (fix.speed * fix.speed) / (2 * 3.2);
+        const brake = (fix.speed * fix.speed) / (2 * B_COMF);
         const sg = fix.signal;
         const ok = !sg || sg.state === 'green' || sg.distM > brake + 1;
-        dbg.current.textContent = `state ${fix.state} · v ${fix.speed.toFixed(1)} m/s · next signal ${sg ? `#${sg.id} ${sg.state} in ${sg.distM.toFixed(1)} m` : 'none'} · brake ${brake.toFixed(1)} m · ${ok ? 'may go' : 'must stop'}`;
+        dbg.current.textContent = `state ${fix.state} · stop ${fix.stopReason ?? 'none'} · v ${(fix.speed * 3.6).toFixed(0)}/${((fix.targetMps ?? 0) * 3.6).toFixed(0)} km/h · next signal ${sg ? `#${sg.id} ${sg.state} in ${sg.distM.toFixed(1)} m` : 'none'} · brake ${brake.toFixed(1)} m · ${ok ? 'may go' : 'must stop'}`;
       }
     };
     // Before the 3D scene reports (still loading): the server's position.

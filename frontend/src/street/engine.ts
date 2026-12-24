@@ -36,7 +36,7 @@ import { pbr, disposeTextures } from './materials';
 import { disposeAssets } from './assets';
 import { angleDelta, damp } from './coords';
 import { buildRiderPath, buildRouteModel, type RiderPath } from './riderRoute';
-import { FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
+import { B_COMF, FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
 import { SimClock } from './simClock';
 import { CameraRig, type CameraMode, type CameraState } from './camera';
 import { attachDebugOverlay, debugOn } from './debugOverlay'; // [city]
@@ -57,6 +57,8 @@ export interface StreetStats {
   loadMs: number | null;
   missing: string[];
   phase: string;
+  /** Displayed rider (one line): state, stop reason, speed / target / pace, distance, next signal, server gap. */
+  rider: string;
 }
 export interface StreetOptions {
   el: HTMLElement;
@@ -85,6 +87,9 @@ export interface MotionSnapshot {
   budget: number;
   tRem: number | null;
   state: string;
+  stopReason: string | null;
+  vPace: number;
+  vTarget: number;
   split: number;
   filtering: boolean;
   simulated: boolean;
@@ -120,8 +125,15 @@ export interface RiderFix {
   remainingM: number;
   /** m/s */
   speed: number;
-  /** Motion state (cruise, signal, follow, filter, curve, catchup, idle, real). */
+  /** Motion state (idle, cruise, curve, follow, signal, filter, arrive, parked, real). */
   state: string;
+  /** Why the rider is (about to be) stationary: signal, traffic, destination, not_started, or null. */
+  stopReason: string | null;
+  /** The rider's planned open-road pace and its current target speed (m/s). */
+  paceMps: number;
+  targetMps: number;
+  /** The displayed rider's own doorstep scene has played out (the street view may close). */
+  sceneDone: boolean;
   /** Next signal-controlled stop line on the rider's path. */
   signal: { id: number; state: 'green' | 'amber' | 'red'; distM: number } | null;
 }
@@ -587,6 +599,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
   const subjectPos = new THREE.Vector3();
   const rx = rider as typeof rider & RiderExtras;
   let stillFor = 0;
+  let doorLate = -1;
+  let rodeIntoDoor = false;
   const tl = () => traffic as (Traffic & TrafficLead) | null;
 
   const walk = (h: Human, from: V2, to: V2, u: number, metresBase = 0) => {
@@ -628,7 +642,9 @@ export function startStreet(o: StreetOptions): StreetEngine {
     const nowMs = Date.now();
     const serverT = (nowMs + off) / 1000;
     const simulated = (tr as Tracking & { simulated?: boolean }).simulated !== false;
-    const moving = tr.state === 'in_transit' || tr.state === 'arriving';
+    // The ride has started (the displayed rider keeps riding to the door even after the server's own
+    // timing has it there: the hand-over below waits for the scooter to actually park).
+    const moving = tr.state === 'in_transit' || tr.state === 'arriving' || tr.state === 'at_door' || tr.state === 'delivered';
     if (!signalsTuned && net) signalsTuned = tuneSignals(tr);
 
     // ── The authority: where the server says the rider is (same maths as the overview map) ──
@@ -670,8 +686,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
         canFilter: p.hw >= 3,
       };
       if (tick.gap) {
-        // Background tab / sleep: jump to the authority, no fast-forward, camera cut.
-        motion.resync(lAuth, vAuth, p.len);
+        // Background tab / sleep: jump forward to the server's position (never backwards), camera cut.
+        motion.resync(Math.max(motion.l, lAuth), vAuth, p.len);
         cam.snap();
       } else motion.update(dt, tick.steps, env);
 
@@ -705,7 +721,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       curv = ps.k;
       snap = {
         t: clock.time, l: motion.l, v: motion.v, a: motion.a, lAuth, vAuth, lag: motion.lag, budget: motion.budget, tRem,
-        state: motion.state, split: motion.split, filtering: motion.filtering, simulated, x: rxp, z: rzp, heading, len: p.len,
+        state: motion.state, stopReason: motion.stopReason, vPace: motion.vPace, vTarget: motion.vTarget, split: motion.split, filtering: motion.filtering, simulated, x: rxp, z: rzp, heading, len: p.len,
         camera: cam.state(), stats: motion.stats,
       };
       if (debug && clock.time - logAt >= 0.25) {
@@ -722,6 +738,19 @@ export function startStreet(o: StreetOptions): StreetEngine {
     // Lean into turns: tan(lean) = v²·κ / g, subtle, smoothed.
     const wantLean = THREE.MathUtils.clamp(Math.atan((speed * speed * curv) / 9.81), -0.3, 0.3);
     lean += (wantLean - lean) * damp(5, dt);
+    // ── Hand-over clock, gated on the displayed scooter actually being parked at the door ──
+    // The server's clock starts when ITS rider arrives; ours may still be riding (a red light, a
+    // queue). The door scene then starts when the scooter parks, shifted by how late it was, so nobody
+    // knocks while the scooter is still a street away. A page opened after the fact shows it as done.
+    const hServer = handoverClock(tr, off);
+    const atDoor = !path || motion.l >= path.len - 0.05;
+    if (hServer === null) {
+      doorLate = 0;
+      rodeIntoDoor = false;
+    } else if (!atDoor) rodeIntoDoor = true;
+    else if (rodeIntoDoor && doorLate < 0) doorLate = Math.max(0, hServer);
+    const hGate = hServer === null ? null : !atDoor ? null : rodeIntoDoor ? hServer - Math.max(0, doorLate) : hServer;
+    if (hServer === null || !atDoor) doorLate = -1;
     rider.root.position.set(rxp, 0, rzp);
     rider.root.rotation.y = heading;
     rider.lean.rotation.z = -lean;
@@ -732,7 +761,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       // walking figure is out, the rig stays at the end of getting off (under `body`, hidden with it).
       if (typeof rx.setPose === 'function') {
         const pk0 = pickupClock(tr, off);
-        const h0 = handoverClock(tr, off);
+        const h0 = hGate;
         const atPickup = pk0 !== null && pk0 < PICKUP_SECONDS && tr.state === 'at_restaurant';
         stillFor = speed < 0.3 ? stillFor + dt : speed > 0.8 ? 0 : stillFor;
         const still = stillFor > 0.35 ? 'stopped' : 'riding';
@@ -755,7 +784,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     const pk = pickupClock(tr, off);
     const pickingUp = pk !== null && pk < PICKUP_SECONDS && tr.state === 'at_restaurant';
     // ── Doorstep hand-over, on the server's hand-over clock ──
-    const h = handoverClock(tr, off);
+    const h = hGate;
     let walkTarget: THREE.Object3D | null = null;
     phase = tr.state;
     if (staff && !pickingUp) staff.root.visible = false;
@@ -939,7 +968,9 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const pa = path.pose(Math.min(path.len, motion.l + 14 + speed * 1.2));
       headingAhead = threeHeading(pa.dx, pa.dz);
     }
-    const handoverDone = tr.state === 'delivered' || (h !== null && h >= 33.5);
+    // Done when our own door scene has played out, or the server says delivered and our scooter is
+    // parked with no scene to play (a page opened after the hand-over).
+    const handoverDone = (h !== null && h >= 33.5) || (tr.state === 'delivered' && atDoor && (h === null || !rodeIntoDoor));
     cam.update(realDt, {
       subject: subjectPos,
       walking,
@@ -984,6 +1015,10 @@ export function startStreet(o: StreetOptions): StreetEngine {
         remainingM: len > 0 ? Math.max(0, len - l) : Math.max(0, (1 - frac) * rm.totalKm * 1000),
         speed,
         state: motion.state,
+        stopReason: motion.stopReason,
+        paceMps: motion.vPace,
+        targetMps: motion.vTarget,
+        sceneDone: handoverDone,
         signal,
       });
     }
@@ -1005,6 +1040,14 @@ export function startStreet(o: StreetOptions): StreetEngine {
         loadMs,
         missing: [...new Set(missing)],
         phase,
+        rider: (() => {
+          if (!path) return 'rider: street not built';
+          const st = pathStops.find((q) => q.l >= motion.l + FRONT - 1);
+          const sig = st ? `#${st.junction.id} ${signalState(st.junction, st.phaseA, (Date.now() + o.offsetMs()) / 1000)} in ${(st.l - motion.l - FRONT).toFixed(1)} m · brake ${((motion.v * motion.v) / (2 * B_COMF)).toFixed(1)} m` : 'none';
+          return `rider ${motion.state} · stop ${motion.stopReason ?? 'none'} · ${(motion.v * 3.6).toFixed(0)}/${(motion.vTarget * 3.6).toFixed(0)} km/h (pace ${(motion.vPace * 3.6).toFixed(0)}) · a ${motion.a.toFixed(2)}
+ℓ ${motion.l.toFixed(0)}/${path.len.toFixed(0)} m · lat ${motion.split.toFixed(2)} · server ahead ${motion.lag.toFixed(0)} m · reds ${motion.stats.redStops}
+signal ${sig}`;
+        })(),
       };
       (window as unknown as { __street?: StreetStats }).__street = stats;
       o.onStats?.(stats);

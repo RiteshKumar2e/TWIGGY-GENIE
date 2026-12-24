@@ -190,7 +190,7 @@ function Lab() {
       <pre className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-black/60 p-2 text-[11px] leading-tight text-white" id="lab-readout">
         {`${status}\nstate ${info.state} · ride t ${info.vt.toFixed(1)} s · leg ${LEG} s · ${info.paused ? 'PAUSED' : `${info.speed}×`}\n`}
         {m
-          ? `v ${(m.v * 3.6).toFixed(1)} km/h · a ${m.a.toFixed(2)} · ${m.state}${m.filtering ? ' (filtering)' : ''}\nℓ ${m.l.toFixed(1)} / ${m.len.toFixed(0)} m · auth ${m.lAuth.toFixed(1)} · lag ${m.lag.toFixed(1)} m (budget ${m.budget.toFixed(0)})\ncamera ${m.camera} · red stops ${m.stats.redStops} · creeps ${m.stats.redCreeps} · filters ${m.stats.filters} · resyncs ${m.stats.resyncs}`
+          ? `v ${(m.v * 3.6).toFixed(1)} km/h · a ${m.a.toFixed(2)} · ${m.state}${m.filtering ? ' (filtering)' : ''}\nℓ ${m.l.toFixed(1)} / ${m.len.toFixed(0)} m · auth ${m.lAuth.toFixed(1)} · server ahead by ${m.lag.toFixed(0)} m\ncamera ${m.camera} · red stops ${m.stats.redStops} · stop ${m.stopReason ?? "none"} · pace ${(m.vPace * 3.6).toFixed(0)} km/h · filters ${m.stats.filters} · resyncs ${m.stats.resyncs}`
           : ''}
       </pre>
       <div className="pointer-events-none absolute bottom-0 right-0 z-10 bg-black/40 px-2 py-0.5 text-[10px] text-white">Route © OpenStreetMap contributors (ODbL) via OSRM · OpenFreeMap · Overture Maps</div>

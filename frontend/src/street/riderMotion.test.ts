@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRONT, RiderMotion, type LeadInfo, type MotionEnv, type StopInfo } from './riderMotion';
+import { A_MAX, B_HARD, FRONT, RiderMotion, V_MAX, V_MIN_CRUISE, type LeadInfo, type MotionEnv, type StopInfo } from './riderMotion';
 
 /** A straight road of `len` metres; authority moves at vAuth from t = 0 (with a gentle start). */
 function run(opts: {
@@ -31,7 +31,7 @@ function run(opts: {
       lAuth,
       vAuth: (authAt(t + 0.5) - authAt(t - 0.5 < 0 ? 0 : t - 0.5)) / (t - 0.5 < 0 ? t + 0.5 : 1),
       tRem: Math.max(0, duration - t),
-      moving: opts.moving ? opts.moving(t) : lAuth < len,
+      moving: opts.moving ? opts.moving(t) : true, // the ride has started (the server reaching the door does not stop a rider still on the way)
       simulated: opts.simulated ?? true,
       len,
       vLimit: opts.vLimit ?? (() => 60),
@@ -51,13 +51,40 @@ function run(opts: {
 }
 
 describe('RiderMotion', () => {
-  it('tracks the server smoothly at a realistic speed and never runs ahead', () => {
-    const { m, log } = run({ seconds: 120 });
-    for (const p of log) expect(p.l).toBeLessThanOrEqual(p.lAuth + 2.001);
-    const late = log.filter((p) => p.t > 20);
-    for (const p of late) expect(Math.abs(p.lAuth - p.l)).toBeLessThan(10);
-    for (const p of log) expect(p.a).toBeLessThanOrEqual(2.2 + 1e-6);
+  it('rides at a scooter pace with bounded acceleration and arrives about when the server expects', () => {
+    const len = 1500;
+    const { m, log } = run({ len, seconds: 260 });
+    for (const p of log) {
+      expect(p.v).toBeLessThanOrEqual(V_MAX + 1e-6);
+      expect(p.a).toBeLessThanOrEqual(A_MAX + 1e-6);
+      expect(p.a).toBeGreaterThanOrEqual(-B_HARD - 1e-6);
+    }
+    const serverArrival = len / 7 + 2;
+    const parkedAt = log.find((p) => p.l >= len - 0.05 && p.v < 0.05)!;
+    expect(parkedAt).toBeDefined();
+    expect(Math.abs(parkedAt.t - serverArrival)).toBeLessThan(25);
+    expect(m.state).toBe('parked');
+    expect(m.stopReason).toBe('destination');
     expect(m.stats.resyncs).toBe(0);
+  });
+
+  it('moves the same physical distance at 15, 30, 60 and 144 fps', () => {
+    const at = (fps: number) => {
+      const { log } = run({ len: 2000, seconds: 70, fps });
+      return log.filter((p) => p.t <= 60).at(-1)!.l;
+    };
+    const ref = at(60);
+    for (const fps of [15, 30, 144]) expect(Math.abs(at(fps) - ref)).toBeLessThan(0.8);
+  });
+
+  it('a short ride does not crawl when the server stretches it (300 m in 120 s)', () => {
+    const len = 300;
+    const { m, log } = run({ len, seconds: 130, lAuth: (t) => Math.min(len, (len * t) / 120) });
+    const cruising = log.filter((p) => p.l > 60 && p.l < len - 60);
+    for (const p of cruising) expect(p.v).toBeGreaterThan(V_MIN_CRUISE - 0.5);
+    // It reaches the door early and waits there, for a reason.
+    expect(m.l).toBeCloseTo(len, 1);
+    expect(m.stopReason).toBe('destination');
   });
 
   it('never moves before the ride starts (mounting)', () => {
@@ -76,11 +103,9 @@ describe('RiderMotion', () => {
     // Braking stayed within the hard limit.
     for (const p of log) expect(p.a).toBeGreaterThanOrEqual(-6.5 - 1e-6);
     expect(m.stats.redStops).toBe(1);
-    // Caught up again later, bounded by its budget.
-    const end = log.filter((p) => p.t > 125);
-    for (const p of end) expect(p.lAuth - p.l).toBeLessThan(12);
-    expect(m.stats.maxLag).toBeLessThan(200);
-    expect(m.stats.redCreeps).toBe(0);
+    // Then it rides on at a scooter's speed (never racing to make up the wait).
+    expect(log.at(-1)!.l + FRONT).toBeGreaterThan(line + 200);
+    for (const p of log) expect(p.v).toBeLessThanOrEqual(V_MAX + 1e-6);
   });
 
   it('follows and stops behind a stopped car, then filters past it when allowed', () => {
@@ -106,13 +131,15 @@ describe('RiderMotion', () => {
     expect(m.filtering === false || log.every((p) => p.l + FRONT <= 299.2)).toBe(true);
   });
 
-  it('keeps up with fast demo timing (36 m/s) and is caught up at arrival', () => {
+  it('never exceeds 40 km/h even when the server times the ride at 130 km/h', () => {
     const len = 5500;
     const { log } = run({ len, vAuth: 36, seconds: 170 });
-    const arrival = len / 36 + 2;
-    const atArr = log.find((p) => p.t >= arrival)!;
-    expect(len - atArr.l).toBeLessThan(3);
-    for (const p of log) expect(p.l).toBeLessThanOrEqual(p.lAuth + 2.001);
+    for (const p of log) {
+      expect(p.v).toBeLessThanOrEqual(V_MAX + 1e-6);
+      expect(p.a).toBeLessThanOrEqual(A_MAX + 1e-6);
+    }
+    // It keeps riding (late) instead of teleporting to the server's position.
+    for (let i = 1; i < log.length; i++) expect(log[i]!.l - log[i - 1]!.l).toBeLessThan(V_MAX / 60 + 1e-6);
   });
 
   it('slows for curves', () => {
@@ -122,10 +149,10 @@ describe('RiderMotion', () => {
     for (const p of inCurve) expect(p.v).toBeLessThan(4.6);
   });
 
-  it('resyncs on a large authority jump instead of fast-forwarding', () => {
+  it('does not teleport when the server position jumps', () => {
     const { m, log } = run({ seconds: 20, lAuth: (t) => (t < 10 ? 7 * t : 2500 + 7 * t) });
-    expect(m.stats.resyncs).toBe(1);
-    expect(log.at(-1)!.lAuth - log.at(-1)!.l).toBeLessThan(10);
+    expect(m.stats.resyncs).toBe(0);
+    for (let i = 1; i < log.length; i++) expect(log[i]!.l - log[i - 1]!.l).toBeLessThan(V_MAX / 60 + 1e-6);
   });
 
   it('follows the authority exactly for a real (GPS) delivery', () => {
@@ -161,11 +188,11 @@ describe('RiderMotion', () => {
 
   it('waits out an already-red light even with fast demo timing (never creeps through)', () => {
     const line = 600;
-    const red = (t: number) => t > 5 && t < 30;
-    const { m, log } = run({ vAuth: 36, len: 5400, seconds: 60, stop: (t) => ({ l: line, state: red(t) ? 'red' : 'green', redLeft: red(t) ? 30 - t : 0, id: 1 }) });
+    const red = (t: number) => t > 5 && t < 90;
+    const { m, log } = run({ vAuth: 36, len: 5400, seconds: 110, stop: (t) => ({ l: line, state: red(t) ? 'red' : 'green', redLeft: red(t) ? 90 - t : 0, id: 1 }) });
+    expect(log.filter((q) => q.t > 80 && q.t < 89).every((q) => q.v < 0.05)).toBe(true);
     for (const p of log.filter((q) => red(q.t))) expect(p.l + FRONT).toBeLessThanOrEqual(line + 1e-6);
     expect(m.stats.redStops).toBe(1);
-    expect(m.stats.redCreeps).toBe(0);
   });
 
   it('stops when the light turns from green to red during the approach', () => {

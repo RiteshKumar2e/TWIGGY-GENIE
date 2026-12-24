@@ -22,7 +22,7 @@ const scenes = ['ride', 'mid'];
           const f = (t) => { d.push(t - last); last = t; if (t < end) requestAnimationFrame(f); else res(d); };
           requestAnimationFrame((t) => { last = t; requestAnimationFrame(f); });
         }));
-        const s = await p.evaluate(() => ({ tris: window.__street.triangles, draws: window.__street.drawCalls, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null }));
+        const s = await p.evaluate(() => ({ tris: window.__street.triangles, draws: window.__street.drawCalls, quality: window.__street.quality ?? null, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null }));
         r.sort((a, c) => a - c);
         const mean = r.reduce((a, c) => a + c, 0) / r.length;
         const row = { rep, scene, label, fps: +(1000 / mean).toFixed(1), medMs: +r[Math.floor(r.length / 2)].toFixed(1), p95Ms: +r[Math.floor(r.length * 0.95)].toFixed(1), frames: r.length, ...s };

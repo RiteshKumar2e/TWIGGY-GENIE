@@ -40,6 +40,7 @@ import { B_COMF, FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './rid
 import { SimClock } from './simClock';
 import { CameraRig, type CameraMode, type CameraState } from './camera';
 import { attachDebugOverlay, debugOn } from './debugOverlay'; // [city]
+import { initialQuality, stepQuality } from './quality';
 
 export type { CameraMode, CameraState } from './camera';
 export interface StreetStats {
@@ -59,6 +60,8 @@ export interface StreetStats {
   phase: string;
   /** Displayed rider (one line): state, stop reason, speed / target / pace, distance, next signal, server gap. */
   rider: string;
+  /** Current adaptive quality (quality.ts): pixel ratio and shadow map size. */
+  quality: string;
 }
 export interface StreetOptions {
   el: HTMLElement;
@@ -294,7 +297,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
   if (new URLSearchParams(location.search).has('streetdebug')) Object.assign(window, { __streetScene: scene, __streetRenderer: renderer });
   const sky = skyTexture();
   scene.background = sky;
-  scene.fog = new THREE.Fog('#d3dde5', 140, lite ? 380 : 560);
+  const fogEnd = lite ? 380 : 560;
+  scene.fog = new THREE.Fog('#d3dde5', 140, fogEnd);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
@@ -314,7 +318,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
   scene.add(sun, sun.target);
   const SUN_DIR = new THREE.Vector3(-0.45, 0.8, -0.38).normalize();
 
-  const camera = new THREE.PerspectiveCamera(55, el.clientWidth / Math.max(1, el.clientHeight), 0.15, 900);
+  const camera = new THREE.PerspectiveCamera(55, el.clientWidth / Math.max(1, el.clientHeight), 0.15, fogEnd + 20);
+  // Nothing past the fog's end is visible, so it is not drawn either.
   camera.position.set(0, 30, 30);
 
   // ── Route: the same OSRM geometry as the overview map, in local metres (coords.ts) ──
@@ -590,7 +595,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let headingInit = false;
   let raf = 0;
   let fps = 60;
-  let slowFor = 0;
+  let quality = initialQuality(pixelRatio, sun.shadow.mapSize.x);
   let statsAt = 0;
   let riderAt = 0;
   let phase = '';
@@ -993,13 +998,26 @@ export function startStreet(o: StreetOptions): StreetEngine {
     sun.position.copy(focus).addScaledVector(SUN_DIR, 120);
     renderer.render(scene, camera);
 
-    // Adaptive quality: lower the resolution if the frame rate stays low.
-    if (fps < 28) slowFor += realDt;
-    else slowFor = 0;
-    if (slowFor > 3 && pixelRatio > 1) {
-      pixelRatio = Math.max(1, pixelRatio - 0.25);
-      renderer.setPixelRatio(pixelRatio);
-      slowFor = 0;
+    // Adaptive quality (quality.ts): step the cost down while the frame rate stays low.
+    const q = stepQuality(quality, fps, realDt);
+    if (q !== quality) {
+      if (q.pixelRatio !== quality.pixelRatio) renderer.setPixelRatio(q.pixelRatio);
+      if (q.shadowMap !== quality.shadowMap) {
+        sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+      if (q.shadows !== quality.shadows) {
+        renderer.shadowMap.enabled = q.shadows;
+        scene.traverse((m) => {
+          const mat = (m as THREE.Mesh).material;
+          if (mat) for (const x of Array.isArray(mat) ? mat : [mat]) x.needsUpdate = true;
+        });
+      }
+      if (q.pixelRatio !== quality.pixelRatio || q.shadowMap !== quality.shadowMap || q.shadows !== quality.shadows) {
+        console.info(`[street] quality: pixel ratio ${q.pixelRatio}, shadow map ${q.shadowMap}, shadows ${q.shadows ? 'on' : 'off'} (${fps.toFixed(0)} fps)`);
+      }
+      quality = q;
     }
 
     if (o.onRider && now - riderAt > 100) {
@@ -1045,6 +1063,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
         loadMs,
         missing: [...new Set(missing)],
         phase,
+        quality: `${quality.pixelRatio}x · shadows ${quality.shadows ? quality.shadowMap : 'off'}`,
         rider: (() => {
           if (!path) return 'rider: street not built';
           const st = pathStops.find((q) => q.l >= motion.l + FRONT - 1);

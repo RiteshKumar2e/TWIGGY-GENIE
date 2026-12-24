@@ -64,3 +64,5 @@ _dataset_raw/
 Twiggy_Genie_Walkthrough_Notes.pdf
 # Private submission checklist (local only)
 CHECKLIST.md
+# Local QA recordings and screenshots (browser verification evidence)
+qa-artifacts/

@@ -1,10 +1,23 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Human } from './humans';
+import { buildScooter, SCOOTER, STAND_UP } from '../street/scooter';
+import { RiderRig, SEATED_STATES, SPOTS, type PoseOptions, type RiderState } from '../street/riderRig';
 
 /**
- * Procedural delivery scooter and rider for the tracking map. Real-world proportions in metres,
- * facing −Z, Y up. Everything that leans in a turn sits under `lean`; the shadow and ring stay flat.
+ * Delivery scooter and rider, for the tracking map and the street scene. Real-world proportions in
+ * metres, facing −Z, Y up, origin on the ground between the wheels. Everything that leans in a turn sits
+ * under `lean`; the shadow and ring stay flat.
+ *
+ * The scooter is street/scooter.ts (an Indian step-through scooter with a delivery box); the rider is a
+ * rigged Rocketbox person posed by street/riderRig.ts (seated on an explicit attachment rig, or on foot).
+ *
+ * Vehicle + pose API (for the street engine; all optional):
+ *   setPose(state, {t, progress, walked})   idle | walking | carrying | mounting | riding | braking |
+ *                                           stopped | dismounting | retrieving | loading | handover
+ *   update(dt, {speed, distance, steer, lean, braking})   wheels, steering, lean, brake light, then the pose
+ *   placePerson(worldPos, heading)          where the standing person is (walking / carrying / idle / handover)
+ *   sideSpot() / boxSpot()                  world spot + heading where mounting starts / box access happens
+ *   handAnchor(side) / boxAnchor() / parcelAnchor()   parcel attachment points
  */
 export interface RiderModel {
   root: THREE.Group;
@@ -24,6 +37,39 @@ export interface RiderModel {
   /** `detailed` false keeps the last pose: at overview zoom the hands are a few pixels and the IK is wasted. */
   poseSeated: (seconds: number, detailed?: boolean) => void;
   dispose: () => void;
+
+  // ── Rider rig API (street scene) ──
+  /** Steering group (rotation.y = steering angle, + turns left). */
+  steer: THREE.Group;
+  /** Current pose state. */
+  readonly state: RiderState;
+  /** The rigged person, once seated (null before / with the built-in figure). */
+  readonly person: Human | null;
+  /** Select the pose state; `opts` drive time / progress / distance walked within it. */
+  setPose: (state: RiderState, opts?: PoseOptions) => void;
+  /**
+   * Advance the vehicle and re-solve the pose. `distance` (odometer, metres) spins the wheels exactly;
+   * else `speed` (m/s) integrates. `steer` (rad, + left) else derived from the yaw rate of `root`.
+   * `lean` (rad, + leans left) else left as set on `lean.rotation.z`. `braking` else derived from deceleration.
+   * The scooter never moves itself: keep `root` still in mounting / dismounting / retrieving / loading.
+   */
+  update: (dt: number, o?: { speed?: number; distance?: number; steer?: number; lean?: number; braking?: boolean }) => void;
+  /** Standing person's world position and heading (person convention: yaw = atan2(dx, dz)). */
+  placePerson: (world: THREE.Vector3, heading: number) => void;
+  /** World spot + heading where the rider stands to get on / after getting off (kerb side, left). */
+  sideSpot: () => { position: THREE.Vector3; heading: number };
+  /** World spot + heading where the rider stands to open the box. */
+  boxSpot: () => { position: THREE.Vector3; heading: number };
+  /** Palm anchor (child of the hand bone): put the parcel's handle here. Null before a person is seated. */
+  handAnchor: (side?: 'L' | 'R') => THREE.Object3D | null;
+  /** Inside the delivery box, on its floor. */
+  boxAnchor: () => THREE.Object3D;
+  /** Where the parcel belongs right now: the right palm or the box (follows the state and progress). */
+  parcelAnchor: () => THREE.Object3D;
+  /** Box lid opening, 0..1, as the current state wants it (applied by update). */
+  lidOpen: () => number;
+  /** Dev: clipping report of the current pose (costly). */
+  debugRig: () => Record<string, number> | null;
 }
 
 const BRAND = '#3D4B41';
@@ -56,46 +102,30 @@ function logoTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Extrude a side profile (z, y pairs) across the vehicle's width, centred on x = 0. */
-function sideBody(points: Array<[number, number]>, width: number, bevel: number): THREE.ExtrudeGeometry {
-  const s = new THREE.Shape();
-  s.moveTo(points[0]![0], points[0]![1]);
-  for (let i = 1; i < points.length; i++) {
-    const [z, y] = points[i]!;
-    const [pz, py] = points[i - 1]!;
-    s.quadraticCurveTo(pz, py, (pz + z) / 2, (py + y) / 2);
-    s.lineTo(z, y);
-  }
-  s.closePath();
-  const geo = new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 10 });
-  // Shape x → model z, extrusion → model x.
-  geo.rotateY(-Math.PI / 2);
-  geo.translate((width - bevel * 2) / 2, 0, 0);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function buildRider(): RiderModel {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(x: T) => (disposables.push(x), x);
 
-  const paint = track(new THREE.MeshPhysicalMaterial({ color: '#2F6F57', metalness: 0.35, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.12 }));
-  const plastic = track(new THREE.MeshStandardMaterial({ color: '#202422', roughness: 0.75, metalness: 0.05 }));
+  const paint = track(new THREE.MeshPhysicalMaterial({ color: '#2F6F57', metalness: 0.35, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }));
+  const plastic = track(new THREE.MeshStandardMaterial({ color: '#202422', roughness: 0.72, metalness: 0.05 }));
   const rubber = track(new THREE.MeshStandardMaterial({ color: '#141615', roughness: 0.95 }));
   const chrome = track(new THREE.MeshStandardMaterial({ color: '#d9dde0', metalness: 1, roughness: 0.18 }));
-  const alloy = track(new THREE.MeshStandardMaterial({ color: '#9aa1a6', metalness: 0.9, roughness: 0.32 }));
+  const alloy = track(new THREE.MeshStandardMaterial({ color: '#9aa1a6', metalness: 0.85, roughness: 0.35 }));
   const seatMat = track(new THREE.MeshStandardMaterial({ color: '#2a1f1a', roughness: 0.62 }));
   const jacket = track(new THREE.MeshStandardMaterial({ color: BRAND, roughness: 0.78 }));
-  const reflective = track(new THREE.MeshStandardMaterial({ color: '#e8eee6', roughness: 0.3, metalness: 0.4, emissive: new THREE.Color('#5d6a5f'), emissiveIntensity: 0.25 }));
   const denim = track(new THREE.MeshStandardMaterial({ color: '#2b3a52', roughness: 0.85 }));
   const shoe = track(new THREE.MeshStandardMaterial({ color: '#1b1b1b', roughness: 0.6 }));
   const glove = track(new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.7 }));
-  const helmet = track(new THREE.MeshPhysicalMaterial({ color: '#f4f5f0', metalness: 0.1, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.05 }));
-  const visor = track(new THREE.MeshPhysicalMaterial({ color: '#0d1114', metalness: 0.6, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.92 }));
+  const helmet = track(new THREE.MeshPhysicalMaterial({ color: '#f4f5f0', metalness: 0.1, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05 }));
+  const visor = track(new THREE.MeshPhysicalMaterial({ color: '#0d1114', metalness: 0.6, roughness: 0.05, clearcoat: 1 }));
   const headlight = track(new THREE.MeshStandardMaterial({ color: '#fffbe8', emissive: new THREE.Color('#fff1b8'), emissiveIntensity: 2.2, roughness: 0.1 }));
   const brakeLight = track(new THREE.MeshStandardMaterial({ color: '#7a0c0c', emissive: new THREE.Color('#ff2a1a'), emissiveIntensity: 0.6, roughness: 0.3 }));
+  const amber = track(new THREE.MeshStandardMaterial({ color: '#d98a16', emissive: new THREE.Color('#5a3304'), roughness: 0.3 }));
+  const glass = track(new THREE.MeshStandardMaterial({ color: '#9fb7c4', roughness: 0.1, metalness: 0.2 }));
+  const plate = track(new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.5 }));
   const logo = track(logoTexture());
-  const boxMat = track(new THREE.MeshStandardMaterial({ map: logo, roughness: 0.55, metalness: 0.05 }));
+  const boxBody = track(new THREE.MeshStandardMaterial({ map: logo, roughness: 0.55, metalness: 0.05 }));
+  const boxLid = track(new THREE.MeshStandardMaterial({ color: '#E39A2B', roughness: 0.5, metalness: 0.05 }));
 
   const root = new THREE.Group();
   const lean = new THREE.Group();
@@ -111,7 +141,6 @@ export function buildRider(): RiderModel {
     m.rotation.set(rx, ry, rz);
     return m;
   };
-  /** A capsule spanning two points: limbs, fork legs. */
   const limb = (from: THREE.Vector3, to: THREE.Vector3, r: number, mat: THREE.Material, parent: THREE.Object3D = lean) => {
     const dir = new THREE.Vector3().subVectors(to, from);
     const len = dir.length();
@@ -124,152 +153,191 @@ export function buildRider(): RiderModel {
 
   // Ground contact shadow and pulsing locator ring (do not lean).
   const shadowMat = track(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
-  at(mesh(new THREE.CircleGeometry(1, 40), shadowMat, root), 0, 0.01, 0, -Math.PI / 2).scale.set(0.55, 1.05, 1);
+  at(mesh(new THREE.CircleGeometry(1, 40), shadowMat, root), 0, 0.01, 0, -Math.PI / 2).scale.set(0.5, 1.05, 1);
   const ringMat = track(new THREE.MeshBasicMaterial({ color: BRAND, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
   const ring = at(mesh(new THREE.RingGeometry(1.15, 1.3, 64), ringMat, root), 0, 0.02, 0, -Math.PI / 2) as THREE.Mesh;
 
-  // Wheels: tyre, alloy rim with five spokes, brake disc. Axle along X.
-  const wheel = (z: number) => {
-    const g = new THREE.Group();
-    g.position.set(0, 0.255, z);
-    lean.add(g);
-    at(mesh(new THREE.TorusGeometry(0.19, 0.065, 18, 40), rubber, g), 0, 0, 0, 0, Math.PI / 2, 0);
-    at(mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.07, 32), alloy, g), 0, 0, 0, 0, 0, Math.PI / 2);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      at(mesh(new THREE.BoxGeometry(0.03, 0.15, 0.035), chrome, g), 0.045, Math.cos(a) * 0.065, Math.sin(a) * 0.065, a, 0, 0);
-    }
-    at(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.012, 28), chrome, g), -0.05, 0, 0, 0, 0, Math.PI / 2);
-    return g;
-  };
-  const front = wheel(-0.64);
-  const rear = wheel(0.56);
+  const sc = buildScooter({ paint, plastic, rubber, chrome, alloy, seat: seatMat, headlight, brakeLight, amber, glass, boxBody, boxLid, plate }, { box: true, detail: 'hero' });
+  sc.geometries.forEach(track);
+  lean.add(sc.group);
 
-  // Body panels: rear body under the seat and the front leg shield, extruded from side profiles.
-  mesh(sideBody([[-0.18, 0.36], [0.2, 0.34], [0.62, 0.42], [0.86, 0.62], [0.78, 0.8], [0.3, 0.82], [-0.12, 0.62]], 0.46, 0.06), paint);
-  mesh(sideBody([[-0.78, 0.4], [-0.5, 0.36], [-0.4, 0.62], [-0.46, 1.0], [-0.62, 1.08], [-0.8, 0.8]], 0.42, 0.05), paint);
-  at(mesh(new RoundedBoxGeometry(0.34, 0.05, 0.44, 3, 0.02), plastic), 0, 0.34, -0.27); // floorboard
-  at(mesh(new THREE.TorusGeometry(0.26, 0.035, 10, 24, Math.PI * 0.9), paint), 0, 0.27, -0.64, 0, Math.PI / 2, Math.PI * 0.05); // front mudguard
-  at(mesh(new THREE.TorusGeometry(0.27, 0.03, 10, 24, Math.PI * 0.7), plastic), 0, 0.27, 0.56, 0, Math.PI / 2, Math.PI * 0.15); // rear hugger
-
-  // Fork, handlebar, mirrors, lights.
-  limb(v(0.09, 0.25, -0.64), v(0.07, 1.02, -0.6), 0.025, chrome);
-  limb(v(-0.09, 0.25, -0.64), v(-0.07, 1.02, -0.6), 0.025, chrome);
-  at(mesh(new THREE.CapsuleGeometry(0.075, 0.34, 6, 16), paint), 0, 1.1, -0.6, 0, 0, Math.PI / 2); // handlebar cover
-  for (const s of [-1, 1]) {
-    at(mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.13, 12), rubber), s * 0.33, 1.1, -0.6, 0, 0, Math.PI / 2); // grips
-    limb(v(s * 0.22, 1.13, -0.6), v(s * 0.3, 1.34, -0.56), 0.008, chrome);
-    at(mesh(new THREE.SphereGeometry(0.06, 16, 12), plastic), s * 0.31, 1.36, -0.56).scale.set(1, 0.65, 0.35);
-  }
-  at(mesh(new THREE.SphereGeometry(0.09, 24, 16), headlight), 0, 1.06, -0.69).scale.set(1.2, 0.75, 0.5);
-  at(mesh(new THREE.SphereGeometry(0.05, 16, 12), headlight), 0, 0.72, -0.8).scale.set(1.4, 0.6, 0.5);
-  at(mesh(new RoundedBoxGeometry(0.22, 0.06, 0.04, 2, 0.015), brakeLight), 0, 0.68, 0.88);
-  // Seat and exhaust.
-  at(mesh(new THREE.CapsuleGeometry(0.13, 0.5, 6, 16), seatMat), 0, 0.87, 0.34, Math.PI / 2, 0, 0).scale.set(1.35, 1, 0.45);
-  limb(v(0.2, 0.3, 0.3), v(0.2, 0.36, 0.86), 0.045, chrome);
-
-  // Delivery box on a rack.
-  at(mesh(new RoundedBoxGeometry(0.34, 0.03, 0.34, 2, 0.01), plastic), 0, 0.92, 0.74);
-  at(mesh(new RoundedBoxGeometry(0.5, 0.46, 0.46, 4, 0.05), boxMat), 0, 1.17, 0.76);
-
-  // Rider, seated and leaning slightly forward. The torso group sways a little at speed.
+  // Built-in figure (shown until the rigged person has loaded, and on the overview map without one):
+  // capsules on the same attachment points as the rigged rider.
   const body = new THREE.Group();
   lean.add(body);
   const torso = new THREE.Group();
-  torso.position.set(0, 0.95, 0.3);
+  torso.position.set(0, SCOOTER.seatTop + 0.1, 0.2);
   body.add(torso);
-  const hipL = v(0.12, 0.95, 0.28);
-  const hipR = v(-0.12, 0.95, 0.28);
-  const kneeL = v(0.17, 1.02, -0.12);
-  const kneeR = v(-0.17, 1.02, -0.12);
-  const ankleL = v(0.15, 0.45, -0.22);
-  const ankleR = v(-0.15, 0.45, -0.22);
-  limb(hipL, kneeL, 0.085, denim, body);
-  limb(hipR, kneeR, 0.085, denim, body);
-  limb(kneeL, ankleL, 0.065, denim, body);
-  limb(kneeR, ankleR, 0.065, denim, body);
-  for (const a of [ankleL, ankleR]) at(mesh(new RoundedBoxGeometry(0.11, 0.08, 0.24, 2, 0.03), shoe, body), a.x, 0.4, a.z - 0.05);
-  // Torso, in torso-local space (origin at the hips).
-  const chest = at(mesh(new THREE.CapsuleGeometry(0.18, 0.34, 8, 18), jacket, torso), 0, 0.3, -0.06, -0.32, 0, 0);
-  chest.scale.set(1.15, 1, 0.82);
-  at(mesh(new THREE.TorusGeometry(0.19, 0.018, 8, 32), reflective, torso), 0, 0.36, -0.08, Math.PI / 2 - 0.32, 0, 0).scale.set(1.15, 0.82, 1);
-  // Arms reach from the shoulders to the grips (both in lean space, so they track the handlebar).
-  for (const s of [-1, 1]) {
-    const shoulder = v(s * 0.21, 1.43, 0.14);
-    const elbow = v(s * 0.3, 1.24, -0.2);
-    const hand = v(s * 0.33, 1.11, -0.58);
-    limb(shoulder, elbow, 0.058, jacket, body);
-    limb(elbow, hand, 0.05, jacket, body);
-    at(mesh(new THREE.SphereGeometry(0.05, 14, 10), glove, body), hand.x, hand.y, hand.z);
+  root.updateMatrixWorld(true);
+  const gL = root.worldToLocal(sc.gripL.getWorldPosition(new THREE.Vector3()));
+  for (const sx of [-1, 1]) {
+    const hip = v(sx * 0.1, SCOOTER.seatTop + 0.09, 0.2);
+    const knee = v(sx * 0.15, SCOOTER.seatTop + 0.06, -0.19);
+    const ankle = v(sx * 0.115, SCOOTER.floorTop + 0.08, -0.25);
+    limb(hip, knee, 0.08, denim, body);
+    limb(knee, ankle, 0.06, denim, body);
+    at(mesh(new THREE.BoxGeometry(0.1, 0.07, 0.24), shoe, body), ankle.x, SCOOTER.floorTop + 0.035, ankle.z - 0.06);
+    const shoulder = v(sx * 0.19, 1.4, 0.06);
+    const hand = v(sx * SCOOTER.gripX, gL.y + 0.02, gL.z + 0.04);
+    const elbow = v(sx * 0.29, 1.17, -0.08);
+    limb(shoulder, elbow, 0.055, jacket, body);
+    limb(elbow, hand, 0.048, jacket, body);
+    at(mesh(new THREE.SphereGeometry(0.045, 12, 8), glove, body), hand.x, hand.y, hand.z);
   }
-  // Head and helmet.
-  at(mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 12), jacket, torso), 0, 0.6, -0.17, -0.3, 0, 0);
-  at(mesh(new THREE.SphereGeometry(0.155, 32, 24), helmet, torso), 0, 0.75, -0.2).scale.set(0.95, 1, 1.12);
-  // Visor: a band of the helmet sphere centred on the front (phi = −π/2 faces −Z).
-  at(mesh(new THREE.SphereGeometry(0.158, 32, 16, -Math.PI / 2 - Math.PI * 0.3, Math.PI * 0.6, Math.PI * 0.33, Math.PI * 0.28), visor, torso), 0, 0.75, -0.2).scale.set(0.96, 1, 1.13);
-  at(mesh(new THREE.BoxGeometry(0.02, 0.05, 0.3), track(new THREE.MeshStandardMaterial({ color: BRAND, roughness: 0.4 })), torso), 0, 0.9, -0.2);
+  const chest = at(mesh(new THREE.CapsuleGeometry(0.17, 0.32, 8, 16), jacket, torso), 0, 0.3, -0.05, -0.2, 0, 0);
+  chest.scale.set(1.15, 1, 0.8);
+  at(mesh(new THREE.SphereGeometry(0.14, 24, 16), helmet, torso), 0, 0.72, -0.12).scale.set(0.95, 1, 1.12);
 
-  for (const o of [root]) o.traverse((x) => { x.frustumCulled = false; });
-
-  // A helmet for the rigged rider, fitted to their head bone when seated.
+  // Full-face helmet for the rigged rider, built as a unit ellipsoid (Y up, +Z forward); the rig fits it
+  // to the head's measured extent. SphereGeometry: phi = π/2 faces +Z, theta = 0 is the top.
   const riderHelmet = new THREE.Group();
-  at(mesh(new THREE.SphereGeometry(0.15, 32, 24), helmet, riderHelmet), 0, 0, 0).scale.set(0.95, 1, 1.1);
-  at(mesh(new THREE.SphereGeometry(0.153, 32, 16, -Math.PI / 2 - Math.PI * 0.3, Math.PI * 0.6, Math.PI * 0.33, Math.PI * 0.28), visor, riderHelmet), 0, 0, 0).scale.set(0.96, 1, 1.11);
-  at(mesh(new THREE.BoxGeometry(0.02, 0.05, 0.29), track(new THREE.MeshStandardMaterial({ color: BRAND, roughness: 0.4 })), riderHelmet), 0, 0.145, 0);
-  riderHelmet.traverse((x) => { x.frustumCulled = false; });
+  mesh(new THREE.SphereGeometry(1, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.8), helmet, riderHelmet);
+  mesh(new THREE.SphereGeometry(1.015, 32, 10, Math.PI * 0.2, Math.PI * 0.6, Math.PI * 0.36, Math.PI * 0.22), visor, riderHelmet);
+  const stripe = mesh(new THREE.TorusGeometry(1.0, 0.018, 6, 40, Math.PI), boxLid, riderHelmet);
+  stripe.rotation.set(0, Math.PI / 2, 0);
+
+  root.traverse((x) => {
+    x.frustumCulled = false;
+  });
+  riderHelmet.traverse((x) => {
+    x.frustumCulled = false;
+  });
+
+  // Standing person holder (the scooter's ground frame: does not lean).
+  const free = new THREE.Group();
+  free.name = 'person';
+  root.add(free);
 
   const builtIn = [...body.children];
   let seated: Human | null = null;
-  const grip = new THREE.Vector3();
-  const axisX = new THREE.Vector3();
-  const origin = new THREE.Vector3();
-  const SIT_HIP = 0.59; // pelvis height in the sitting clip
+  let rig: RiderRig | null = null;
+  let state: RiderState = 'riding';
+  let opts: PoseOptions = {};
   const seat = (h: Human | null) => {
     if (seated) {
-      body.remove(seated.root);
+      seated.root.removeFromParent();
       riderHelmet.removeFromParent();
+      rig?.helmetHolder.removeFromParent();
+      rig?.palmL.removeFromParent();
+      rig?.palmR.removeFromParent();
+      rig = null;
     }
     seated = h;
     for (const c of builtIn) c.visible = !h;
     if (!h) return;
-    // The person faces +Z; the scooter faces −Z.
-    h.root.rotation.set(0, Math.PI, 0);
-    h.root.position.set(0, 0.97 - SIT_HIP, 0.14);
     h.shadow.visible = false;
-    body.add(h.root);
-    h.pose([{ clip: 'sit_chair_idle_neutral', time: 0, weight: 1 }]);
     root.updateMatrixWorld(true);
-    h.head.getWorldPosition(grip);
-    riderHelmet.position.copy(root.worldToLocal(grip)).add(new THREE.Vector3(0, 0.075, 0.01));
-    riderHelmet.rotation.set(0, 0, 0);
-    root.add(riderHelmet);
-    h.head.attach(riderHelmet);
+    rig = new RiderRig(h, { lean, seated: body, free, gripL: sc.gripL, gripR: sc.gripR, solids: sc.group });
+    // helmet-local X = head width (head Z), Y = head height (head X), Z = head depth (head Y); add padding.
+    const half = rig.helmetFit.half;
+    riderHelmet.scale.set(half.z + 0.035, half.x + 0.03, half.y + 0.035);
+    riderHelmet.position.set(0, 0.012, -0.005);
+    rig.helmetHolder.add(riderHelmet);
+    rig.setPose(state, opts);
+    rig.solve();
   };
-  let posed: Human | null = null;
+  let posed = false;
   const poseSeated = (seconds: number, detailed = true) => {
-    const h = seated;
-    if (!h || !body.visible || (!detailed && posed === h)) return;
-    posed = h;
-    h.pose([{ clip: 'sit_chair_idle_neutral', time: seconds, weight: 1 }]);
-    // Lean the upper body forward over the handlebar, as a scooter rider sits (about 26°).
-    h.turn('Bip01 Spine', lean.localToWorld(axisX.set(1, 0, 0)).sub(lean.localToWorld(origin.set(0, 0, 0))).normalize(), -0.45);
-    // Facing −Z, the person's left hand is on the −X grip.
-    for (const [side, x] of [['L', -0.33], ['R', 0.33]] as const) {
-      lean.localToWorld(grip.set(x, 1.1, -0.6));
-      h.reach(side, grip);
+    if (!rig || !body.visible || (!detailed && posed)) return;
+    posed = true;
+    if (!SEATED_STATES.has(state)) state = 'riding';
+    opts = { ...opts, t: seconds };
+    rig.setPose(state, opts);
+    root.updateMatrixWorld(true);
+    rig.solve();
+  };
+
+  // ── Vehicle animation ──
+  let odo = 0;
+  let lastDist: number | null = null;
+  let steerAngle = 0;
+  let lastYaw: number | null = null;
+  let lastSpeed = 0;
+  let braking = false;
+  let lid = 0;
+  let stand = 0;
+  const k = (dt: number, rate: number) => (dt > 0 ? Math.min(1, dt * rate) : 1);
+  const update: RiderModel['update'] = (dt, o = {}) => {
+    const seatedNow = SEATED_STATES.has(state);
+    const speed = seatedNow ? Math.max(0, o.speed ?? 0) : 0;
+    // Wheels: exact from the odometer when given, else integrated speed. Static off the scooter.
+    if (o.distance !== undefined) {
+      if (lastDist !== null && seatedNow) odo += o.distance - lastDist;
+      lastDist = o.distance;
+    } else odo += speed * dt;
+    sc.frontWheel.rotation.x = -odo / SCOOTER.rFront;
+    sc.rearWheel.rotation.x = -odo / SCOOTER.rRear;
+    // Steering: given, or from the yaw rate (bicycle model: tan δ = L·ω / v).
+    const yaw = root.rotation.y;
+    let want = 0;
+    if (o.steer !== undefined) want = o.steer;
+    else if (lastYaw !== null && dt > 0 && speed > 0.5) {
+      const w = Math.atan2(Math.sin(yaw - lastYaw), Math.cos(yaw - lastYaw)) / dt;
+      want = Math.atan((SCOOTER.wheelbase * w) / speed);
+    }
+    lastYaw = yaw;
+    if (!seatedNow && state !== 'mounting' && state !== 'dismounting') want = 0.2; // parked: bars turned a little left
+    want = THREE.MathUtils.clamp(want, -0.55, 0.55);
+    steerAngle += (want - steerAngle) * k(dt, 6);
+    sc.steer.rotation.y = steerAngle;
+    // Lean: given, else as the caller set it; upright off the scooter.
+    if (o.lean !== undefined && seatedNow) lean.rotation.z = -o.lean;
+    if (!seatedNow) lean.rotation.z *= 1 - k(dt, 6);
+    // Brake light: given, else from deceleration / state.
+    const decel = dt > 0 ? (lastSpeed - speed) / dt : 0;
+    lastSpeed = speed;
+    braking = o.braking ?? (state === 'braking' || state === 'stopped' || (seatedNow && decel > 1.2));
+    brakeLight.emissiveIntensity = braking ? 3.5 : 0.6;
+    // Centre stand down while parked; box lid from the state.
+    const p = opts.progress ?? 0;
+    const wantStand = seatedNow ? 0 : state === 'mounting' ? 1 - THREE.MathUtils.smoothstep(p, 0.85, 1) : state === 'dismounting' ? THREE.MathUtils.smoothstep(p, 0.0, 0.15) : 1;
+    stand += (wantStand - stand) * k(dt, 8);
+    sc.stand.rotation.x = (1 - stand) * STAND_UP;
+    lid = rig ? rig.lidOpen() : 0;
+    if (sc.lid) sc.lid.rotation.x = lid * 1.9;
+    if (rig) {
+      rig.brake += ((braking && seatedNow ? 1 : 0) - rig.brake) * k(dt, 5);
+      rig.setPose(state, opts);
+      root.updateMatrixWorld(true);
+      rig.solve(dt);
     }
   };
+  sc.stand.rotation.x = STAND_UP;
+  const setPose = (s: RiderState, o: PoseOptions = {}) => {
+    state = s;
+    opts = o;
+    if (!SEATED_STATES.has(s)) body.visible = true;
+    rig?.setPose(s, o);
+  };
+  const boxAnchor = () => sc.boxInside!;
 
   return {
     root,
     lean,
-    wheels: [front, rear],
+    wheels: [sc.frontWheel, sc.rearWheel],
     torso,
     body,
     ring,
     brakeLight,
     seat,
     poseSeated,
+    steer: sc.steer,
+    get state() {
+      return state;
+    },
+    get person() {
+      return seated;
+    },
+    setPose,
+    update,
+    placePerson: (w, heading) => rig?.placePerson(w, heading),
+    sideSpot: () => (rig ? rig.spotWorld('side') : { position: root.localToWorld(SPOTS.side.clone()), heading: root.rotation.y + Math.PI }),
+    boxSpot: () => (rig ? rig.spotWorld('box') : { position: root.localToWorld(SPOTS.box.clone()), heading: root.rotation.y + Math.PI / 2 }),
+    handAnchor: (side = 'R') => (rig ? (side === 'R' ? rig.palmR : rig.palmL) : null),
+    boxAnchor,
+    parcelAnchor: () => (rig && rig.parcelInHand() ? rig.palmR : boxAnchor()),
+    lidOpen: () => lid,
+    debugRig: () => (rig ? rig.check() : null),
     dispose: () => {
       seat(null);
       disposables.forEach((d) => d.dispose());

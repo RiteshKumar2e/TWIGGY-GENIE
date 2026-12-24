@@ -59,7 +59,7 @@ export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : 'S
  */
 export async function streamSse(
   path: string,
-  opts: { method?: 'GET' | 'POST'; json?: unknown; signal?: AbortSignal; onEvent: (event: string, data: unknown) => void },
+  opts: { method?: 'GET' | 'POST'; json?: unknown; signal?: AbortSignal; onEvent: (event: string, data: unknown) => void; /** [ux] any bytes received, keep-alive comments included (liveness watchdog). */ onActivity?: () => void },
 ): Promise<void> {
   const token = useAuth.getState().token;
   const res = await fetch(`${API_URL}${path}`, {
@@ -78,6 +78,7 @@ export async function streamSse(
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    opts.onActivity?.();
     buffer += decoder.decode(value, { stream: true });
     let idx: number;
     while ((idx = buffer.indexOf('\n\n')) >= 0) {

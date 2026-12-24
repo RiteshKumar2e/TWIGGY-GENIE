@@ -5,12 +5,19 @@
  * cycles advance with the distance actually walked, so feet do not slide. At a signalised junction
  * people use the zebra crossing: they wait at the kerb and cross only while that road has red, with
  * enough red left to get across, then carry on along the sidewalk on the far side.
+ *
+ * Where a mapped building stands on a sidewalk (the footprint and the road data disagree), that stretch
+ * is not walkable: people turn back before it instead of walking through the wall. Nobody steps onto a
+ * crossing while a vehicle is near it, and anyone on a crossing pauses while a vehicle is close
+ * (vehicle positions are read from the scene's 'traffic' group, read-only). Far walkers animate at a
+ * lower rate (distance LOD); the pool size is fixed.
  */
 import * as THREE from 'three';
 import { loadHuman, WALKER_IDS, type Clip, type Human, type HumanId } from '../components/humans';
 import { rng } from './builder';
 import { at, redLeft, type Crossing, type Network, type V2, type Walkway } from './network';
 import { KERB } from './roads';
+import { SolidGrid, surfaceY } from './scatter';
 import type { BuildingsResult } from './buildings';
 
 interface Walker {
@@ -36,6 +43,39 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
   group.name = 'pedestrians';
   const r = rng(seed ^ 0xbeef);
   const ways = net.walkways.filter((w) => w.len > 12);
+  // Walkable stretches: sample each sidewalk every 0.75 m; a sample inside (or brushing) a building is blocked.
+  const grid = new SolidGrid(b.solids);
+  const STEP = 0.75;
+  const blockedAt = new Map<Walkway, Uint8Array>();
+  for (const w of ways) {
+    const n = Math.ceil(w.len / STEP) + 1;
+    const a = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = at(w.pts, w.cum, Math.min(w.len, i * STEP));
+      if (grid.hit(p.x, p.z, 0.35) !== null) a[i] = 1;
+    }
+    blockedAt.set(w, a);
+  }
+  const walkable = (w: Walkway, s: number) => !blockedAt.get(w)?.[Math.max(0, Math.round(s / STEP))];
+  const yCache = new Map<string, number>();
+  /** Ground height under a crossing end / standing spot (kerb on a sidewalk, else road or ground). */
+  const yAt = (x: number, z: number) => {
+    const k = `${Math.round(x * 4)},${Math.round(z * 4)}`;
+    let y = yCache.get(k);
+    if (y === undefined) yCache.set(k, (y = surfaceY(net, x, z)));
+    return y;
+  };
+  let traffic: THREE.Object3D | null | undefined;
+  /** Distance from (x, z) to the nearest visible vehicle (traffic group, read-only). */
+  const vehicleNear = (x: number, z: number, within: number) => {
+    traffic ??= group.parent?.getObjectByName('traffic') ?? undefined;
+    if (!traffic) return false;
+    for (const v of traffic.children) {
+      if (!v.visible) continue;
+      if (Math.abs(v.position.x - x) < within && Math.abs(v.position.z - z) < within && Math.hypot(v.position.x - x, v.position.z - z) < within) return true;
+    }
+    return false;
+  };
   const n = lite ? 8 : 18;
   const humans = await Promise.all(Array.from({ length: n }, (_, i) => loadHuman(IDS[i % IDS.length]!).catch(() => null)));
   const ok = humans.filter((h): h is Human => !!h);
@@ -60,9 +100,12 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
         return d > min && d < max;
       });
       const f = cands[Math.floor(r() * cands.length)];
-      if (f) {
+      const ix = f ? f.x + f.nz * (r() - 0.5) * 2 : 0;
+      const iz = f ? f.z - f.nx * (r() - 0.5) * 2 : 0;
+      // Standing at a shop front: only off the carriageway and outside every building.
+      if (f && net.roadClearance(ix, iz) > 0.4 && grid.hit(ix, iz, 0.3) === null) {
         w.cross = null;
-        w.idle = { x: f.x + f.nz * (r() - 0.5) * 2, z: f.z - f.nx * (r() - 0.5) * 2, rot: Math.atan2(-f.nx, -f.nz) + (r() - 0.5) * 1.2, clip: r() < 0.5 ? 'idle_look_around' : 'idle_neutral' };
+        w.idle = { x: ix, z: iz, rot: Math.atan2(-f.nx, -f.nz) + (r() - 0.5) * 1.2, clip: r() < 0.5 ? 'idle_look_around' : 'idle_neutral' };
         w.way = null;
         return true;
       }
@@ -71,6 +114,7 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
       const way = ways[Math.floor(r() * ways.length)];
       if (!way) return false;
       const s = r() * way.len;
+      if (!walkable(way, s)) continue;
       const p = at(way.pts, way.cum, s);
       const d = Math.hypot(p.x - around.x, p.z - around.z);
       if (d < min || d > max) continue;
@@ -114,13 +158,15 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
     w.dir = best.dir;
     return true;
   };
-  const poseWalk = (w: Walker, from: V2, to: V2, dt: number, y: number) => {
+  const poseWalk = (w: Walker, from: V2, to: V2, dt: number, y: number | null) => {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const cr = w.cross!;
     cr.u = Math.min(1, cr.u + (w.speed * dt) / Math.max(0.1, len));
     w.dist += w.speed * dt;
     const root = w.human.root;
-    root.position.set(from[0] + (to[0] - from[0]) * cr.u, y, from[1] + (to[1] - from[1]) * cr.u);
+    const x = from[0] + (to[0] - from[0]) * cr.u;
+    const z = from[1] + (to[1] - from[1]) * cr.u;
+    root.position.set(x, y ?? yAt(x, z), z);
     const want = Math.atan2(to[0] - from[0], to[1] - from[1]);
     let dr = want - root.rotation.y;
     dr = Math.atan2(Math.sin(dr), Math.cos(dr));
@@ -129,13 +175,19 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
   };
 
   let started = false;
-  const update: Pedestrians['update'] = (dt, focus, ahead, t) => {
+  let frame = 0;
+  const update: Pedestrians['update'] = (dt0, focus, ahead, t) => {
+    frame++;
     if (!started) {
       for (const w of walkers) if (!place(w, focus, 6, 110)) w.human.root.visible = false;
       started = true;
     }
-    for (const w of walkers) {
+    for (const [wi, w] of walkers.entries()) {
       const root = w.human.root;
+      // Distance LOD: beyond 60 m a walker is stepped (and its skeleton posed) every third frame.
+      const far = root.position.distanceTo(focus) > 60;
+      if (far && (frame + wi) % 3 !== 0) continue;
+      const dt = far ? dt0 * 3 : dt0;
       // Recycle anyone left far behind: they reappear on a sidewalk well ahead.
       const here = w.cross ? root.position.clone().setY(0) : w.idle ? new THREE.Vector3(w.idle.x, 0, w.idle.z) : w.way ? (() => { const p = at(w.way.pts, w.way.cum, w.s); return new THREE.Vector3(p.x, 0, p.z); })() : null;
       if (!here || here.distanceTo(focus) > 150) {
@@ -143,7 +195,7 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
         continue;
       }
       if (w.idle) {
-        root.position.set(w.idle.x, KERB, w.idle.z);
+        root.position.set(w.idle.x, yAt(w.idle.x, w.idle.z), w.idle.z);
         root.rotation.y = w.idle.rot;
         w.dist += dt;
         w.human.pose([{ clip: w.idle.clip, time: w.dist, weight: 1 }]);
@@ -153,19 +205,31 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
       if (w.cross) {
         const cr = w.cross;
         if (cr.step === 'approach') {
-          poseWalk(w, cr.start, cr.from, dt, KERB);
+          poseWalk(w, cr.start, cr.from, dt, null);
           if (cr.u >= 1) [cr.step, cr.u] = ['wait', 0];
         } else if (cr.step === 'wait') {
           // Cross only on red for this road's traffic, with time to spare.
           const need = Math.hypot(cr.to[0] - cr.from[0], cr.to[1] - cr.from[1]) / w.speed + 2;
           w.dist += dt;
           const root2 = w.human.root;
-          root2.position.set(cr.from[0], KERB, cr.from[1]);
+          root2.position.set(cr.from[0], yAt(cr.from[0], cr.from[1]), cr.from[1]);
           root2.rotation.y = Math.atan2(cr.to[0] - cr.from[0], cr.to[1] - cr.from[1]);
           w.human.pose([{ clip: 'idle_neutral', time: w.dist, weight: 1 }]);
-          if (redLeft(cr.c.junction, cr.c.phaseA, t) >= need) [cr.step, cr.u] = ['over', 0];
+          // Step out only on red for this road, with time to spare, and with no vehicle near the crossing.
+          const mid: V2 = [(cr.from[0] + cr.to[0]) / 2, (cr.from[1] + cr.to[1]) / 2];
+          const clearOfTraffic = !vehicleNear(mid[0], mid[1], 6.5) && !vehicleNear(cr.from[0], cr.from[1], 4);
+          if (redLeft(cr.c.junction, cr.c.phaseA, t) >= need && clearOfTraffic) [cr.step, cr.u] = ['over', 0];
         } else {
-          poseWalk(w, cr.from, cr.to, dt, cr.u < 0.06 || cr.u > 0.94 ? KERB : 0);
+          // On the crossing: pause while a vehicle is close (it should be stopped at the line; if not, wait).
+          const px = root.position.x;
+          const pz = root.position.z;
+          if (vehicleNear(px, pz, 3.2) && cr.u > 0.05 && cr.u < 0.95) {
+            w.dist += dt;
+            w.human.pose([{ clip: 'idle_neutral', time: w.dist, weight: 1 }]);
+            root.visible = true;
+            continue;
+          }
+          poseWalk(w, cr.from, cr.to, dt, null);
           if (cr.u >= 1) {
             w.cross = null;
             if (!joinWalkway(w, cr.to[0], cr.to[1])) {
@@ -181,8 +245,15 @@ export async function buildPedestrians(net: Network, b: BuildingsResult, seed: n
       if (w.turn > 0) {
         w.turn -= dt;
       } else {
-        w.s += w.dir * w.speed * dt;
-        w.dist += w.speed * dt;
+        const next = w.s + w.dir * w.speed * dt;
+        if (!walkable(way, next + w.dir * 0.6)) {
+          // A building stands on the sidewalk ahead: turn around instead of walking through it.
+          w.dir = (w.dir * -1) as 1 | -1;
+          w.turn = 0.8;
+        } else {
+          w.s = next;
+          w.dist += w.speed * dt;
+        }
         if (w.s < 0.5 || w.s > way.len - 0.5) {
           // End of the sidewalk (a junction mouth): over the zebra crossing if there is one here
           // (most of the time), otherwise turn around.

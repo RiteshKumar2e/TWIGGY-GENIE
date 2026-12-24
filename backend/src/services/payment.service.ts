@@ -164,7 +164,7 @@ export async function paymentForOrder(orderId: string) {
  * already-settled payment is returned as is. No real money moves.
  */
 export async function payOnDelivery(userId: string, orderId: string) {
-  const order = await db.select({ status: schema.orders.status }).from(schema.orders)
+  const order = await db.select({ status: schema.orders.status, restaurantId: schema.orders.restaurantId }).from(schema.orders)
     .where(and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId))).get();
   if (!order) throw new AppError('NOT_FOUND', 'Order not found.');
   const row = await db.select().from(schema.payments).where(eq(schema.payments.orderId, orderId)).get();
@@ -177,7 +177,13 @@ export async function payOnDelivery(userId: string, orderId: string) {
       ? await db.select({ at: schema.orderEvents.createdAt }).from(schema.orderEvents)
         .where(and(eq(schema.orderEvents.orderId, orderId), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY'))).orderBy(desc(schema.orderEvents.createdAt)).get()
       : undefined;
-    const arrived = out !== undefined && Date.now() >= out.at + (env.PICKUP_SECONDS + env.DELIVERY_LEG_SECONDS) * 1000;
+    // Same per-order ride leg as tracking and the simulator (domain/rideTiming.ts).
+    let arrived = false;
+    if (out !== undefined) {
+      const { rideLegsFor } = await import('./tracking.service.js'); // lazy: avoids an import cycle via order.service
+      const leg = (await rideLegsFor([{ id: orderId, restaurantId: order.restaurantId, dispatchedAtMs: out.at }])).get(orderId)!;
+      arrived = Date.now() >= out.at + env.PICKUP_SECONDS * 1000 + leg;
+    }
     if (!arrived) throw new AppError('CONFLICT', 'Payment at the door opens once the rider reaches your door.');
   }
   if (row.status !== 'PAYMENT_DUE') throw new AppError('CONFLICT', 'Nothing is due on this order.');

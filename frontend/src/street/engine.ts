@@ -18,24 +18,30 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Tracking } from '../lib/types';
-import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
+import { along } from '../lib/route';
 import { handoverClock } from '../lib/handover';
 import { PICKUP_SECONDS, pickupClock } from '../lib/pickup';
 import { buildRider } from '../components/riderModel';
 import { customerHumanId, loadHuman, warmUp, type Human } from '../components/humans';
 import type { DataResult } from './data.worker';
 import { CORRIDOR, loadStreetData } from './streetData';
-import { at, buildNetwork, type Lane, type Network, type V2 } from './network';
+import { at, buildNetwork, redLeft, signalState, type Junction, type Lane, type Network, type V2 } from './network';
 import { buildRoads, KERB } from './roads';
-import { buildBuildings, type BuildingsResult } from './buildings';
+import { accessPath, buildBuildings, pathLeg, type BuildingsResult } from './buildings'; // [city] accessPath, pathLeg
 import { addScatter, planScatter, SolidGrid } from './scatter';
 import { buildTraffic, type Traffic } from './traffic';
 import { buildSignals, type Signals } from './signals';
 import { buildPedestrians, type Pedestrians } from './pedestrians';
 import { pbr, disposeTextures } from './materials';
 import { disposeAssets } from './assets';
+import { angleDelta, damp } from './coords';
+import { buildRiderPath, buildRouteModel, type RiderPath } from './riderRoute';
+import { RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
+import { SimClock } from './simClock';
+import { CameraRig, type CameraMode, type CameraState } from './camera';
+import { attachDebugOverlay, debugOn } from './debugOverlay'; // [city]
 
-export type CameraMode = 'follow' | 'free';
+export type { CameraMode, CameraState } from './camera';
 export interface StreetStats {
   fps: number;
   drawCalls: number;
@@ -59,12 +65,54 @@ export interface StreetOptions {
   customerKind: 'man' | 'woman' | 'neutral';
   onStatus: (s: { status: 'loading' | 'ready' | 'error'; message?: string; notice?: string }) => void;
   onStats?: (s: StreetStats) => void;
+  /** Dev street lab only: simulation speed (0 = paused). Production never passes it (always 1). */
+  timeScale?: () => number;
+}
+/** The displayed rider's motion, for the dev lab and debug probes (?streetdebug). */
+export interface MotionSnapshot {
+  t: number;
+  l: number;
+  v: number;
+  a: number;
+  lAuth: number;
+  vAuth: number;
+  lag: number;
+  budget: number;
+  tRem: number | null;
+  state: string;
+  split: number;
+  filtering: boolean;
+  simulated: boolean;
+  x: number;
+  z: number;
+  heading: number;
+  len: number;
+  camera: CameraState;
+  stats: RiderMotion['stats'];
 }
 export interface StreetEngine {
-  setMode: (m: CameraMode) => void;
+  /** Camera intent: 'follow' (automatic: follow / pickup / arrival / completed) or 'free' (orbit). */
+  setCameraMode: (m: CameraMode) => void;
+  /** The camera's current state (follow, pickup, arrival, manual, free, completed). */
+  getCameraMode: () => CameraState;
+  /** Back to the automatic follow view, offsets cleared. */
   recenter: () => void;
+  /** Deprecated alias of setCameraMode (kept for StreetScene). */
+  setMode: (m: CameraMode) => void;
+  /** The displayed rider's motion state (cheap; for the lab and probes). */
+  motion: () => MotionSnapshot | null;
   dispose: () => void;
 }
+
+/** Duck-typed extras a richer rider rig may offer (rider agent): used only when present. */
+type RiderExtras = Partial<{
+  update: (dt: number, s: { speed: number; steer: number; lean: number; braking: boolean }) => void;
+  boxAnchor: () => THREE.Object3D | THREE.Vector3;
+  setPose: (state: 'riding' | 'stopped' | 'mounting' | 'dismounting' | 'idle', opts?: { progress?: number; t?: number }) => void;
+  sideSpot: () => { position: THREE.Vector3; heading: number };
+}>;
+/** Optional traffic API (traffic agent): nearest vehicle ahead on a lane. */
+type TrafficLead = Partial<{ lead: (lane: Lane, s: number, range: number) => LeadInfo | null }>;
 
 
 function skyTexture(): THREE.CanvasTexture {
@@ -236,17 +284,15 @@ export function startStreet(o: StreetOptions): StreetEngine {
   const camera = new THREE.PerspectiveCamera(55, el.clientWidth / Math.max(1, el.clientHeight), 0.15, 900);
   camera.position.set(0, 30, 30);
 
-  // ── Route in local metres (origin at the delivery address) ──
+  // ── Route: the same OSRM geometry as the overview map, in local metres (coords.ts) ──
   const t = o.tracking();
-  const routeLL = (t.route?.coordinates ?? []) as LngLat[];
-  const origin = routeLL.at(-1) ?? [t.destination?.lng ?? 0, t.destination?.lat ?? 0];
-  const mx = 111320 * Math.cos((origin[1] * Math.PI) / 180);
-  const mz = 110540;
-  const local = (lng: number, lat: number): V2 => [(lng - origin[0]) * mx, -(lat - origin[1]) * mz];
-  const routeLocal = routeLL.map(([a, b]) => local(a, b));
-  const cumKm = cumulativeKm(routeLL);
-  const profile = timeProfile(routeLL, cumKm);
-  const totalKm = cumKm.at(-1) ?? 0;
+  // [city] + [motion] one route model on the shared WGS84 frame (geo.ts via coords.ts), as data.worker.ts uses.
+  const rm = buildRouteModel(t);
+  const routeLL = rm.ll;
+  const origin = rm.frame.origin;
+  const local = rm.frame.toLocal;
+  const routeLocal = rm.local;
+  if (debugOn) (window as unknown as { __streetGeo?: unknown }).__streetGeo = rm.frame;
 
   // ── World (filled in once the data arrives) ──
   const world = new THREE.Group();
@@ -258,9 +304,12 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let signals: Signals | null = null;
   let peds: Pedestrians | null = null;
   let riderLane: Lane | null = null;
-  // Lane filtering: 0 in the lane centre, 1 on the lane line when passing slower traffic.
-  let split = 0;
-  let scatterLayer: { update: (c: THREE.Vector3) => void } | null = null;
+  // The rider's drivable path (stations ℓ in metres), its signal stop lines, and the motion controller.
+  let path: RiderPath | null = null;
+  let pathStops: Array<{ l: number; junction: Junction; phaseA: boolean; id: number }> = [];
+  const motion = new RiderMotion();
+  let signalsTuned = false;
+  let scatterLayer: { update: (c: THREE.Vector3, focus?: THREE.Vector3) => void } | null = null;
   const disposers: Array<() => void> = [];
 
   // Rider and the people of the hand-over.
@@ -332,7 +381,6 @@ export function startStreet(o: StreetOptions): StreetEngine {
 
   let loadMs: number | null = null;
   let door: { x: number; z: number; nx: number; nz: number } | null = null;
-  let park = { x: 0, z: 0, hx: 0, hz: -1, lx: 0, lz: 0 };
   let pickupDoor: { x: number; z: number; nx: number; nz: number } | null = null;
 
   function build(d: DataResult) {
@@ -374,8 +422,6 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const endP = at(route.pts, route.cum, route.len);
       const lx = endP.dz;
       const lz = -endP.dx;
-      const kerbLat = route.hw - 0.75;
-      park = { x: endP.x + lx * kerbLat, z: endP.z + lz * kerbLat, hx: endP.dx, hz: endP.dz, lx, lz };
       // The restaurant entrance; where no building stands near the start, a small takeaway counter.
       {
         const sp = at(route.pts, route.cum, 0);
@@ -397,29 +443,22 @@ export function startStreet(o: StreetOptions): StreetEngine {
       }
       door = bld.door ?? { x: endP.x + lx * (route.hw + route.sw + 3), z: endP.z + lz * (route.hw + route.sw + 3), nx: -lx, nz: -lz };
 
-      // Signals on the route turn green for the rider's road as the rider arrives (the rider's timing is
-      // the server's; it cannot wait at a red light without disagreeing with the map and the ETA).
-      const tr = o.tracking();
-      const rideStart = tr.ride_starts_at ?? tr.dispatched_at;
-      const dispatched = rideStart ? Date.parse(rideStart) / 1000 : null;
-      for (const j of net.junctions) {
-        if (!j.signal) continue;
-        const arm = j.arms.find((a) => a.road === route);
-        if (!arm || dispatched === null || !tr.leg_seconds) continue;
-        const km = (arm.s / Math.max(1, route.len)) * totalKm;
-        let lo = 0;
-        let hi = 1;
-        for (let k = 0; k < 30; k++) {
-          const mid = (lo + hi) / 2;
-          if (distanceAtProgress(cumKm, profile, mid) < km) lo = mid;
-          else hi = mid;
-        }
-        const tArr = dispatched + lo * tr.leg_seconds;
-        j.offset = 5 - (((tArr % 40) + 40) % 40);
+      // The rider's path along the left lane of the route road, and its stop lines in path stations.
+      path = buildRiderPath(route.pts, route.hw, 40);
+      if (riderLane) {
+        const k = path.len / Math.max(1, riderLane.len);
+        pathStops = riderLane.stops.map((st, i) => ({ l: st.s * k, junction: st.junction, phaseA: st.phaseA, id: i }));
       }
+      const tr = o.tracking();
+      signalsTuned = tuneSignals(tr);
+      if (new URLSearchParams(location.search).has('streetdebug'))
+        Object.assign((window as unknown as { __streetData: object }).__streetData, { path, pathStops: pathStops.map((p) => ({ l: p.l, j: p.junction.id })), routeModel: { version: rm.version, len: rm.len, totalKm: rm.totalKm, turns: rm.turns, bounds: rm.bounds } });
 
       const seed = hashStr(tr.order_id);
       const plan = planScatter(net, bld, solids, seed, lite);
+      // [city] dev-only overlays (?streetdebug=overlay); builds nothing without ?streetdebug.
+      const dbg = attachDebugOverlay(world, { net, bld, route: routeLocal, rider: rider.root, blockers: plan.blockers, access: routeLocal.length ? [{ x: routeLocal[routeLocal.length - 1]![0], z: routeLocal[routeLocal.length - 1]![1], label: 'route end' }] : [], view: { renderer, camera }, vendors: plan.vendors });
+      if (dbg) disposers.push(dbg.dispose);
       addScatter(plan, world, isAlive, lite).then((layer) => {
         missing.push(...layer.missing);
         scatterLayer = layer;
@@ -458,75 +497,64 @@ export function startStreet(o: StreetOptions): StreetEngine {
     }
   }
 
-  // ── Camera control: follow by default; drag to look around, wheel/pinch to zoom ──
-  let mode: CameraMode = 'follow';
-  let yawOff = 0;
-  let pitchOff = 0;
-  let zoom = 3.4; // starts high and wide, then settles in behind the rider
-  let lastInput = -1e9;
-  const pointers = new Map<number, { x: number; y: number }>();
-  let pinch = 0;
-  const onDown = (e: PointerEvent) => {
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    renderer.domElement.setPointerCapture(e.pointerId);
-    lastInput = performance.now();
-  };
-  const onMove = (e: PointerEvent) => {
-    const p = pointers.get(e.pointerId);
-    if (!p) return;
-    if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
-      const before = Math.hypot(a!.x - b!.x, a!.y - b!.y);
-      p.x = e.clientX;
-      p.y = e.clientY;
-      const [c, d] = [...pointers.values()];
-      const after = Math.hypot(c!.x - d!.x, c!.y - d!.y);
-      if (pinch && before > 0) zoom = Math.min(4, Math.max(0.45, zoom * (before / after)));
-      pinch = after;
-    } else {
-      yawOff -= (e.clientX - p.x) * 0.006;
-      pitchOff = Math.min(0.9, Math.max(-0.25, pitchOff + (e.clientY - p.y) * 0.004));
-      p.x = e.clientX;
-      p.y = e.clientY;
+  /**
+   * Simulated signal timing on the route (open data rarely maps signal timing here). Half of the
+   * route's signals are green when the server's rider reaches them; the other half are red with 6–10 s
+   * left, so the displayed rider visibly stops and waits a little, without falling far behind the
+   * server. Deterministic per route and junction.
+   */
+  function tuneSignals(tr: Tracking): boolean {
+    if (!net) return false;
+    const start = tr.ride_starts_at ?? tr.dispatched_at;
+    const arr = rm.arrivalMs(tr);
+    if (!start || arr === null || !Number.isFinite(arr)) return false;
+    const t0 = Date.parse(start);
+    const riding = { ...tr, state: 'in_transit' as const, rider: null };
+    for (const j of net.junctions) {
+      if (!j.signal) continue;
+      const arm = j.arms.find((a) => a.road === net!.route);
+      if (!arm) continue;
+      const f = arm.s / Math.max(1, net.route.len);
+      let lo = t0;
+      let hi = arr;
+      for (let k = 0; k < 40; k++) {
+        const mid = (lo + hi) / 2;
+        if ((rm.fracAt(riding, 0, mid) ?? 0) < f) lo = mid;
+        else hi = mid;
+      }
+      const tArr = lo / 1000;
+      const red = hashStr(`${j.id}:${rm.version}`) % 2 === 0;
+      const u = red ? 40 - (6 + ((j.id * 7) % 5)) : 5;
+      j.offset = u - (((tArr % 40) + 40) % 40);
     }
-    lastInput = performance.now();
-  };
-  const onUp = (e: PointerEvent) => {
-    pointers.delete(e.pointerId);
-    if (pointers.size < 2) pinch = 0;
-  };
-  const onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    zoom = Math.min(4, Math.max(0.45, zoom * Math.exp(e.deltaY * 0.001)));
-    lastInput = performance.now();
-  };
-  const cv = renderer.domElement;
-  cv.addEventListener('pointerdown', onDown);
-  cv.addEventListener('pointermove', onMove);
-  cv.addEventListener('pointerup', onUp);
-  cv.addEventListener('pointercancel', onUp);
-  cv.addEventListener('wheel', onWheel, { passive: false });
+    return true;
+  }
+
+  // ── Camera (camera.ts) and the one simulation clock (simClock.ts) ──
+  const cam = new CameraRig(camera, renderer.domElement);
+  const clock = new SimClock(o.timeScale);
+  const debug = new URLSearchParams(location.search).has('streetdebug');
 
   // ── Frame loop ──
-  let progress = -1;
-  let lastS = 0;
-  let speed = 0;
   let lean = 0;
   let heading = 0;
   let headingInit = false;
-  const camPos = new THREE.Vector3();
-  const camLook = new THREE.Vector3();
-  let camInit = false;
-  let camHeading = 0;
-  let last = performance.now();
   let raf = 0;
   let fps = 60;
   let slowFor = 0;
   let statsAt = 0;
   let phase = '';
+  let snap: MotionSnapshot | null = null;
+  let logAt = 0;
+  const motionLog: Array<[number, number, number, number, string]> = [];
+  if (debug) (window as unknown as { __streetMotionLog?: unknown }).__streetMotionLog = motionLog;
   const focus = new THREE.Vector3();
   const ahead = new THREE.Vector3();
   const hand = new THREE.Vector3();
+  const subjectPos = new THREE.Vector3();
+  const rx = rider as typeof rider & RiderExtras;
+  let stillFor = 0;
+  const tl = () => traffic as (Traffic & TrafficLead) | null;
 
   const walk = (h: Human, from: V2, to: V2, u: number, metresBase = 0) => {
     const k = Math.max(0, Math.min(1, u));
@@ -538,97 +566,186 @@ export function startStreet(o: StreetOptions): StreetEngine {
     if (k > 0 && k < 1) h.pose([{ clip: 'walk_neutral', time: h.walkTime('walk_neutral', metresBase + len * k), weight: 1 }]);
     else h.pose([{ clip: 'idle_neutral', time: performance.now() / 1000, weight: 1 }]);
   };
+  // [city] walk the kerb-to-door path around buildings (buildings.accessPath); `back` walks it door → kerb.
+  const walkPath = (h: Human, kerb: V2, doorFront: V2, n: V2, u: number, back = false) => {
+    const path = solids ? accessPath(kerb, doorFront, n, solids) : [kerb, doorFront];
+    const leg = pathLeg(back ? [...path].reverse() : path, u);
+    walk(h, leg.from, leg.to, leg.k, leg.before);
+  };
+
+  /** Rider pose on the path at station l: lane centre + kerb pull-in at the ends + lane split. */
+  const poseAt = (p: RiderPath, l: number, split: number) => {
+    const c = p.pose(l);
+    const end = p.endLat(l);
+    const pull = p.kerbLat > 0 ? end / p.kerbLat : 0;
+    const lat = end + p.splitLat * split * (1 - pull);
+    return { x: c.x + c.dz * lat, z: c.z - c.dx * lat, dx: c.dx, dz: c.dz, k: c.k, lat };
+  };
+  const threeHeading = (dx: number, dz: number) => Math.atan2(-dx, -dz); // facing −Z
 
   const loop = () => {
     raf = requestAnimationFrame(loop);
+    const tick = clock.tick();
     const now = performance.now();
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    fps += (1 / Math.max(1e-3, dt) - fps) * 0.05;
+    const realDt = Math.min(0.1, tick.realDt);
+    const dt = tick.dt;
+    if (tick.realDt > 0) fps += (1 / Math.max(1e-3, tick.realDt) - fps) * 0.05;
     const tr = o.tracking();
-    const serverT = (Date.now() + o.offsetMs()) / 1000;
+    const off = o.offsetMs();
+    const nowMs = Date.now();
+    const serverT = (nowMs + off) / 1000;
+    const simulated = (tr as Tracking & { simulated?: boolean }).simulated !== false;
+    const moving = tr.state === 'in_transit' || tr.state === 'arriving';
+    if (!signalsTuned && net) signalsTuned = tuneSignals(tr);
 
-    // ── Rider on the route (same maths as the map) ──
-    const target = liveProgress(tr, o.offsetMs()) ?? (tr.state === 'delivered' ? 1 : 0);
-    progress = progress < 0 ? target : progress + (target - progress) * Math.min(1, dt * 3);
-    const km = distanceAtProgress(cumKm, profile, progress);
-    const frac = totalKm > 0 ? Math.min(1, Math.max(0, km / totalKm)) : 0;
+    // ── The authority: where the server says the rider is (same maths as the overview map) ──
+    const frac = rm.fracAt(tr, off, nowMs) ?? 0;
     const route = net?.route;
-    let rx: number;
-    let rz: number;
-    let hx: number;
-    let hz: number;
-    if (route) {
-      const s = frac * route.len;
-      // Two-wheelers filter past slower traffic: with a vehicle beside or just ahead in the rider's lane,
-      // the scooter moves over to the lane line (traffic is told the rider is there, so nothing hits it).
-      const busy = riderLane && traffic ? traffic.laneBusy(riderLane, (s / route.len) * riderLane.len, Math.max(14, speed * 1.4)) : false;
-      split += ((busy ? 1 : 0) - split) * Math.min(1, dt * 3);
-      const shift = Math.min(1.75, route.hw / 2 + 0.3);
-      const lateralAt = (ss: number) => {
-        const base = route.hw / 2;
-        // At the kerb at both ends: pulling out from the restaurant, pulling in at the address.
-        const pull = Math.max(THREE.MathUtils.smoothstep(ss, route.len - 28, route.len - 3), 1 - THREE.MathUtils.smoothstep(ss, 4, 26));
-        return base + (route.hw - 0.75 - base) * pull - shift * split * (1 - pull);
+    let rxp: number;
+    let rzp: number;
+    let speed = 0;
+    let curv = 0;
+    if (route && path) {
+      const p = path;
+      const lAuth = frac * p.len;
+      const f0 = rm.fracAt(tr, off, nowMs - 500) ?? frac;
+      const f1 = rm.fracAt(tr, off, nowMs + 500) ?? frac;
+      const vAuth = Math.max(0, (f1 - f0) * p.len);
+      const arr = rm.arrivalMs(tr);
+      const tRem = arr !== null && Number.isFinite(arr) ? (arr - nowMs - off) / 1000 : null;
+      const lane = riderLane;
+      const kLane = lane ? lane.len / Math.max(1, p.len) : 1;
+      const trf = tl();
+      const env: MotionEnv = {
+        lAuth,
+        vAuth,
+        tRem,
+        moving,
+        simulated,
+        len: p.len,
+        vLimit: p.vLimit,
+        stopAhead: (l) => {
+          for (const st of pathStops) {
+            if (st.l < l) continue;
+            const state = signalState(st.junction, st.phaseA, serverT);
+            return { l: st.l, state, redLeft: redLeft(st.junction, st.phaseA, serverT), id: st.id };
+          }
+          return null;
+        },
+        lead: trf && lane && typeof trf.lead === 'function' ? (lFront, range) => trf.lead!(lane, lFront * kLane, range) : undefined,
+        busy: (l, fwd) => (trf && lane ? trf.laneBusy(lane, l * kLane, fwd) : false),
+        canFilter: p.hw >= 3,
       };
-      const pAt = (ss: number): V2 => {
-        const p = at(route.pts, route.cum, ss);
-        const l = lateralAt(ss);
-        return [p.x + p.dz * l, p.z - p.dx * l];
+      if (tick.gap) {
+        // Background tab / sleep: jump to the authority, no fast-forward, camera cut.
+        motion.resync(lAuth, vAuth, p.len);
+        cam.snap();
+      } else motion.update(dt, tick.steps, env);
+
+      const ps = poseAt(p, motion.l, motion.split);
+      rxp = ps.x;
+      rzp = ps.z;
+      // Heading: path tangent, a short look-ahead, and the lateral drift (lane split, kerb pull-in),
+      // so the scooter always points where it actually goes and never slides sideways.
+      const la = Math.max(1, motion.v * 0.25);
+      const pa = poseAt(p, Math.min(p.len, motion.l + la), motion.split);
+      const pb = poseAt(p, Math.max(0, motion.l - 0.5), motion.split);
+      let hx = pa.x - pb.x;
+      let hz = pa.z - pb.z;
+      const lateralRate = motion.latSlope * p.splitLat;
+      hx += ps.dz * lateralRate * (la + 0.5);
+      hz += -ps.dx * lateralRate * (la + 0.5);
+      const hl = Math.hypot(hx, hz);
+      if (hl > 1e-6) {
+        hx /= hl;
+        hz /= hl;
+      } else {
+        hx = ps.dx;
+        hz = ps.dz;
+      }
+      const want = threeHeading(hx, hz);
+      if (!headingInit || tick.gap) {
+        heading = want;
+        headingInit = true;
+      } else heading += angleDelta(heading, want) * damp(12, dt);
+      speed = motion.v;
+      curv = ps.k;
+      snap = {
+        t: clock.time, l: motion.l, v: motion.v, a: motion.a, lAuth, vAuth, lag: motion.lag, budget: motion.budget, tRem,
+        state: motion.state, split: motion.split, filtering: motion.filtering, simulated, x: rxp, z: rzp, heading, len: p.len,
+        camera: cam.state(), stats: motion.stats,
       };
-      const p = pAt(s);
-      const a = pAt(Math.max(0, s - 2));
-      const b = pAt(Math.min(route.len, s + 2));
-      rx = p[0];
-      rz = p[1];
-      const hl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      hx = (b[0] - a[0]) / hl;
-      hz = (b[1] - a[1]) / hl;
-      const ds = s - lastS;
-      lastS = s;
-      speed += (ds / Math.max(1e-3, dt) - speed) * Math.min(1, dt * 4);
+      if (debug && clock.time - logAt >= 0.25) {
+        logAt = clock.time;
+        motionLog.push([Math.round(clock.time * 100) / 100, Math.round(motion.l * 10) / 10, Math.round(lAuth * 10) / 10, Math.round(motion.v * 100) / 100, motion.state]);
+        if (motionLog.length > 6000) motionLog.splice(0, 1000);
+      }
     } else {
-      const p = along(routeLL, cumKm, frac).point;
-      [rx, rz] = local(p[0], p[1]);
-      hx = 0;
-      hz = -1;
+      // Before the street is built: on the route line at the server's position.
+      const p = along(routeLL, rm.cumKm, frac).point;
+      [rxp, rzp] = local(p[0], p[1]);
+      if (!headingInit) heading = 0;
     }
-    const want = Math.atan2(-hx, -hz);
-    if (!headingInit) {
-      heading = want;
-      headingInit = true;
-    }
-    let dh = Math.atan2(Math.sin(want - heading), Math.cos(want - heading));
-    const turnRate = dh / Math.max(1e-3, dt);
-    heading += dh * Math.min(1, dt * 8);
-    dh = 0;
-    // Lean into turns: tan(lean) = v·ω / g, limited, smoothed.
-    const wantLean = THREE.MathUtils.clamp(Math.atan((Math.max(0, speed) * turnRate * Math.min(1, dt * 8)) / 9.81), -0.32, 0.32);
-    lean += (wantLean - lean) * Math.min(1, dt * 5);
-    rider.root.position.set(rx, 0, rz);
+    // Lean into turns: tan(lean) = v²·κ / g, subtle, smoothed.
+    const wantLean = THREE.MathUtils.clamp(Math.atan((speed * speed * curv) / 9.81), -0.3, 0.3);
+    lean += (wantLean - lean) * damp(5, dt);
+    rider.root.position.set(rxp, 0, rzp);
     rider.root.rotation.y = heading;
     rider.lean.rotation.z = -lean;
-    const moving = tr.state === 'in_transit' || tr.state === 'arriving';
-    if (moving) for (const w of rider.wheels) w.rotation.x -= (Math.max(0, speed) * dt) / 0.24;
-    rider.poseSeated(now / 1000, true);
+    if (typeof rx.update === 'function') {
+      // Pose state on the same server clocks as the pickup / hand-over choreography below: get off
+      // before the rider walks away (pickup 1–3 s, door 1–3 s), get on after they come back (pickup
+      // 27–29.5 s, door 35.5–38 s), a foot on the road whenever the scooter stands still.
+      if (typeof rx.setPose === 'function') {
+        const pk0 = pickupClock(tr, off);
+        const h0 = handoverClock(tr, off);
+        const atPickup = pk0 !== null && pk0 < PICKUP_SECONDS && tr.state === 'at_restaurant';
+        stillFor = speed < 0.3 ? stillFor + dt : speed > 0.8 ? 0 : stillFor;
+        const still = stillFor > 0.35 ? 'stopped' : 'riding';
+        const t0 = now / 1000;
+        if (atPickup && pk0 >= 1 && pk0 < 3) rx.setPose('dismounting', { progress: (pk0 - 1) / 2, t: t0 });
+        else if (atPickup && pk0 >= 3 && pk0 < 27) rx.setPose('idle', { t: t0 });
+        else if (atPickup && pk0 >= 27) rx.setPose('mounting', { progress: Math.min(1, (pk0 - 27) / 2.5), t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 1 && h0 < 3) rx.setPose('dismounting', { progress: (h0 - 1) / 2, t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 3 && h0 < 35.5) rx.setPose('idle', { t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 35.5 && h0 < 38) rx.setPose('mounting', { progress: (h0 - 35.5) / 2.5, t: t0 });
+        else rx.setPose(still, { t: t0 });
+      }
+      rx.update(dt, { speed, steer: Math.atan(1.3 * curv), lean, braking: motion.braking });
+    } else {
+      if (speed > 0) for (const w of rider.wheels) w.rotation.x -= (speed * dt) / 0.24;
+      rider.poseSeated(now / 1000, true);
+    }
 
     // ── Restaurant pickup, on the server's pickup clock ──
-    const pk = pickupClock(tr, o.offsetMs());
+    const pk = pickupClock(tr, off);
     const pickingUp = pk !== null && pk < PICKUP_SECONDS && tr.state === 'at_restaurant';
     // ── Doorstep hand-over, on the server's hand-over clock ──
-    const h = handoverClock(tr, o.offsetMs());
+    const h = handoverClock(tr, off);
     let walkTarget: THREE.Object3D | null = null;
     phase = tr.state;
     if (staff && !pickingUp) staff.root.visible = false;
+    // The kerb side of the parked scooter, beside the delivery box (left of its heading: keep left).
+    const kerbSide = (): V2 => {
+      // Where the rider stands after getting off (the rig's side spot), so the walk starts where the dismount ended.
+      const ss = rx.sideSpot?.();
+      if (ss) return [ss.position.x, ss.position.z];
+      const kx = rider.root.position.x;
+      const kz = rider.root.position.z;
+      return [kx + -Math.cos(heading) * 0.85 + Math.sin(heading) * 0.55, kz + Math.sin(heading) * 0.85 + Math.cos(heading) * 0.55];
+    };
+    const boxTop = () => {
+      const b = rx.boxAnchor?.();
+      if (b instanceof THREE.Vector3) return b.clone();
+      if (b) return b.getWorldPosition(new THREE.Vector3());
+      return rider.root.localToWorld(new THREE.Vector3(0, 1.2, 0.76));
+    };
     if (pickingUp && pickupDoor && walkerPartner && route) {
       const pd = pickupDoor;
       const wp = walkerPartner;
       const entrance: V2 = [pd.x + pd.nx * 1.0, pd.z + pd.nz * 1.0];
       const counter: V2 = [pd.x + pd.nx * 0.35, pd.z + pd.nz * 0.35];
-      // The rider gets off on the kerb side, beside the delivery box.
-      const kx = rider.root.position.x;
-      const kz = rider.root.position.z;
-      const side: V2 = [kx + -Math.cos(heading) * 0.85 + Math.sin(heading) * 0.55, kz + Math.sin(heading) * 0.85 + Math.cos(heading) * 0.55];
+      const side = kerbSide();
       const faceDoor = Math.atan2(-pd.nx, -pd.nz);
       const onFoot = pk >= 3 && pk < 27;
       rider.body.visible = !onFoot;
@@ -642,7 +759,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       if (pk < 3) phase = 'arriving at the restaurant';
       else if (pk < 9) {
         phase = 'walking in';
-        walk(wp, side, entrance, (pk - 3.3) / 5.4);
+        walkPath(wp, side, entrance, [pd.nx, pd.nz], (pk - 3.3) / 5.4); // [city]
       } else if (pk < 17) {
         phase = 'collecting the order';
         wp.root.position.set(entrance[0], KERB, entrance[1]);
@@ -650,7 +767,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
         wp.pose([{ clip: pk < 15 ? 'documents_take' : 'hold_bag_idle', time: pk - 9, weight: 1 }]);
       } else if (pk < 23) {
         phase = 'walking out with the order';
-        walk(wp, entrance, side, (pk - 17.3) / 5.4);
+        walkPath(wp, side, entrance, [pd.nx, pd.nz], (pk - 17.3) / 5.4, true); // [city]
       } else {
         phase = pk < 27 ? 'loading the delivery box' : 'setting off';
         wp.root.position.set(side[0], KERB, side[1]);
@@ -670,8 +787,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
           bag.rotation.y = wp.root.rotation.y;
         } else {
           wp.handR.getWorldPosition(hand);
-          const boxTop = rider.root.localToWorld(new THREE.Vector3(0, 1.2, 0.76));
-          bag.position.copy(hand).lerp(boxTop, THREE.MathUtils.smoothstep(pk, 23.5, 25.8));
+          bag.position.copy(hand).lerp(boxTop(), THREE.MathUtils.smoothstep(pk, 23.5, 25.8));
           bag.rotation.y = heading;
         }
       }
@@ -681,7 +797,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const doorFront: V2 = [door.x + door.nx * 1.1, door.z + door.nz * 1.1];
       const inside: V2 = [door.x - door.nx * 0.6, door.z - door.nz * 0.6];
       const step: V2 = [door.x + door.nx * 0.45, door.z + door.nz * 0.45];
-      const side: V2 = [park.x + park.lx * 0.9, park.z + park.lz * 0.9];
+      // From the scooter as it actually stands (it is parked at the kerb by now).
+      const side = kerbSide();
       const wp = walkerPartner;
       const showPartner = h >= 3 && h < 35.5;
       rider.body.visible = !showPartner;
@@ -691,7 +808,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       if (h < 3) phase = 'parking';
       else if (h < 10) {
         phase = 'walking_to_door';
-        walk(wp, side, doorFront, (h - 3.5) / 6);
+        walkPath(wp, side, doorFront, [door.nx, door.nz], (h - 3.5) / 6); // [city]
       } else if (h < 17) {
         phase = h < 12 ? 'at the door' : 'customer coming out';
         wp.root.position.set(doorFront[0], KERB, doorFront[1]);
@@ -709,7 +826,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
         wp.pose([{ clip: 'idle_neutral', time: h, weight: 1 }]);
       } else if (h < 35.5) {
         phase = 'rider leaving';
-        walk(wp, doorFront, side, (h - 29) / 6);
+        walkPath(wp, side, doorFront, [door.nx, door.nz], (h - 29) / 6, true); // [city]
       }
       if (customer && customer.root.visible) {
         const c = customer;
@@ -720,11 +837,12 @@ export function startStreet(o: StreetOptions): StreetEngine {
           c.pose([{ clip: 'documents_take', time: h - 17, weight: 1 }]);
         } else walk(c, step, inside, (h - 22.5) / 4);
       }
-      // The bag: in the rider's right hand until the hand-over, then in the customer's.
+      // The bag: out of the box into the rider's right hand, then into the customer's.
       const holder = h < 19.5 ? wp : customer;
       if (holder && bag.visible) {
         holder.handR.getWorldPosition(hand);
-        bag.position.copy(hand);
+        if (h < 4.2) bag.position.copy(boxTop()).lerp(hand, THREE.MathUtils.smoothstep(h, 3, 4.2));
+        else bag.position.copy(hand);
         bag.rotation.y = holder.root.rotation.y;
       }
       if (showPartner) walkTarget = wp.root;
@@ -735,78 +853,59 @@ export function startStreet(o: StreetOptions): StreetEngine {
       bag.visible = false;
     }
 
-    // ── Simulation ──
+    // ── Simulation (one clock: the same dt, in bounded chunks, for traffic and people) ──
     const subject = walkTarget ?? rider.root;
     focus.copy(subject.position);
-    if (route) {
-      const p = at(route.pts, route.cum, Math.min(route.len, frac * route.len + 90));
+    if (path) {
+      const p = path.pose(Math.min(path.len, motion.l + 90));
       ahead.set(p.x, 0, p.z);
     } else ahead.copy(focus);
-    // The rider (riding, or parked at the kerb for the pickup and hand-over) blocks their lane: traffic
-    // queues behind rather than driving through the scooter.
-    traffic?.update(
-      dt,
-      serverT,
-      focus,
-      riderLane && route
-        ? { lane: riderLane, s: frac * riderLane.len, x: rider.root.position.x, z: rider.root.position.z, hx: -Math.sin(heading), hz: -Math.cos(heading), speed: Math.max(0, speed) }
-        : null,
-    );
+    // The DISPLAYED rider (riding, or parked at the kerb for the pickup and hand-over) blocks their
+    // lane: traffic queues behind rather than driving through the scooter, crossing traffic yields.
+    const obstacle =
+      riderLane && path
+        ? {
+            lane: riderLane,
+            s: motion.l * (riderLane.len / Math.max(1, path.len)),
+            x: rider.root.position.x,
+            z: rider.root.position.z,
+            hx: -Math.sin(heading),
+            hz: -Math.cos(heading),
+            speed: Math.max(0, motion.v),
+          }
+        : null;
+    if (tick.gap) {
+      traffic?.update(0.016, serverT, focus, obstacle);
+      peds?.update(0.016, focus, ahead, serverT);
+    } else {
+      for (let rem = dt; rem > 1e-6; rem -= 0.1) {
+        const c = Math.min(0.1, rem);
+        traffic?.update(c, serverT, focus, obstacle);
+        peds?.update(c, focus, ahead, serverT);
+      }
+    }
     signals?.update(serverT);
-    scatterLayer?.update(camera.position);
-    peds?.update(dt, focus, ahead, serverT);
 
     // ── Camera ──
     const walking = walkTarget !== null;
-    const sh = walking ? walkTarget!.rotation.y + Math.PI : heading; // rider faces −Z; people face +Z
-    let dch = Math.atan2(Math.sin(sh - camHeading), Math.cos(sh - camHeading));
-    if (!camInit) dch = sh - camHeading;
-    camHeading += dch * (camInit ? Math.min(1, dt * (walking ? 3 : 2.2)) : 1);
-    if (mode === 'follow' && now - lastInput > 5000) {
-      yawOff *= 1 - Math.min(1, dt * 1.2);
-      pitchOff *= 1 - Math.min(1, dt * 1.2);
-      zoom += (1 - zoom) * Math.min(1, dt * 0.8);
+    subjectPos.copy(focus);
+    let headingAhead = heading;
+    if (path && !walking) {
+      const pa = path.pose(Math.min(path.len, motion.l + 14 + speed * 1.2));
+      headingAhead = threeHeading(pa.dx, pa.dz);
     }
-    const back = (walking ? 3.4 : 6.8) * zoom;
-    const up = (walking ? 1.9 : 2.6) * Math.sqrt(zoom) + pitchOff * back;
-    const lookAhead = walking ? 3 : 12;
-    // On foot (door, hand-over) the camera stands a little to the side, so both people stay in view.
-    const yaw = camHeading + yawOff + (walking ? 0.6 : 0);
-    // Behind the subject: the scooter's forward is (−sin, −cos) of its heading.
-    const fwdX = -Math.sin(yaw);
-    const fwdZ = -Math.cos(yaw);
-    const wantPos = new THREE.Vector3(focus.x - fwdX * back, focus.y + up, focus.z - fwdZ * back);
-    const wantLook = new THREE.Vector3(focus.x + fwdX * lookAhead, focus.y + (walking ? 1.4 : 1.2), focus.z + fwdZ * lookAhead);
-    // Collision: keep a clear line from the subject to the camera, pulling the camera in front of any
-    // building in between. Applied to the target and again to the smoothed position, which lags on
-    // turns and could otherwise swing through a wall.
-    const clear = (pos: THREE.Vector3) => {
-      if (!solids) return;
-      const headY = focus.y + 1.5;
-      const steps = 24;
-      for (let i = 1; i <= steps; i++) {
-        const k = i / steps;
-        const x = focus.x + (pos.x - focus.x) * k;
-        const z = focus.z + (pos.z - focus.z) * k;
-        const y = headY + (pos.y - headY) * k;
-        const top = solids.hit(x, z, 0.35);
-        if (top !== null && y < top + 0.3) {
-          const kk = Math.max(0.12, (i - 1.5) / steps);
-          pos.set(focus.x + (pos.x - focus.x) * kk, headY + (pos.y - headY) * kk, focus.z + (pos.z - focus.z) * kk);
-          return;
-        }
-      }
-    };
-    clear(wantPos);
-    wantPos.y = Math.max(wantPos.y, 0.6);
-    const kc = camInit ? 1 - Math.exp(-(walking ? 3.5 : 4.5) * dt) : 1;
-    camPos.lerp(wantPos, kc);
-    camLook.lerp(wantLook, kc);
-    clear(camPos);
-    camInit = true;
-    camera.position.copy(camPos);
-    camera.lookAt(camLook);
-    traffic?.occlude(camPos, focus);
+    const handoverDone = tr.state === 'delivered' || (h !== null && h >= 35.5);
+    cam.update(realDt, {
+      subject: subjectPos,
+      walking,
+      heading: walking ? walkTarget!.rotation.y + Math.PI : heading, // rider faces −Z; people face +Z
+      headingAhead: walking ? walkTarget!.rotation.y + Math.PI : headingAhead,
+      speed,
+      scene: handoverDone ? 'completed' : pickingUp ? 'pickup' : h !== null ? 'arrival' : 'ride',
+      solidTop: solids ? (x, z, r) => solids!.hit(x, z, r) : undefined,
+    });
+    traffic?.occlude(camera.position, cam.focusPoint());
+    scatterLayer?.update(camera.position, cam.focusPoint());
 
     // Sun shadows follow the subject.
     sun.target.position.copy(focus);
@@ -814,7 +913,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     renderer.render(scene, camera);
 
     // Adaptive quality: lower the resolution if the frame rate stays low.
-    if (fps < 28) slowFor += dt;
+    if (fps < 28) slowFor += realDt;
     else slowFor = 0;
     if (slowFor > 3 && pixelRatio > 1) {
       pixelRatio = Math.max(1, pixelRatio - 0.25);
@@ -854,27 +953,17 @@ export function startStreet(o: StreetOptions): StreetEngine {
   });
   ro.observe(el);
 
-  return {
-    setMode: (m) => {
-      mode = m;
-      if (m === 'follow') lastInput = -1e9;
-    },
-    recenter: () => {
-      yawOff = 0;
-      pitchOff = 0;
-      zoom = 1;
-      mode = 'follow';
-      lastInput = -1e9;
-    },
+  const api: StreetEngine = {
+    setCameraMode: (m) => cam.setMode(m),
+    getCameraMode: () => cam.state(),
+    setMode: (m) => cam.setMode(m),
+    recenter: () => cam.recenter(),
+    motion: () => snap,
     dispose: () => {
       alive = false;
       cancelAnimationFrame(raf);
       ro.disconnect();
-      cv.removeEventListener('pointerdown', onDown);
-      cv.removeEventListener('pointermove', onMove);
-      cv.removeEventListener('pointerup', onUp);
-      cv.removeEventListener('pointercancel', onUp);
-      cv.removeEventListener('wheel', onWheel);
+      cam.dispose();
       for (const d of disposers) d();
       rider.dispose();
       walkerPartner?.dispose();
@@ -899,8 +988,11 @@ export function startStreet(o: StreetOptions): StreetEngine {
       pmrem.dispose();
       renderer.dispose();
       renderer.domElement.remove();
+      if (debug) delete (window as unknown as { __streetEngine?: StreetEngine }).__streetEngine;
     },
   };
+  if (debug) (window as unknown as { __streetEngine?: StreetEngine }).__streetEngine = api;
+  return api;
 }
 
 function hashStr(s: string): number {

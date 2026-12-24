@@ -53,8 +53,29 @@ export interface Lane {
   cum: number[];
   len: number;
   v0: number;
+  /**
+   * Lanes a vehicle can carry on into at the END of this lane: the same street continuing (a tile edge
+   * or a class change), else the exits of the junction the lane ends in, else (dead end inside the
+   * corridor) the opposite lane, a U-turn.
+   */
   next: Lane[];
   stops: Stop[];
+  /** Junction boxes along the lane, in order: where the lane enters and leaves each, and the turns there. */
+  junctions: LaneJunction[];
+}
+/** A turn out of a lane at a junction: onto `lane`, joining it at arc length `s` (the far mouth of the box). */
+export interface LaneExit { lane: Lane; s: number; turn: 'left' | 'right' | 'straight' }
+export interface LaneJunction {
+  junction: Junction;
+  /** Arc lengths on the lane where it enters and leaves the junction box (clamped to the lane). */
+  sIn: number;
+  sOut: number;
+  /** The lane carries on through the box (its road continues on the far side). */
+  through: boolean;
+  /** Turns onto the other roads of the junction (only when the lane arrives from outside the box). */
+  exits: LaneExit[];
+  /** The signal stop line for this approach, if the junction is signalised. */
+  stop: Stop | null;
 }
 /** A zebra crossing over `road` at arc length s, from kerb `a` (left of the road's direction) to kerb `b`. */
 export interface Crossing { road: Road; s: number; junction: Junction; phaseA: boolean; a: V2; b: V2 }
@@ -113,6 +134,20 @@ export function slice(pts: V2[], cum: number[], s0: number, s1: number): V2[] {
   const b = at(pts, cum, s1);
   out.push([b.x, b.z]);
   return out;
+}
+
+/** Nearest point of a polyline to (x, z): its arc length and distance. */
+export function project(pts: V2[], cum: number[], x: number, z: number): { s: number; d: number } {
+  let best = Infinity;
+  let bs = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const r = segDist(x, z, pts[i]![0], pts[i]![1], pts[i + 1]![0], pts[i + 1]![1]);
+    if (r.d < best) {
+      best = r.d;
+      bs = cum[i]! + (cum[i + 1]! - cum[i]!) * r.t;
+    }
+  }
+  return { s: bs, d: best };
 }
 
 /** Offset a polyline sideways (positive = left of the direction of travel), with mitred corners. */
@@ -234,38 +269,49 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     }
     return { d: best, dir };
   };
-  const votes = new Map<RoadClass, number>();
-  const kept: Array<{ cls: RoadClass; oneway: boolean; pts: V2[] }> = [];
-  for (const line of lines) {
-    const pts: V2[] = [];
-    for (let i = 0; i + 1 < line.pts.length; i += 2) pts.push([line.pts[i]!, line.pts[i + 1]!]);
-    // Segments that run along the route are the route's own street: they vote for its class and are
-    // dropped (the route draws that street). Crossing segments are kept.
-    let piece: V2[] = [];
-    const flush = () => {
-      if (piece.length >= 2) kept.push({ cls: line.cls, oneway: line.oneway, pts: simplify(piece) });
-      piece = [];
-    };
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const a = pts[i]!;
-      const b = pts[i + 1]!;
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const ra = nearRoute(a[0], a[1]);
-      const rb = nearRoute(b[0], b[1]);
-      const parallel = Math.abs(((b[0] - a[0]) / l) * ra.dir[0] + ((b[1] - a[1]) / l) * ra.dir[1]) > 0.9;
-      if (ra.d < 7 && rb.d < 7 && parallel) {
-        votes.set(line.cls, (votes.get(line.cls) ?? 0) + l);
-        flush();
-        continue;
+  // Two passes: the first finds the route street's class from the mapped roads it runs along, the
+  // second keeps only the roads that are really separate streets. A parallel road close enough that its
+  // carriageway or sidewalk would overlap the route's own street is part of it (the other carriageway
+  // of a dual road, or the same street mapped twice) and is dropped: kept, its sidewalk would become a
+  // paved strip down the middle of the route, under the rider.
+  const split = (reachOf: (line: RoadLine) => number) => {
+    const votes = new Map<RoadClass, number>();
+    const kept: Array<{ cls: RoadClass; oneway: boolean; pts: V2[] }> = [];
+    for (const line of lines) {
+      const pts: V2[] = [];
+      for (let i = 0; i + 1 < line.pts.length; i += 2) pts.push([line.pts[i]!, line.pts[i + 1]!]);
+      const reach = reachOf(line);
+      let piece: V2[] = [];
+      const flush = () => {
+        if (piece.length >= 2) kept.push({ cls: line.cls, oneway: line.oneway, pts: simplify(piece) });
+        piece = [];
+      };
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const ra = nearRoute(a[0], a[1]);
+        const rb = nearRoute(b[0], b[1]);
+        const parallel = Math.abs(((b[0] - a[0]) / l) * ra.dir[0] + ((b[1] - a[1]) / l) * ra.dir[1]) > 0.9;
+        if (ra.d < reach && rb.d < reach && parallel) {
+          votes.set(line.cls, (votes.get(line.cls) ?? 0) + l);
+          flush();
+          continue;
+        }
+        if (!piece.length) piece.push(a);
+        piece.push(b);
       }
-      if (!piece.length) piece.push(a);
-      piece.push(b);
+      flush();
     }
-    flush();
-  }
+    return { votes, kept };
+  };
+  const first = split((line) => (line.oneway ? 20 : 7));
   let routeCls: RoadClass = 'minor';
   let best = 0;
-  for (const [c, v] of votes) if (v > best && c !== 'service') [routeCls, best] = [c, v];
+  for (const [c, v] of first.votes) if (v > best && c !== 'service') [routeCls, best] = [c, v];
+  const { kept } = split((line) =>
+    Math.max(line.oneway ? 20 : 7, WIDTH[routeCls] / 2 + SIDEWALK[routeCls] + WIDTH[line.cls] / 2 + SIDEWALK[line.cls] + 0.5),
+  );
   const route = mk(routeCls, routeLine, false, true);
   const roads: Road[] = [route, ...kept.filter((k) => cumulative(k.pts).at(-1)! > 4).map((k) => mk(k.cls, k.pts, k.oneway, false))];
 
@@ -301,6 +347,13 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
         // Continuation of the same street across a tile edge: not a junction.
         const bEnd = (j === 0 && r.t < 0.05) || (j === b.pts.length - 2 && r.t > 0.95);
         if (bEnd && b.cls === a.cls) continue;
+        // Two streets meeting end to end in a straight line are one street changing class (or
+        // split by the data), not a junction: no box, no signal, no turning traffic there.
+        if (bEnd) {
+          const da = at(a.pts, a.cum, end === 0 ? 0.5 : a.len - 0.5);
+          const db = at(b.pts, b.cum, j === 0 ? 0.5 : b.len - 0.5);
+          if (Math.abs(da.dx * db.dx + da.dz * db.dz) > 0.9) continue;
+        }
         const sb = b.cum[j]! + (b.cum[j + 1]! - b.cum[j]!) * r.t;
         const pb = at(b.pts, b.cum, sb);
         raw.push({ x: pb.x, z: pb.z, hits: [{ road: a, s: a.cum[end]! }, { road: b, s: sb }] });
@@ -332,7 +385,10 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     // secondary-or-bigger roads. (Simulated: open data rarely maps signals here.)
     const onRoute = j.arms.some((a) => a.road.isRoute);
     const crossRank = Math.max(0, ...j.arms.filter((a) => !a.road.isRoute).map((a) => RANK[a.road.cls]));
-    j.signal = distinct >= 2 && (onRoute ? crossRank >= 2 && RANK[j.axis.cls] >= 1 : (ranks[1] ?? 0) >= 3);
+    // Legs: approaches into the box (a road passing through gives two, a road ending gives one).
+    // A signal needs a real crossing or T (three legs or more), never a bend or a mid-block point.
+    const legs = j.arms.reduce((n, a) => n + (a.s - a.r > 4 ? 1 : 0) + (a.s + a.r < a.road.len - 4 ? 1 : 0), 0);
+    j.signal = distinct >= 2 && legs >= 3 && (onRoute ? crossRank >= 2 && RANK[j.axis.cls] >= 1 : (ranks[1] ?? 0) >= 3);
   }
   // No two signals closer than 150 m: keep the busier junction.
   const sig = junctions.filter((j) => j.signal).sort((a, b) => Math.max(...b.arms.map((x) => RANK[x.road.cls])) - Math.max(...a.arms.map((x) => RANK[x.road.cls])));
@@ -359,7 +415,9 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
     const dirs: Array<1 | -1> = road.oneway ? [1] : [1, -1];
     for (const dir of dirs) {
       const base = dir === 1 ? road.pts : [...road.pts].reverse();
-      const pts = road.oneway ? base : offset(base, road.hw / 2);
+      // Keep left: a two-way road's lane is the middle of the left half; a wide one-way road's single lane
+      // still keeps to the left of the carriageway.
+      const pts = road.oneway ? (road.hw > 4.5 ? offset(base, road.hw / 4) : base) : offset(base, road.hw / 2);
       const cum = cumulative(pts);
       const len = cum[cum.length - 1] ?? 0;
       const stops: Stop[] = [];
@@ -373,20 +431,58 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
         }
       }
       stops.sort((a, b) => a.s - b.s);
-      lanes.push({ id: lanes.length, road, dir, pts, cum, len, v0: SPEED[road.cls], next: [], stops });
+      lanes.push({ id: lanes.length, road, dir, pts, cum, len, v0: SPEED[road.cls], next: [], stops, junctions: [] });
+    }
+  }
+  // ---- Junction boxes on every lane, and the turns between lanes (only at junctions) ----
+  const byRoad = new Map<Road, Lane[]>();
+  for (const l of lanes) byRoad.set(l.road, [...(byRoad.get(l.road) ?? []), l]);
+  /** Where a lane crosses a junction arm: arc length of the junction centre on the lane. */
+  const centreOn = (l: Lane, j: Junction) => project(l.pts, l.cum, j.x, j.z);
+  for (const j of junctions) {
+    for (const arm of j.arms) {
+      for (const l of byRoad.get(arm.road) ?? []) {
+        const c = centreOn(l, j);
+        if (c.d > arm.road.hw + 6) continue;
+        const sIn = Math.max(0, c.s - arm.r);
+        const sOut = Math.min(l.len, c.s + arm.r);
+        const arrives = c.s - arm.r > 2;
+        const lj: LaneJunction = { junction: j, sIn, sOut, through: c.s + arm.r < l.len - 3, exits: [], stop: l.stops.find((st) => st.junction === j) ?? null };
+        if (arrives) {
+          const inDir = at(l.pts, l.cum, sIn);
+          for (const other of j.arms) {
+            if (other.road === arm.road) continue;
+            for (const m of byRoad.get(other.road) ?? []) {
+              const cm = centreOn(m, j);
+              if (cm.d > other.road.hw + 6) continue;
+              const sm = cm.s + other.r;
+              if (sm > m.len - 8) continue; // that road ends here: nothing to turn into
+              const outDir = at(m.pts, m.cum, sm);
+              const dot = inDir.dx * outDir.dx + inDir.dz * outDir.dz;
+              if (dot < -0.5) continue; // no U-turns at junctions
+              const cross = inDir.dx * outDir.dz - inDir.dz * outDir.dx; // < 0: left (x east, z south)
+              lj.exits.push({ lane: m, s: sm, turn: dot > 0.8 ? 'straight' : cross < 0 ? 'left' : 'right' });
+            }
+          }
+        }
+        l.junctions.push(lj);
+      }
     }
   }
   for (const l of lanes) {
+    l.junctions.sort((a, b) => a.sIn - b.sIn);
     const e = l.pts[l.pts.length - 1]!;
     const eDir = at(l.pts, l.cum, l.len - 0.5);
-    const cand = lanes.filter((m) => {
-      if (m === l) return false;
+    // The same street carrying on (end meets start, same heading): not "any lane that starts nearby".
+    const cont = lanes.filter((m) => {
+      if (m === l || m.road === l.road) return false;
       const s = m.pts[0]!;
-      if (Math.hypot(s[0] - e[0], s[1] - e[1]) > 14) return false;
+      if (Math.hypot(s[0] - e[0], s[1] - e[1]) > 3.5) return false;
       const sDir = at(m.pts, m.cum, 0.5);
-      return eDir.dx * sDir.dx + eDir.dz * sDir.dz > -0.2; // no turn sharper than ~100°
+      return eDir.dx * sDir.dx + eDir.dz * sDir.dz > 0.7;
     });
-    l.next = cand.length ? cand : lanes.filter((m) => m.road === l.road && m.dir !== l.dir); // dead end: U-turn
+    const endJ = l.junctions.find((lj) => !lj.through && lj.exits.length);
+    l.next = cont.length ? cont : endJ ? endJ.exits.map((x) => x.lane) : lanes.filter((m) => m.road === l.road && m.dir !== l.dir); // dead end: U-turn
   }
 
   // ---- Walkways: sidewalk centrelines, both sides, between junction mouths ----

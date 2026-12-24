@@ -361,4 +361,12 @@ export interface Tracking {
   handover?: Handover | null;
   pickup?: Pickup | null;
   computed_at: string;
+  /** Monotonic per order (server time in ms of the computation; also the SSE event id). Older servers omit it. */
+  seq?: number;
+  /** True for the simulated rider. A future real GPS feed would send false (rider = last GPS fix). Older servers omit it. */
+  simulated?: boolean;
+  /** Stable id of the route geometry; changes only when the route changes. Null without a route. */
+  route_version?: string | null;
+  /** How leg_seconds was obtained: road distance ÷ speed, an estimate, or the fixed demo override. */
+  leg_basis?: 'distance' | 'estimate' | 'fixed';
 }

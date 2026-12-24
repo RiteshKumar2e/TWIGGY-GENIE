@@ -11,6 +11,8 @@
 import { PMTiles } from 'pmtiles';
 import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
+import { fetchRetry, pool, withRetry } from './fetchRetry';
+import { localFrame } from './geo'; // [city]
 
 export type RoadClass = 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'minor' | 'service';
 export interface DataRequest {
@@ -20,9 +22,21 @@ export interface DataRequest {
   corridor: number;
   roadTiles: string; // {z}/{x}/{y} template
   buildings: string | null; // Overture PMTiles URL
+  /** [ux] Where the rider is now (share of the route, 0..1): tiles around it and ahead load first. */
+  focus?: number;
 }
+/** [ux] Sent by the loader to cancel a download (route changed, page closed). */
+export interface DataAbort { abort: true }
 export interface RoadLine { cls: RoadClass; oneway: boolean; bridge: boolean; pts: number[] }
-export interface BuildingFoot { id: string; ring: number[]; height: number; floors: number; seed: number }
+export interface BuildingFoot {
+  id: string;
+  ring: number[];
+  height: number;
+  floors: number;
+  seed: number;
+  /** [city] Where the height comes from: 0 mapped height, 1 mapped floor count × 3.2 m, 2 estimated (no data). */
+  hsrc?: 0 | 1 | 2;
+}
 export interface DataResult {
   id: number;
   roads: RoadLine[];
@@ -33,14 +47,6 @@ export interface DataResult {
 }
 /** Sent while loading: how far along the tile downloads are. */
 export interface DataProgress { id: number; progress: string }
-
-/** Rejects after `ms`: a slow or stalled download must never hold the scene back. */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
-    p.then((v) => (clearTimeout(t), resolve(v)), (e) => (clearTimeout(t), reject(e)));
-  });
-}
 
 const Z = 14;
 const N = 2 ** Z;
@@ -63,20 +69,34 @@ const lat2y = (lat: number) => ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 
 const x2lon = (x: number) => (x / N) * 360 - 180;
 const y2lat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / N))) * 180) / Math.PI;
 
-async function fetchTile(url: string): Promise<VectorTile | null> {
-  const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+// [ux] Network: every tile request has a timeout, bounded retries with backoff, and is cancelled
+// with the whole download. At most TILE_CONCURRENCY requests are in flight (free public services),
+// in priority order: around the rider first, then the route ahead, then the part already ridden.
+const TILE_CONCURRENCY = 6;
+/** A bounded corridor: never more tiles than this (a long route keeps the rider's end first). */
+const MAX_TILES = 48;
+async function fetchTile(url: string, signal: AbortSignal): Promise<VectorTile | null> {
+  const r = await fetchRetry(url, { timeoutMs: 12000, retries: 2, signal });
   if (r.status === 204 || r.status === 404) return null;
-  if (!r.ok) throw new Error(`tile ${r.status}`);
   return new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer())));
 }
+let current: AbortController | null = null;
 
-self.onmessage = async (ev: MessageEvent<DataRequest>) => {
+self.onmessage = async (ev: MessageEvent<DataRequest | DataAbort>) => {
+  if ('abort' in ev.data) {
+    current?.abort(new DOMException('Cancelled', 'AbortError'));
+    return;
+  }
   const req = ev.data;
+  current?.abort();
+  const ctl = new AbortController();
+  current = ctl;
+  const signal = ctl.signal;
   const errors: string[] = [];
-  const [lng0, lat0] = req.origin;
-  const mx = 111320 * Math.cos((lat0 * Math.PI) / 180);
-  const mz = 110540;
-  const local = (lng: number, lat: number): [number, number] => [(lng - lng0) * mx, -(lat - lat0) * mz];
+  // [city] one coordinate adapter shared with engine.ts (WGS84 metres per degree at the origin).
+  const frame = localFrame(req.origin);
+  const { mx, mz } = frame;
+  const local = frame.toLocal;
   const route = req.route.map(([a, b]) => local(a, b));
 
   // Distance to the route, through a coarse grid of its segments.
@@ -118,8 +138,40 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
     y0 = Math.min(y0, Math.floor(lat2y(lat + pad)));
     y1 = Math.max(y1, Math.floor(lat2y(lat - pad)));
   }
-  const tilesXY: Array<[number, number]> = [];
-  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tilesXY.push([x, y]);
+  // [ux] Only tiles the corridor actually crosses (not the whole bounding box), ranked by how far
+  // along the route from the rider they are first needed: the rider's tile, then the route ahead,
+  // then what is already behind. Capped at MAX_TILES.
+  const focusIdx = (() => {
+    const f = Math.min(1, Math.max(0, req.focus ?? 0));
+    let total = 0;
+    const cum = [0];
+    for (let i = 1; i < route.length; i++) cum.push((total += Math.hypot(route[i]![0] - route[i - 1]![0], route[i]![1] - route[i - 1]![1])));
+    const want = f * total;
+    let i = 0;
+    while (i < cum.length - 1 && cum[i + 1]! < want) i++;
+    return i;
+  })();
+  const rank = new Map<string, number>();
+  const padLng = pad * (mz / mx);
+  for (let i = 0; i < req.route.length; i++) {
+    const [lng, lat] = req.route[i]!;
+    const order = i >= focusIdx ? i - focusIdx : req.route.length + (focusIdx - i); // ahead first, behind last
+    for (const dl of [-padLng, 0, padLng])
+      for (const dt of [-pad, 0, pad]) {
+        const k = `${Math.floor(lon2x(lng + dl))},${Math.floor(lat2y(lat + dt))}`;
+        const prev = rank.get(k);
+        if (prev === undefined || order < prev) rank.set(k, order);
+      }
+  }
+  const tilesXY: Array<[number, number]> = [...rank.entries()]
+    .filter(([k]) => {
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    })
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, MAX_TILES)
+    .map(([k]) => k.split(',').map(Number) as [number, number]);
+  if (rank.size > MAX_TILES) errors.push(`corridor capped at ${MAX_TILES} tiles`);
 
   const toLocalFn = (tx: number, ty: number, ext: number) => (p: { x: number; y: number }) => local(x2lon(tx + p.x / ext), y2lat(ty + p.y / ext));
 
@@ -132,11 +184,11 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
     done++;
     (self as unknown as Worker).postMessage({ id: req.id, progress: `Downloading map data: ${Math.round((done / total) * 100)}%` } satisfies DataProgress);
   };
-  const roadsDone = Promise.all(
-    tilesXY.map(async ([tx, ty]) => {
+  const roadsDone = pool(tilesXY, TILE_CONCURRENCY, async ([tx, ty]) => {
       let vt: VectorTile | null = null;
       try {
-        vt = await fetchTile(req.roadTiles.replace('{z}', String(Z)).replace('{x}', String(tx)).replace('{y}', String(ty)));
+        if (signal.aborted) return;
+        vt = await fetchTile(req.roadTiles.replace('{z}', String(Z)).replace('{x}', String(tx)).replace('{y}', String(ty)), signal);
       } catch (e) {
         errors.push(`roads ${tx}/${ty}: ${String(e)}`);
         return;
@@ -155,7 +207,11 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
             // Keep the parts within the corridor, split where the line leaves it.
             let cur: number[] = [];
             const flush = () => {
-              if (cur.length >= 4) roads.push({ cls, oneway: Number(feat.properties['oneway'] ?? 0) !== 0, bridge: feat.properties['brunnel'] === 'bridge', pts: cur });
+              // [traffic] OpenMapTiles oneway = -1 means traffic runs against the drawing direction:
+              // reverse the points so a one-way road's direction is always its point order.
+              const ow = Number(feat.properties['oneway'] ?? 0);
+              if (ow < 0) for (let a = 0, b = cur.length - 2; a < b; a += 2, b -= 2) [cur[a], cur[a + 1], cur[b], cur[b + 1]] = [cur[b]!, cur[b + 1]!, cur[a]!, cur[a + 1]!];
+              if (cur.length >= 4) roads.push({ cls, oneway: ow !== 0, bridge: feat.properties['brunnel'] === 'bridge', pts: cur });
               cur = [];
             };
             for (const p of line) {
@@ -181,8 +237,7 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
           shops.push(x, z, MARKET.test(cls) ? 2 : FOOD.test(cls) ? 1 : 0);
         }
       }
-    }),
-  );
+    });
 
   // ---- Buildings (Overture) ----
   const buildings: BuildingFoot[] = [];
@@ -190,11 +245,11 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
   if (req.buildings) {
     const pm = new PMTiles(req.buildings);
     const seen = new Set<string>();
-    buildingsDone = Promise.all(
-      tilesXY.map(async ([tx, ty]) => {
+    buildingsDone = pool(tilesXY, TILE_CONCURRENCY, async ([tx, ty]) => {
         let vt: VectorTile | null = null;
         try {
-          const r = await withTimeout(pm.getZxy(Z, tx, ty), 15000, 'buildings tile');
+          if (signal.aborted) return;
+          const r = await withRetry((s) => pm.getZxy(Z, tx, ty, s), { timeoutMs: 15000, retries: 2, signal });
           vt = r?.data ? new VectorTile(new Pbf(new Uint8Array(r.data))) : null;
         } catch (e) {
           errors.push(`buildings ${tx}/${ty}: ${String(e)}`);
@@ -231,13 +286,13 @@ self.onmessage = async (ev: MessageEvent<DataRequest>) => {
           const h = props['height'] !== undefined ? num(props['height'], 6) : floorsTag !== undefined ? 3.2 * num(floorsTag, 2) : 3.4 + 0.62 * Math.max(0, '0123456789abcdef'.indexOf(id.toLowerCase()[1] ?? '0'));
           if (h < 2.6) continue;
           const floors = floorsTag !== undefined ? Math.max(1, Math.round(num(floorsTag, 1))) : Math.max(1, Math.round(h / 3.2));
-          buildings.push({ id, ring, height: h, floors, seed: hash(id) });
+          buildings.push({ id, ring, height: h, floors, seed: hash(id), hsrc: props['height'] !== undefined ? 0 : floorsTag !== undefined ? 1 : 2 }); // [city] hsrc
         }
-      }),
-    );
+      });
   }
 
   await Promise.all([roadsDone, buildingsDone]);
+  if (signal.aborted) return; // [ux] cancelled: the loader has already moved on
   const res: DataResult = { id: req.id, roads, buildings, shops, errors };
   (self as unknown as Worker).postMessage(res);
 };

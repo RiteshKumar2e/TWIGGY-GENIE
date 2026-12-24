@@ -66,9 +66,15 @@ const EnvSchema = z.object({
   ENFORCE_OPEN_HOURS: bool.default(false),
   SIMULATOR_STEP_SECONDS: z.coerce.number().int().min(1).default(45),
   SIMULATOR_TICK_SECONDS: z.coerce.number().int().min(1).default(5),
-  // Delivery tracking (simulated rider). The OUT_FOR_DELIVERY leg lasts this long; the rider's
-  // position is a pure function of time along the road route, so it is the same on every instance.
-  DELIVERY_LEG_SECONDS: z.coerce.number().int().min(10).max(3600).default(360),
+  // Delivery tracking (simulated rider). The ride's duration comes from the order's road distance and
+  // a realistic average urban speed (domain/rideTiming.ts), clamped to [MIN, MAX]. The rider's position
+  // is a pure function of time along the road route, so it is the same on every instance.
+  DELIVERY_RIDE_SPEED_KMPH: z.coerce.number().min(5).max(60).default(24),
+  DELIVERY_LEG_MIN_SECONDS: z.coerce.number().int().min(10).max(3600).default(120),
+  DELIVERY_LEG_MAX_SECONDS: z.coerce.number().int().min(10).max(7200).default(2700),
+  // DEMO OVERRIDE: when set, every ride lasts exactly this long regardless of distance (the old
+  // behaviour). Leave unset for realistic, distance-based rides.
+  DELIVERY_LEG_SECONDS: z.coerce.number().int().min(10).max(3600).optional(),
   // Doorstep hand-over after the ride (the rider walks to the door, the customer comes out and takes
   // the order; see domain/handover.ts). The order becomes DELIVERED only when it ends. 0 = on arrival.
   HANDOVER_SECONDS: z.coerce.number().int().min(0).max(600).default(36),
@@ -89,6 +95,9 @@ const EnvSchema = z.object({
   RATE_LIMIT_GENIE_PER_MIN: z.coerce.number().int().positive().default(30),
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+}).refine((e) => e.DELIVERY_LEG_MIN_SECONDS <= e.DELIVERY_LEG_MAX_SECONDS, {
+  message: 'DELIVERY_LEG_MIN_SECONDS must not exceed DELIVERY_LEG_MAX_SECONDS',
+  path: ['DELIVERY_LEG_MIN_SECONDS'],
 });
 
 export type Env = z.infer<typeof EnvSchema>;

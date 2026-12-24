@@ -1,0 +1,21 @@
+Cached demo street (demo-route.json)
+
+Used by the 3D street view ONLY when the live open map services (OpenFreeMap vector tiles, Overture
+Maps PMTiles) fail for the demo restaurant -> demo address route. The app labels it as cached data
+whenever it is shown.
+
+Contents: road centre lines, road classes and mapped businesses within 140 m of the route, and
+building footprints with heights, in local metres around the route's end point.
+
+Sources and licences:
+- Roads and businesses: (c) OpenStreetMap contributors, Open Database License (ODbL) 1.0,
+  https://www.openstreetmap.org/copyright - read from OpenFreeMap vector tiles (OpenMapTiles schema).
+- Building footprints and heights: Overture Maps Foundation, buildings theme. Features from
+  OpenStreetMap are ODbL 1.0; features from other sources (e.g. Microsoft / Google open buildings)
+  are CDLA-Permissive-2.0. https://docs.overturemaps.org/attribution/
+
+demo-route.json is a derived database of the above and is made available under the
+Open Database License 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+
+Regenerate from a live load with scratchpad script make-demo-data.mjs (reads window.__streetData
+from the built app with ?streetdebug=1).

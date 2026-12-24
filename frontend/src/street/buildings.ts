@@ -1,36 +1,65 @@
 /**
- * Buildings of the street scene from real footprints and heights (Overture Maps). What is real: the
- * outline, the height and the floor count. What is simulated (no open data has it): windows, colours,
- * shop fronts, signboards and roof clutter, chosen per building from its id so they never change.
+ * Buildings of the street scene from real footprints and heights (Overture Maps).
+ *
+ * What is mapped: the outline, and the height where Overture has one (a measured height or a floor
+ * count); `stats` counts how many. Where neither exists the height is an estimate (1–4 floors spread by
+ * the building's id, the same rule the overview map uses), so both views always show the same building.
+ * What is simulated (no open data has it): windows, colours, balconies, shop fronts, generic signboards
+ * (shop types only, never a business name), entrances and roof clutter, chosen per building from its id
+ * so they never change. Entrances are estimated: placed on the wall facing the street (`Door.estimated`).
  */
 import * as THREE from 'three';
 import type { BuildingFoot } from './data.worker';
 import { GeoBuilder, rng } from './builder';
 import { pbr } from './materials';
 import type { Network, V2 } from './network';
+import { SolidGrid } from './scatter';
 
 const BAY = 3; // metres per window bay
+/** Walls start below the ground plane (y = -0.04), so no building ever shows a gap at its foot. */
+const FOOT = -0.3;
 const PAINTS: Array<[number, number, number]> = [
   [0.95, 0.92, 0.85], [0.93, 0.88, 0.78], [0.97, 0.96, 0.93], [0.92, 0.84, 0.78], [0.86, 0.84, 0.8],
-  [0.94, 0.87, 0.72], [0.72, 0.83, 0.88], [0.78, 0.86, 0.76], [0.9, 0.74, 0.72], [0.93, 0.86, 0.62], [0.82, 0.78, 0.88],
+  [0.94, 0.87, 0.72], [0.8, 0.86, 0.88], [0.84, 0.88, 0.8], [0.9, 0.8, 0.77], [0.93, 0.87, 0.7], [0.86, 0.83, 0.88],
 ];
 // Atlas cells (4 × 2): 0 sliding window + chajja, 1 balcony, 2 small windows, 3 vent only,
 // 4 rolling shutter, 5 glass shop front, 6 door + window, 7 aluminium apartment window.
 const CELL = { slide: 0, balcony: 1, small: 2, vent: 3, shutter: 4, glass: 5, door: 6, alu: 7 } as const;
-const SIGNS = ['SHARMA GENERAL STORE', 'श्री गणेश स्वीट्स', 'NEW MOBILE POINT', 'MEDICAL & GENERAL', 'राजू टेलर्स', 'FRESH BAKERY', 'GUPTA HARDWARE', 'STATIONERY & XEROX', 'SAI KIRANA STORE', 'PAN INDIA FASHION', 'ANNAPURNA TIFFIN', 'BALAJI ELECTRICALS'];
+/**
+ * Generic shop types only (kind: 0 shop, 1 food, 2 market). The street is real, so its signboards must
+ * never name a business that may not exist there; the restaurant's own board (engine) is real order data.
+ */
+const SIGNS: Array<{ text: string; kind: 0 | 1 | 2 }> = [
+  { text: 'GENERAL STORE', kind: 0 }, { text: 'किराना स्टोर', kind: 2 }, { text: 'MOBILE REPAIR', kind: 0 }, { text: 'MEDICAL STORE', kind: 0 },
+  { text: 'टेलर्स', kind: 0 }, { text: 'BAKERY', kind: 1 }, { text: 'HARDWARE', kind: 0 }, { text: 'STATIONERY & XEROX', kind: 0 },
+  { text: 'FRUITS & VEGETABLES', kind: 2 }, { text: 'TEA & SNACKS', kind: 1 }, { text: 'TIFFIN CENTRE', kind: 1 }, { text: 'ELECTRICALS', kind: 0 },
+];
 const SIGN_COLOURS = ['#b3261e', '#1d4f91', '#0f6b3a', '#e0a000', '#5b2c83', '#c2410c', '#0e7490', '#7c2d12', '#1f2937', '#9d174d', '#365314', '#1e3a8a'];
-const AWNINGS = [['#b91c1c', '#f5f5f4'], ['#1d4ed8', '#f5f5f4'], ['#15803d', '#fefce8'], ['#ea580c', '#fff7ed'], ['#374151', '#e5e7eb'], ['#7e22ce', '#faf5ff']];
+const AWNINGS = [['#a83a32', '#eeeae4'], ['#2f5597', '#eeeae4'], ['#2e7048', '#f3f0e2'], ['#c0622d', '#f6efe6'], ['#4b5563', '#e5e7eb'], ['#6b4a8a', '#f3eef6']];
 
-export interface Door { x: number; z: number; nx: number; nz: number; buildingTop: number }
+export interface Door {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  buildingTop: number;
+  /** True: no open data maps where the entrance is; it is placed on the wall facing the street. */
+  estimated?: boolean;
+  /** Walking path from the kerb (first point) to just outside the door (last point), clear of buildings. */
+  path?: V2[];
+}
+export type Solid = { ring: V2[]; top: number; minX: number; maxX: number; minZ: number; maxZ: number; estimated?: boolean };
 export interface BuildingsResult {
   group: THREE.Group;
   /** Footprints for camera collision and scatter: per building [ring, top]. */
-  solids: Array<{ ring: V2[]; top: number; minX: number; maxX: number; minZ: number; maxZ: number }>;
+  solids: Solid[];
   /** Shop fronts: centre of the shop on the pavement side, wall normal, kind. */
   shopFronts: Array<{ x: number; z: number; nx: number; nz: number; width: number; kind: number }>;
   door: Door | null;
   /** The restaurant's entrance (the building nearest the start of the route), for the pickup. */
   pickupDoor: Door | null;
+  /** Data honesty: where heights come from, and footprints left out because a road runs through them. */
+  stats: { kept: number; heightMapped: number; heightFromFloors: number; heightEstimated: number; droppedInRoad: number };
   dispose: () => void;
 }
 
@@ -205,7 +234,7 @@ function signTexture(): THREE.CanvasTexture {
   c.width = W;
   c.height = H * SIGNS.length;
   const g = c.getContext('2d')!;
-  SIGNS.forEach((text, i) => {
+  SIGNS.forEach(({ text }, i) => {
     const y = i * H;
     g.fillStyle = SIGN_COLOURS[i % SIGN_COLOURS.length]!;
     g.fillRect(0, y, W, H);
@@ -277,6 +306,24 @@ function facadeMaterial(anisotropy: number, atlas: THREE.Texture): THREE.MeshSta
   return m;
 }
 
+/** Balcony railing: a painted mild-steel railing (top rail, bottom rail, balusters), alpha-cut. */
+function railingTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, 128, 64);
+  g.fillStyle = '#3a3c3e';
+  g.fillRect(0, 0, 128, 6);
+  g.fillRect(0, 56, 128, 5);
+  for (let x = 4; x < 128; x += 16) g.fillRect(x, 0, 4, 64);
+  g.fillRect(0, 28, 128, 3);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
 const area = (r: V2[]) => {
   let a = 0;
   for (let i = 0; i < r.length; i++) {
@@ -287,25 +334,113 @@ const area = (r: V2[]) => {
   return a / 2;
 };
 
+interface Wall { p: V2; q: V2; dx: number; dz: number; nx: number; nz: number; len: number; front: boolean; shop: boolean }
+
+/**
+ * Choose an entrance on one of a building's walls for someone arriving at `target` (the kerb): the wall
+ * nearest to it that faces it, with open ground in front (not against a neighbouring building).
+ */
+function pickDoor(walls: Wall[], target: V2, top: number, grid: SolidGrid): Door | null {
+  let best: Door | null = null;
+  let bestScore = Infinity;
+  for (const w of walls) {
+    if (w.len < 1.4) continue;
+    const t = Math.max(0.7, Math.min(w.len - 0.7, (target[0] - w.p[0]) * w.dx + (target[1] - w.p[1]) * w.dz));
+    const x = w.p[0] + w.dx * t;
+    const z = w.p[1] + w.dz * t;
+    const faces = (target[0] - x) * w.nx + (target[1] - z) * w.nz > 0;
+    const blocked = grid.hit(x + w.nx * 1.1, z + w.nz * 1.1, 0.3) !== null;
+    const score = Math.hypot(target[0] - x, target[1] - z) + (faces ? 0 : 40) + (blocked ? 100 : 0) + (w.front ? 0 : 8);
+    if (score < bestScore) [best, bestScore] = [{ x: x + w.nx * 0.05, z: z + w.nz * 0.05, nx: w.nx, nz: w.nz, buildingTop: top, estimated: true }, score];
+  }
+  return best;
+}
+
+/** Is the straight walk from a to b clear of every building (with `pad` metres to spare)? */
+function clear(grid: SolidGrid, a: V2, b: V2, pad = 0.25): boolean {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const n = Math.max(1, Math.ceil(len / 0.4));
+  for (let i = 0; i <= n; i++) {
+    const f = i / n;
+    if (grid.hit(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, pad) !== null) return false;
+  }
+  return true;
+}
+
+const pathCache = new WeakMap<object, Map<string, V2[]>>();
+/**
+ * A walking path from `from` (beside the parked scooter) to `to` (just outside an entrance whose wall
+ * normal is n), around buildings: straight when clear; else out from the door along its normal first,
+ * then across; else via a point to one side. Falls back to the straight line (logged by the debug
+ * overlay audit) when nothing is clear. Memoised per grid and 0.5 m start cell.
+ */
+export function accessPath(from: V2, to: V2, n: V2, grid: SolidGrid): V2[] {
+  let cache = pathCache.get(grid);
+  if (!cache) pathCache.set(grid, (cache = new Map()));
+  const key = `${Math.round(from[0] * 2)},${Math.round(from[1] * 2)}>${to[0].toFixed(1)},${to[1].toFixed(1)}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let path: V2[] = [from, to];
+  if (!clear(grid, from, to)) {
+    found: for (let k = 1.5; k <= 9; k += 0.75) {
+      const w: V2 = [to[0] + n[0] * k, to[1] + n[1] * k];
+      if (!clear(grid, to, w)) break;
+      if (clear(grid, from, w)) {
+        path = [from, w, to];
+        break;
+      }
+      for (const side of [1, -1]) {
+        for (let s = 2; s <= 10; s += 2) {
+          const v: V2 = [w[0] - n[1] * side * s, w[1] + n[0] * side * s];
+          if (clear(grid, w, v) && clear(grid, from, v)) {
+            path = [from, v, w, to];
+            break found;
+          }
+        }
+      }
+    }
+  }
+  if (cache.size > 64) cache.clear();
+  cache.set(key, path);
+  return path;
+}
+
+/** The leg of `path` at fraction u (by length): its endpoints, the fraction along it, and metres before it. */
+export function pathLeg(path: V2[], u: number): { from: V2; to: V2; k: number; before: number } {
+  const lens = path.slice(1).map((p, i) => Math.hypot(p[0] - path[i]![0], p[1] - path[i]![1]));
+  const total = lens.reduce((a, b) => a + b, 0) || 1;
+  let d = Math.max(0, Math.min(1, u)) * total;
+  let before = 0;
+  for (let i = 0; i < lens.length; i++) {
+    const l = lens[i]!;
+    if (d <= l || i === lens.length - 1) return { from: path[i]!, to: path[i + 1]!, k: u <= 0 ? 0 : u >= 1 ? 1 : l ? Math.min(1, d / l) : 1, before };
+    d -= l;
+    before += l;
+  }
+  return { from: path[0]!, to: path.at(-1)!, k: 1, before: 0 };
+}
+
 export function buildBuildings(foots: BuildingFoot[], net: Network, shops: number[], destination: V2, anisotropy: number, pickup?: V2): BuildingsResult {
   const atlas = atlasTexture();
   const signTex = signTexture();
   const awnTex = awningTexture();
+  const railTex = railingTexture();
   const walls = new GeoBuilder();
   walls.defaultExtra = [-1, 1, 0, 0]; // plain plaster where no window cell is given
   const roofs = new GeoBuilder();
   const signs = new GeoBuilder();
   const awnings = new GeoBuilder();
+  /** Concrete, wood and metal details (balcony slabs, doors, steps, shutter boxes): one merged mesh. */
+  const trim = new GeoBuilder();
+  const rails = new GeoBuilder();
   const tanks: Array<[number, number, number, number]> = [];
   const solids: BuildingsResult['solids'] = [];
   const shopFronts: BuildingsResult['shopFronts'] = [];
+  const stats: BuildingsResult['stats'] = { kept: 0, heightMapped: 0, heightFromFloors: 0, heightEstimated: 0, droppedInRoad: 0 };
   const shopPts: V2[] = [];
   for (let i = 0; i + 2 < shops.length; i += 3) shopPts.push([shops[i]!, shops[i + 1]!]);
 
-  // The customer's building: the footprint containing (or nearest to) the delivery point.
-  let homeIdx = -1;
-  let homeD = 30;
-  foots.forEach((b, i) => {
+  const centre = (b: BuildingFoot): V2 => {
     let cx = 0;
     let cz = 0;
     const n = b.ring.length / 2;
@@ -313,36 +448,58 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       cx += b.ring[k * 2]!;
       cz += b.ring[k * 2 + 1]!;
     }
-    const d = Math.hypot(cx / n - destination[0], cz / n - destination[1]);
+    return [cx / n, cz / n];
+  };
+  // The customer's building: the footprint nearest to the delivery point.
+  let homeIdx = -1;
+  let homeD = 30;
+  foots.forEach((b, i) => {
+    const [cx, cz] = centre(b);
+    const d = Math.hypot(cx - destination[0], cz - destination[1]);
     if (d < homeD) [homeIdx, homeD] = [i, d];
   });
-  let door: Door | null = null;
   // The restaurant: the building nearest the route's start (where the rider collects the order).
   let restIdx = -1;
   let restD = 40;
   if (pickup) {
     foots.forEach((b, i) => {
       if (i === homeIdx) return;
-      let cx = 0;
-      let cz = 0;
-      const n = b.ring.length / 2;
-      for (let k = 0; k < n; k++) {
-        cx += b.ring[k * 2]!;
-        cz += b.ring[k * 2 + 1]!;
-      }
-      const d = Math.hypot(cx / n - pickup[0], cz / n - pickup[1]);
+      const [cx, cz] = centre(b);
+      const d = Math.hypot(cx - pickup[0], cz - pickup[1]);
       if (d < restD) [restIdx, restD] = [i, d];
     });
   }
-  let pickupDoor: Door | null = null;
-  let pickupDoorD = Infinity;
+  let homeWalls: Wall[] = [];
+  let homeTop = 0;
+  let restWalls: Wall[] = [];
+  let restTop = 0;
+  /** One street entrance per ordinary building (longest street-facing wall), placed after the doors are known. */
+  const entrances: Array<{ w: Wall; top: number; solid: number }> = [];
+
+  // Vertical box between two wall-aligned points (u along the wall, n out of it), into a GeoBuilder.
+  const wallBox = (gb: GeoBuilder, w: Wall, u0: number, u1: number, y0: number, y1: number, n0: number, n1: number, col: [number, number, number]) => {
+    const cu = (u0 + u1) / 2;
+    const cn = (n0 + n1) / 2;
+    const cx = w.p[0] + w.dx * cu + w.nx * cn;
+    const cz = w.p[1] + w.dz * cu + w.nz * cn;
+    // GeoBuilder.box: hz along the heading (the wall normal here), hx across it (along the wall).
+    gb.box(cx, (y0 + y1) / 2, cz, (u1 - u0) / 2, (y1 - y0) / 2, (n1 - n0) / 2, w.nx, w.nz, 1, col);
+  };
+  const CONCRETE: [number, number, number] = [0.8, 0.78, 0.74];
+  const WOOD: [number, number, number] = [0.36, 0.22, 0.13];
+  const STEEL: [number, number, number] = [0.42, 0.43, 0.44];
+  const DARK: [number, number, number] = [0.1, 0.1, 0.1];
+  /** Room in front of a wall point for something `depth` deep: no road, no other building. */
+  const roomOut = (x: number, z: number, nx: number, nz: number, depth: number, grid: SolidGrid | null) =>
+    net.roadClearance(x + nx * depth, z + nz * depth) > 0.6 && (!grid || grid.hit(x + nx * (depth + 0.15), z + nz * (depth + 0.15), 0) === null);
 
   foots.forEach((b, bi) => {
     let ring: V2[] = [];
     for (let k = 0; k + 1 < b.ring.length; k += 2) ring.push([b.ring[k]!, b.ring[k + 1]!]);
     if (area(ring) < 0) ring = ring.reverse(); // positive area: the left-hand normal of each edge points out
-    // Never in the rider's way: drop a footprint that reaches into the route's carriageway or that a
-    // road centreline runs through (the two data sets disagree by a few metres here and there).
+    // Never in a vehicle's way: drop a footprint that reaches a traffic lane (lane centre + a car's
+    // half width) of any road, or the route's carriageway. The two data sets disagree by a few metres
+    // here and there; where they do, the mapped road wins and the overview still shows the building.
     for (let k = 0; k < ring.length; k++) {
       const p = ring[k]!;
       const q = ring[(k + 1) % ring.length]!;
@@ -350,7 +507,10 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       for (let s = 0; s <= len; s += 1.5) {
         const f = len ? s / len : 0;
         const n = net.nearest(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f);
-        if (n.road && (n.d < 1.2 || (n.road.isRoute && n.d < n.road.hw + 0.3))) return;
+        if (n.road && (n.d < Math.max(1.2, n.road.hw * 0.5 + 1.0) || (n.road.isRoute && n.d < n.road.hw + 0.3))) {
+          stats.droppedInRoad++;
+          return;
+        }
       }
     }
     const r = rng(Math.floor(b.seed * 1e9) + 7);
@@ -367,7 +527,12 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       minZ = Math.min(minZ, z);
       maxZ = Math.max(maxZ, z);
     }
-    solids.push({ ring, top, minX, maxX, minZ, maxZ });
+    const hsrc = b.hsrc ?? 2;
+    solids.push({ ring, top, minX, maxX, minZ, maxZ, estimated: hsrc === 2 });
+    stats.kept++;
+    if (hsrc === 0) stats.heightMapped++;
+    else if (hsrc === 1) stats.heightFromFloors++;
+    else stats.heightEstimated++;
 
     // Commercial: a mapped business in or right next to it, or a ground floor on a busy road.
     const cx = (minX + maxX) / 2;
@@ -376,6 +541,8 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     const isHome = bi === homeIdx;
     const isRestaurant = bi === restIdx;
     let shopKind = isRestaurant ? 1 : near.length ? shops[shopPts.indexOf(near[0]!) * 3 + 2]! : -1;
+    const myWalls: Wall[] = [];
+    let longestFront: Wall | null = null;
 
     // Each wall: is it a street front? (faces a road within 14 m)
     for (let k = 0; k < ring.length; k++) {
@@ -396,12 +563,16 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       const busy = front && net.roadClearance(mx + nx * 2, mz + nz * 2) < 6;
       if (front && shopKind < 0 && !isHome && !isApartment && busy && r() < 0.35) shopKind = 0;
       const shopHere = front && shopKind >= 0 && !isHome;
+      const wall: Wall = { p, q, dx, dz, nx, nz, len, front, shop: shopHere };
+      myWalls.push(wall);
+      if (front && !shopHere && len > 2.4 && (!longestFront || len > longestFront.len)) longestFront = wall;
 
-      const upperCell = !front ? (r() < 0.7 ? CELL.vent : CELL.small) : isApartment ? (r() < 0.5 ? CELL.alu : CELL.balcony) : r() < 0.5 ? CELL.slide : CELL.balcony;
-      const groundCell = shopHere ? (shopKind === 1 ? CELL.glass : CELL.shutter) : front ? (isHome || r() < 0.5 ? CELL.door : CELL.slide) : upperCell;
+      const upperCell = !front ? (r() < 0.7 ? CELL.vent : CELL.small) : isApartment ? CELL.alu : r() < 0.6 ? CELL.slide : CELL.small;
+      // Ground floor: a shop front, else windows (the entrance is a real 3D door added below).
+      const groundCell = shopHere ? (shopKind === 1 ? CELL.glass : CELL.shutter) : front ? (r() < 0.7 ? CELL.slide : CELL.small) : upperCell;
       // Quad helper with facade uv (bays × storeys).
       const quad = (y0: number, y1: number, v0: number, v1: number, cellIdx: number) => {
-        const e0: [number, number, number, number] = [cellIdx, y0, 0, 0];
+        const e0: [number, number, number, number] = [cellIdx, Math.max(0, y0), 0, 0];
         const e1: [number, number, number, number] = [cellIdx, y1, 0, 0];
         const a = walls.vertex(p[0], y0, p[1], nx, 0, nz, 0, v0, tone, e0);
         const bq = walls.vertex(q[0], y0, q[1], nx, 0, nz, bays, v0, tone, e0);
@@ -410,7 +581,8 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
         walls.quad(a, d, c, bq);
       };
       const g1 = Math.min(top, storey);
-      quad(0, g1, 0, 1, groundCell);
+      // The ground floor starts below ground level (FOOT) with the same cell layout scaled to fit.
+      quad(FOOT, g1, (FOOT / g1) * 1, 1, groundCell);
       if (floors > 1) quad(g1, storey * floors, 1, floors, upperCell);
       // Parapet band (plain) above the top floor.
       if (top > storey * floors) quad(storey * floors, top, floors, floors + (top - storey * floors) / storey, -1);
@@ -423,9 +595,46 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
         walls.quad(a, d, c, bq);
       }
 
+      // Balconies: real slabs with steel railings on street-facing upper floors (apartments: every
+      // other bay on every floor; houses: one in the middle of the first floor), never over a road.
+      if (front && floors >= 2 && len > 3.2 && !isRestaurant) {
+        const bw = Math.min(2.6, len / bays - 0.4);
+        const depth = isApartment ? 1.1 : 0.9;
+        const slots: Array<[number, number]> = [];
+        if (isApartment) {
+          for (let f = 1; f < floors; f++) for (let k2 = f % 2; k2 < bays; k2 += 2) slots.push([f, (k2 + 0.5) * (len / bays)]);
+        } else if (r() < 0.75) slots.push([1, len / 2]);
+        for (const [f, u] of slots) {
+          const bx = p[0] + dx * u;
+          const bz = p[1] + dz * u;
+          if (!roomOut(bx, bz, nx, nz, depth + 0.3, null)) continue;
+          const y = storey * f;
+          wallBox(trim, wall, u - bw / 2, u + bw / 2, y - 0.14, y, 0, depth, CONCRETE);
+          // Railing panels: front and both ends, alpha-cut steel railing texture.
+          const h = 1.0;
+          const L: V2 = [bx - dx * (bw / 2) + nx * depth, bz - dz * (bw / 2) + nz * depth];
+          const R: V2 = [bx + dx * (bw / 2) + nx * depth, bz + dz * (bw / 2) + nz * depth];
+          const L0: V2 = [bx - dx * (bw / 2), bz - dz * (bw / 2)];
+          const R0: V2 = [bx + dx * (bw / 2), bz + dz * (bw / 2)];
+          const panel = (a: V2, c: V2, nnx: number, nnz: number) => {
+            const ul = Math.hypot(c[0] - a[0], c[1] - a[1]) / 0.5;
+            const v0 = rails.vertex(a[0], y, a[1], nnx, 0, nnz, 0, 0);
+            const v1 = rails.vertex(c[0], y, c[1], nnx, 0, nnz, ul, 0);
+            const v2 = rails.vertex(c[0], y + h, c[1], nnx, 0, nnz, ul, 1);
+            const v3 = rails.vertex(a[0], y + h, a[1], nnx, 0, nnz, 0, 1);
+            rails.quad(v0, v3, v2, v1);
+          };
+          panel(L, R, nx, nz);
+          panel(L0, L, -dx, -dz);
+          panel(R, R0, dx, dz);
+        }
+      }
+
       if (shopHere && len > 3) {
-        // Signboard above the shutter, and an awning over the shop front.
-        const si = Math.floor(r() * SIGNS.length);
+        // Signboard above the shutter (a generic shop type matching the mapped kind), an awning and
+        // the rolled-up shutter's box over the opening.
+        const choices = SIGNS.map((s, i) => [s, i] as const).filter(([s]) => s.kind === (shopKind as 0 | 1 | 2));
+        const si = (choices.length ? choices[Math.floor(r() * choices.length)]![1] : Math.floor(r() * SIGNS.length));
         const v0 = 1 - (si + 1) / SIGNS.length;
         const v1 = 1 - si / SIGNS.length;
         const inset = Math.min(0.4, len * 0.05);
@@ -440,11 +649,13 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
         const bq = signs.vertex(sx1, y0, sz1, nx, 0, nz, 0, v0);
         const c = signs.vertex(sx1, y1, sz1, nx, 0, nz, 0, v1);
         const d = signs.vertex(sx0, y1, sz0, nx, 0, nz, 1, v1);
-        signs.quad(a, d, c, bq);
+        // The restaurant carries its own (real) name board from the engine, never a generic one under it.
+        if (!isRestaurant) signs.quad(a, d, c, bq);
+        if (shopKind !== 1) wallBox(trim, wall, inset, len - inset, y0 - 0.32, y0 - 0.06, 0, 0.26, STEEL);
         const ai = Math.floor(r() * AWNINGS.length);
         const av0 = 1 - (ai + 1) / AWNINGS.length;
         const av1 = 1 - ai / AWNINGS.length;
-        const depth = 1.1;
+        const depth = roomOut(mx, mz, nx, nz, 1.4, null) ? 1.1 : 0.6;
         const ay = y0 - 0.05;
         const ny = 0.9;
         const reps = Math.max(1, Math.round(len / 2));
@@ -455,12 +666,10 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
         awnings.quad(w0, w3, w2, w1);
         shopFronts.push({ x: mx + nx * 1.6, z: mz + nz * 1.6, nx, nz, width: len, kind: shopKind });
       }
-      if (isHome && front && !door) door = { x: mx + nx * 0.05, z: mz + nz * 0.05, nx, nz, buildingTop: top };
-      if (isRestaurant && front && pickup) {
-        const d = Math.hypot(mx - pickup[0], mz - pickup[1]);
-        if (d < pickupDoorD) [pickupDoor, pickupDoorD] = [{ x: mx + nx * 0.05, z: mz + nz * 0.05, nx, nz, buildingTop: top }, d];
-      }
     }
+    if (isHome) [homeWalls, homeTop] = [myWalls, top];
+    if (isRestaurant) [restWalls, restTop] = [myWalls, top];
+    if (!isHome && !isRestaurant && longestFront) entrances.push({ w: longestFront, top, solid: solids.length - 1 });
 
     // Roof slab.
     const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
@@ -503,15 +712,56 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     }
   });
 
+  // Entrances. The customer's and the restaurant's face the kerb where the rider parks; the others
+  // sit on each building's longest street wall. All are estimated (no open data maps entrances here).
+  const grid = new SolidGrid(solids);
+  const door = homeWalls.length ? pickDoor(homeWalls, destination, homeTop, grid) : null;
+  const pickupDoor = restWalls.length && pickup ? pickDoor(restWalls.filter((w) => w.front).length ? restWalls.filter((w) => w.front) : restWalls, pickup, restTop, grid) : null;
+  const entrance = (x: number, z: number, nx: number, nz: number, porch: boolean, open = false) => {
+    // The wall's direction for this outward normal (normal = (dz, -dx)), centred on the doorway.
+    const dx = -nz;
+    const dz = nx;
+    const w: Wall = { p: [x - dx * 0.6, z - dz * 0.6], q: [x + dx * 0.6, z + dz * 0.6], dx, dz, nx, nz, len: 1.2, front: true, shop: false };
+    // Leaf: closed wooden door, or a dark open doorway where someone comes out (customer, restaurant).
+    if (open) wallBox(trim, w, 0.05, 1.15, FOOT, 2.15, -0.02, 0.03, DARK);
+    else {
+      wallBox(trim, w, 0.05, 1.15, 0, 2.15, 0.0, 0.07, WOOD);
+      wallBox(trim, w, 0.95, 1.02, 1.0, 1.08, 0.07, 0.11, DARK); // handle
+    }
+    wallBox(trim, w, -0.05, 0.05, 0, 2.25, 0, 0.11, CONCRETE); // frame
+    wallBox(trim, w, 1.15, 1.25, 0, 2.25, 0, 0.11, CONCRETE);
+    wallBox(trim, w, -0.05, 1.25, 2.15, 2.27, 0, 0.11, CONCRETE);
+    if (porch) {
+      wallBox(trim, w, -0.25, 1.45, FOOT, 0.16, 0, 0.75, CONCRETE); // step
+      wallBox(trim, w, -0.35, 1.55, 2.4, 2.5, 0, 0.8, CONCRETE); // sunshade (chajja)
+    }
+  };
+  for (const d of [door, pickupDoor]) {
+    if (!d) continue;
+    entrance(d.x, d.z, d.nx, d.nz, d !== pickupDoor, true);
+  }
+  for (const e of entrances) {
+    const w = e.w;
+    const u = w.len / 2;
+    const x = w.p[0] + w.dx * u;
+    const z = w.p[1] + w.dz * u;
+    if (!roomOut(x, z, w.nx, w.nz, 1.0, grid)) continue;
+    entrance(x, z, w.nx, w.nz, roomOut(x, z, w.nx, w.nz, 1.4, grid));
+  }
+
   const group = new THREE.Group();
   group.name = 'buildings';
   const wallMat = facadeMaterial(anisotropy, atlas);
+  // Closed from every side: a footprint drawn with the wrong winding still shows a wall, never a hole.
+  wallMat.side = THREE.DoubleSide;
   const wallMesh = new THREE.Mesh(walls.build(), wallMat);
   wallMesh.castShadow = true;
   wallMesh.receiveShadow = true;
   group.add(wallMesh);
+  const roofMat = pbr('dirty_concrete', anisotropy, { color: 0xc4beb4 });
+  roofMat.side = THREE.DoubleSide;
   if (!roofs.empty) {
-    const roofMesh = new THREE.Mesh(roofs.build(), pbr('dirty_concrete', anisotropy, { color: 0xbdb7ad }));
+    const roofMesh = new THREE.Mesh(roofs.build(), roofMat);
     roofMesh.receiveShadow = true;
     roofMesh.castShadow = true;
     group.add(roofMesh);
@@ -524,8 +774,22 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     m.castShadow = true;
     group.add(m);
   }
+  const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05, side: THREE.DoubleSide });
+  if (!trim.empty) {
+    const m = new THREE.Mesh(trim.build(), trimMat);
+    m.name = 'building-details';
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  const railMat = new THREE.MeshStandardMaterial({ map: railTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.4 });
+  if (!rails.empty) {
+    const m = new THREE.Mesh(rails.build(), railMat);
+    m.name = 'railings';
+    group.add(m);
+  }
   if (tanks.length) {
-    const geo = new THREE.CylinderGeometry(0.62, 0.62, 1.3, 20, 4);
+    const geo = new THREE.CylinderGeometry(0.62, 0.62, 1.3, 14, 2);
     // Moulded ribs of a Sintex-style tank.
     const pos = geo.attributes.position!;
     for (let i = 0; i < pos.count; i++) {
@@ -549,13 +813,14 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     shopFronts,
     door,
     pickupDoor,
+    stats,
     dispose: () => {
       group.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
       });
-      [wallMat, signMat, awnMat].forEach((m) => m.dispose());
-      [atlas, signTex, awnTex].forEach((t) => t.dispose());
+      [wallMat, roofMat, signMat, awnMat, trimMat, railMat].forEach((m) => m.dispose());
+      [atlas, signTex, awnTex, railTex].forEach((t) => t.dispose());
     },
   };
 }

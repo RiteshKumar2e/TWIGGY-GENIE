@@ -1,14 +1,15 @@
 /**
  * Delivery tracking (simulated rider).
  *
- * Source of truth: the order's real OUT_FOR_DELIVERY event time, the configured leg duration and a
+ * Source of truth: the order's real OUT_FOR_DELIVERY event time, the order's ride duration (from its
+ * road distance and a realistic urban speed, or a fixed demo override; domain/rideTiming.ts) and a
  * road route from an OSRM-compatible server. The rider's position is a pure function of those and
  * the clock (see computeTracking), so every server instance, every reconnect and every test sees the
  * same position for the same moment. Nothing is random and the browser never decides where the rider is.
  *
  * This is a simulation, not GPS; every response says so in `mode`.
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, or } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
@@ -16,6 +17,7 @@ import { logger } from '../lib/logger.js';
 import { CITY_REFERENCE_POINTS, haversineKm, validCoord } from '../domain/eta.js';
 import { handoverPhase, type HandoverPhase } from '../domain/handover.js';
 import { pickupPhase, type PickupPhase } from '../domain/pickup.js';
+import { rideLeg, routeVersion, type LegBasis, type LegPolicy, type LegRow } from '../domain/rideTiming.js';
 import { cumulativeKm, distanceAtProgress, legProgress, timeProfile, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
 import type { OrderStatus } from '../db/schema.js';
 import { getOrderForUser } from './order.service.js';
@@ -68,6 +70,18 @@ export interface TrackingView {
   handover: HandoverView | null;
   pickup: PickupView | null;
   computed_at: string;
+  /**
+   * Monotonic per order: the server time (ms) this view was computed at. Every instance shares the
+   * wall clock, so no counter has to survive serverless instances; a stream additionally keeps its
+   * own ids strictly increasing (and above a reconnecting client's Last-Event-ID).
+   */
+  seq: number;
+  /** True: the rider is simulated from the clock. A future real GPS feed sets false (rider = last GPS fix). */
+  simulated: boolean;
+  /** Stable id of the route geometry (changes only if the route itself changes); null without a route. */
+  route_version: string | null;
+  /** How leg_seconds was obtained: 'distance' (road route ÷ speed), 'estimate' (straight-line or typical), 'fixed' (demo override). */
+  leg_basis: LegBasis;
 }
 
 /** Everything computeTracking needs; loaded once and reused between stream ticks. */
@@ -86,6 +100,8 @@ export interface TrackingInputs {
   routeKm: number | null;
   routeProblem: string | null;
   legMs: number;
+  /** How legMs was obtained (default 'fixed', for callers that pass a legMs of their own). */
+  legBasis?: LegBasis;
   /** Doorstep hand-over length after arrival (HANDOVER_SECONDS). */
   handoverMs?: number;
   /** Restaurant pickup length before the ride (PICKUP_SECONDS). */
@@ -95,12 +111,12 @@ export interface TrackingInputs {
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 // Route timing is pure per route; streams recompute every 2 s, so keep it per route array.
-const timingCache = new WeakMap<LngLat[], { cum: number[]; profile: number[] }>();
+const timingCache = new WeakMap<LngLat[], { cum: number[]; profile: number[]; version: string }>();
 function routeTiming(route: LngLat[]) {
   let v = timingCache.get(route);
   if (!v) {
     const cum = cumulativeKm(route);
-    v = { cum, profile: timeProfile(route, cum) };
+    v = { cum, profile: timeProfile(route, cum), version: routeVersion(route) };
     timingCache.set(route, v);
   }
   return v;
@@ -134,6 +150,10 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
     handover: null,
     pickup,
     computed_at: new Date(nowMs).toISOString(),
+    seq: nowMs,
+    simulated: true,
+    route_version: i.route && i.route.length > 0 ? routeTiming(i.route).version : null,
+    leg_basis: i.legBasis ?? 'fixed',
   };
 
   if (i.status === 'CANCELLED') return { ...base, state: 'cancelled', estimated_arrival_at: null, notice: null };
@@ -196,7 +216,8 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
   };
 }
 
-export type TrackingEvent =
+/** Every event carries the `seq` of the view it came from (same value as the SSE `id:`). */
+export type TrackingEvent = (
   | { type: 'DELIVERY_STARTED'; order_id: string; dispatched_at: string | null; estimated_arrival_at: string | null; timestamp: string }
   | { type: 'PICKUP_UPDATED'; order_id: string; phase: PickupPhase; started_at: string; ends_at: string; timestamp: string }
   | { type: 'RIDER_LOCATION_UPDATED'; order_id: string; latitude: number; longitude: number; bearing: number; progress: number; remaining_distance_km: number | null; eta_minutes: number | null; timestamp: string }
@@ -204,7 +225,8 @@ export type TrackingEvent =
   | { type: 'RIDER_AT_DOOR'; order_id: string; arrived_at: string; timestamp: string }
   | { type: 'HANDOVER_UPDATED'; order_id: string; phase: HandoverPhase; arrived_at: string; ends_at: string; timestamp: string }
   | { type: 'DELIVERY_COMPLETED'; order_id: string; delivered_at: string | null; timestamp: string }
-  | { type: 'DELIVERY_CANCELLED'; order_id: string; timestamp: string };
+  | { type: 'DELIVERY_CANCELLED'; order_id: string; timestamp: string }
+) & { seq?: number };
 
 const moving = (s: TrackingState | undefined) => s === 'in_transit' || s === 'arriving';
 
@@ -235,6 +257,7 @@ export function trackingEvents(prev: TrackingView | null, next: TrackingView): T
   }
   if (next.state === 'delivered' && prev?.state !== 'delivered') out.push({ type: 'DELIVERY_COMPLETED', order_id: next.order_id, delivered_at: next.delivered_at, timestamp: ts });
   if (next.state === 'cancelled' && prev?.state !== 'cancelled') out.push({ type: 'DELIVERY_CANCELLED', order_id: next.order_id, timestamp: ts });
+  for (const e of out) e.seq = next.seq;
   return out;
 }
 
@@ -270,7 +293,11 @@ async function writeRow(row: TrackingRow, isNew: boolean): Promise<void> {
     if (isNew) await db.insert(schema.deliveryTracking).values(row).onConflictDoNothing();
     else await db.update(schema.deliveryTracking).set({ ...row, updatedAt: Date.now() }).where(eq(schema.deliveryTracking.orderId, row.orderId));
   } catch (e) {
-    if (!isMissingTable(e)) throw e;
+    if (!isMissingTable(e)) {
+      // Degrade: the in-memory row still serves this response; the write is retried on a later read.
+      logger.warn('tracking.row_write_failed', { orderId: row.orderId, error: String(e) });
+      return;
+    }
     if (unmigratedCache.size > 500) unmigratedCache.delete(unmigratedCache.keys().next().value!);
     unmigratedCache.set(row.orderId, row);
   }
@@ -308,37 +335,48 @@ const DEST_NOTICE: Record<string, string> = {
   restaurant_coordinates_invalid: "This restaurant's location is not available, so the route cannot be shown.",
 };
 
-/**
- * Loads (and lazily initialises) tracking for one order of this user. Ownership is enforced by
- * getOrderForUser: other users' orders are NOT_FOUND, exactly like unknown ids.
- */
-export async function loadTrackingInputs(userId: string, orderId: string, nowMs = Date.now()): Promise<TrackingInputs> {
-  if (!ORDER_ID.test(orderId)) throw new AppError('NOT_FOUND', `Order ${orderId} not found.`);
-  const order = await getOrderForUser(userId, orderId);
-  const r = order.restaurant
-    ? await db.select({ name: schema.restaurants.name, lat: schema.restaurants.lat, lng: schema.restaurants.lng }).from(schema.restaurants).where(eq(schema.restaurants.id, order.restaurant.id)).get()
-    : undefined;
-  const restaurant = r && validCoord(r.lat, r.lng) ? { name: r.name, lat: r.lat!, lng: r.lng! } : null;
-  const at = (s: OrderStatus) => {
-    const e = order.events.find((x) => x.status === s);
-    return e ? Date.parse(e.at) : null;
+/** The ride-duration policy from the environment (see domain/rideTiming.ts). */
+export function envLegPolicy(): LegPolicy {
+  return {
+    fixedSeconds: env.DELIVERY_LEG_SECONDS ?? null,
+    speedKmph: env.DELIVERY_RIDE_SPEED_KMPH,
+    minSeconds: env.DELIVERY_LEG_MIN_SECONDS,
+    maxSeconds: env.DELIVERY_LEG_MAX_SECONDS,
+    roadFactor: env.ROAD_DISTANCE_FACTOR,
   };
-  const terminal = order.status === 'DELIVERED' || order.status === 'CANCELLED';
+}
 
-  let row = await readRow(orderId);
+interface OrderBasics {
+  orderId: string;
+  userId: string;
+  status: OrderStatus;
+  restaurant: { name: string; lat: number; lng: number } | null;
+  deliveryCity: string | null;
+}
+
+/**
+ * Snapshots the destination and fetches the road route (once; retried at most once a minute while it
+ * is unavailable) for one order, persisting both. Shared by tracking reads and the dispatch hook.
+ */
+async function syncTrackingRow(o: OrderBasics, nowMs: number, preloaded?: TrackingRow | undefined | null): Promise<TrackingRow> {
+  const { orderId, restaurant } = o;
+  const terminal = o.status === 'DELIVERED' || o.status === 'CANCELLED';
+  // preloaded: undefined = not read yet, null = read and absent.
+  let row = preloaded === undefined ? await readRow(orderId) : (preloaded ?? undefined);
   const isNew = !row;
   let dirty = false;
   // The destination is snapshotted once and frozen at dispatch. Before dispatch a customer who has
   // just saved their location gets it picked up; after dispatch the route no longer changes.
-  if (!row || (!terminal && (row.destSource === 'missing_coordinates' || (row.destSource !== 'saved_coordinates' && order.status !== 'OUT_FOR_DELIVERY')))) {
+  if (!row || (!terminal && (row.destSource === 'missing_coordinates' || (row.destSource !== 'saved_coordinates' && o.status !== 'OUT_FOR_DELIVERY')))) {
     const profile = await db.select({ deliveryLat: schema.userProfiles.deliveryLat, deliveryLng: schema.userProfiles.deliveryLng })
-      .from(schema.userProfiles).where(eq(schema.userProfiles.userId, userId)).get();
-    const d = restaurant ? destinationFor(profile, restaurant, order.delivery_city ?? null) : { source: 'restaurant_coordinates_invalid' as const, lat: null, lng: null };
+      .from(schema.userProfiles).where(eq(schema.userProfiles.userId, o.userId)).get();
+    const d = restaurant ? destinationFor(profile, restaurant, o.deliveryCity) : { source: 'restaurant_coordinates_invalid' as const, lat: null, lng: null };
     if (!row || d.source !== row.destSource) {
       row = {
         orderId, destLat: d.lat, destLng: d.lng, destSource: d.source, routeJson: null, routeSource: 'unavailable', routeDistanceM: null,
         routeError: null, routeAttemptedAt: null, lastLat: null, lastLng: null, lastProgress: null, lastUpdateAt: null,
-        createdAt: row?.createdAt ?? nowMs, updatedAt: nowMs,
+        // createdAt = when THIS destination snapshot was taken (the ride-duration lock depends on it).
+        createdAt: nowMs, updatedAt: nowMs,
       };
       dirty = true;
     }
@@ -355,6 +393,60 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
     dirty = true;
   }
   if (dirty) await writeRow(row, isNew);
+  return row;
+}
+
+async function restaurantCoords(restaurantId: string) {
+  const r = await db.select({ name: schema.restaurants.name, lat: schema.restaurants.lat, lng: schema.restaurants.lng }).from(schema.restaurants).where(eq(schema.restaurants.id, restaurantId)).get();
+  return r && validCoord(r.lat, r.lng) ? { name: r.name, lat: r.lat!, lng: r.lng! } : null;
+}
+
+/**
+ * Loads (and lazily initialises) tracking for one order of this user. Ownership is enforced by
+ * getOrderForUser: other users' orders are NOT_FOUND, exactly like unknown ids.
+ */
+export async function loadTrackingInputs(userId: string, orderId: string, nowMs = Date.now()): Promise<TrackingInputs> {
+  // Concurrent loads of the same order (REST polling next to an SSE stream, several tabs) share one
+  // set of database round trips.
+  const key = `${userId}:${orderId}`;
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const p = loadTrackingInputsFresh(userId, orderId, nowMs)
+    .then((v) => {
+      if (lastGood.size > 1000) lastGood.delete(lastGood.keys().next().value!);
+      lastGood.set(key, { at: Date.now(), inputs: v });
+      return v;
+    })
+    .catch((e) => {
+      // Degrade on a transient database error (not on NOT_FOUND etc.): serve the last good inputs
+      // from this instance for a short while. Position stays a pure function of the clock.
+      const g = lastGood.get(key);
+      if (!(e instanceof AppError) && g && Date.now() - g.at < LAST_GOOD_MS) {
+        logger.warn('tracking.load_degraded', { orderId, error: String(e) });
+        return g.inputs;
+      }
+      throw e;
+    })
+    .finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+const inflight = new Map<string, Promise<TrackingInputs>>();
+const lastGood = new Map<string, { at: number; inputs: TrackingInputs }>();
+const LAST_GOOD_MS = 120_000;
+
+async function loadTrackingInputsFresh(userId: string, orderId: string, nowMs: number): Promise<TrackingInputs> {
+  if (!ORDER_ID.test(orderId)) throw new AppError('NOT_FOUND', `Order ${orderId} not found.`);
+  const order = await getOrderForUser(userId, orderId);
+  // Restaurant and tracking row in parallel: one round trip instead of two.
+  const [restaurant, existing] = await Promise.all([order.restaurant ? restaurantCoords(order.restaurant.id) : null, readRow(orderId)]);
+  const at = (s: OrderStatus) => {
+    const e = order.events.find((x) => x.status === s);
+    return e ? Date.parse(e.at) : null;
+  };
+  const row = await syncTrackingRow({ orderId, userId, status: order.status, restaurant, deliveryCity: order.delivery_city ?? null }, nowMs, existing ?? null);
+  const destination = (row.destSource === 'saved_coordinates' || row.destSource === 'city_centre') && validCoord(row.destLat, row.destLng) ? { lat: row.destLat!, lng: row.destLng! } : null;
 
   let routeCoords: LngLat[] | null = null;
   if (row.routeSource === 'osrm' && row.routeJson) {
@@ -364,10 +456,13 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
       routeCoords = null;
     }
   }
+  const dispatchedAtMs = at('OUT_FOR_DELIVERY');
+  const pickupMs = env.PICKUP_SECONDS * 1000;
+  const leg = rideLeg({ dispatchedAtMs, pickupMs, restaurant, row }, envLegPolicy());
   return {
     orderId,
     status: order.status,
-    dispatchedAtMs: at('OUT_FOR_DELIVERY'),
+    dispatchedAtMs,
     deliveredAtMs: at('DELIVERED'),
     restaurant,
     destination,
@@ -377,21 +472,80 @@ export async function loadTrackingInputs(userId: string, orderId: string, nowMs 
     route: routeCoords,
     routeKm: routeCoords && row.routeDistanceM ? row.routeDistanceM / 1000 : null,
     routeProblem: destination && !routeCoords ? 'The road route is not available right now. Order status and arrival time are still live.' : null,
-    legMs: env.DELIVERY_LEG_SECONDS * 1000,
+    legMs: leg.ms,
+    legBasis: leg.basis,
     handoverMs: env.HANDOVER_SECONDS * 1000,
-    pickupMs: env.PICKUP_SECONDS * 1000,
+    pickupMs,
   };
 }
+
+/**
+ * Dispatch hook (simulator, OUT_FOR_DELIVERY): snapshot the destination and fetch the road route
+ * right away, so the ride's duration is based on the real road distance even if nobody opens
+ * tracking. One routing call per dispatched order. Best effort: never throws.
+ */
+export async function prepareTracking(orderId: string, nowMs = Date.now()): Promise<void> {
+  try {
+    const o = await db.select({ userId: schema.orders.userId, status: schema.orders.status, restaurantId: schema.orders.restaurantId, deliveryCity: schema.orders.deliveryCity })
+      .from(schema.orders).where(eq(schema.orders.id, orderId)).get();
+    if (!o) return;
+    await syncTrackingRow({ orderId, userId: o.userId, status: o.status, restaurant: await restaurantCoords(o.restaurantId), deliveryCity: o.deliveryCity ?? null }, nowMs);
+  } catch (e) {
+    logger.warn('tracking.prepare_failed', { orderId, error: String(e) });
+  }
+}
+
+/**
+ * The ride duration (ms) of each given order, from the same persisted facts loadTrackingInputs uses,
+ * without any routing call. Used by the simulator (DELIVERED timing) and pay-at-door.
+ */
+export async function rideLegsFor(orders: Array<{ id: string; restaurantId: string; dispatchedAtMs: number }>, pickupMs = env.PICKUP_SECONDS * 1000): Promise<Map<string, number>> {
+  const policy = envLegPolicy();
+  const out = new Map<string, number>();
+  if (orders.length === 0) return out;
+  if (policy.fixedSeconds !== null) {
+    for (const o of orders) out.set(o.id, policy.fixedSeconds * 1000);
+    return out;
+  }
+  let rows: Array<LegRow & { orderId: string }> = [];
+  try {
+    rows = await db.select({
+      orderId: schema.deliveryTracking.orderId, routeSource: schema.deliveryTracking.routeSource, routeDistanceM: schema.deliveryTracking.routeDistanceM,
+      routeAttemptedAt: schema.deliveryTracking.routeAttemptedAt, destSource: schema.deliveryTracking.destSource, destLat: schema.deliveryTracking.destLat,
+      destLng: schema.deliveryTracking.destLng, createdAt: schema.deliveryTracking.createdAt,
+    }).from(schema.deliveryTracking).where(inArray(schema.deliveryTracking.orderId, orders.map((o) => o.id))).all();
+  } catch (e) {
+    if (!isMissingTable(e)) throw e;
+    rows = orders.flatMap((o) => {
+      const r = unmigratedCache.get(o.id);
+      return r ? [r] : [];
+    });
+  }
+  const rowById = new Map(rows.map((r) => [r.orderId, r]));
+  const rids = [...new Set(orders.map((o) => o.restaurantId))];
+  const rests = await db.select({ id: schema.restaurants.id, lat: schema.restaurants.lat, lng: schema.restaurants.lng }).from(schema.restaurants).where(inArray(schema.restaurants.id, rids)).all();
+  const restById = new Map(rests.filter((r) => validCoord(r.lat, r.lng)).map((r) => [r.id, { lat: r.lat!, lng: r.lng! }]));
+  for (const o of orders) {
+    out.set(o.id, rideLeg({ dispatchedAtMs: o.dispatchedAtMs, pickupMs, restaurant: restById.get(o.restaurantId) ?? null, row: rowById.get(o.id) ?? null }, policy).ms);
+  }
+  return out;
+}
+
+const lastPersistAt = new Map<string, number>();
 
 /** Stores the latest rider position, at most every 15 s per order (never every frame). */
 export async function persistPosition(view: TrackingView, nowMs = Date.now()): Promise<void> {
   if (!view.rider || (view.state !== 'in_transit' && view.state !== 'arriving')) return;
+  // Process-local throttle first (SSE ticks every 2 s used to cost a DB read each), then ONE
+  // conditional UPDATE that also enforces the 15 s spacing across instances.
+  const last = lastPersistAt.get(view.order_id);
+  if (last !== undefined && nowMs - last < POSITION_WRITE_MS) return;
+  if (lastPersistAt.size > 2000) lastPersistAt.delete(lastPersistAt.keys().next().value!);
+  lastPersistAt.set(view.order_id, nowMs);
   try {
-    const row = await readRow(view.order_id);
-    if (!row || (row.lastUpdateAt !== null && nowMs - row.lastUpdateAt < POSITION_WRITE_MS)) return;
     await db.update(schema.deliveryTracking)
       .set({ lastLat: view.rider.lat, lastLng: view.rider.lng, lastProgress: view.rider.progress, lastUpdateAt: nowMs, updatedAt: nowMs })
-      .where(and(eq(schema.deliveryTracking.orderId, view.order_id)));
+      .where(and(eq(schema.deliveryTracking.orderId, view.order_id), or(isNull(schema.deliveryTracking.lastUpdateAt), lt(schema.deliveryTracking.lastUpdateAt, nowMs - POSITION_WRITE_MS))));
   } catch (e) {
     if (!isMissingTable(e)) logger.warn('tracking.persist_failed', { orderId: view.order_id, error: String(e) });
   }

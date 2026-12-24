@@ -13,7 +13,8 @@ import { advanceDueOrders } from '../../src/services/order.service.js';
 import { newId } from '../../src/lib/ids.js';
 
 const LOCAL_TEST_DB = hasDb && /^libsql:\/\/(127\.0\.0\.1|localhost)[:/?]/.test(process.env.DATABASE_URL ?? '');
-const LEG = env.DELIVERY_LEG_SECONDS * 1000;
+// Long enough that stepping PLACED → OUT_FOR_DELIVERY at step 0 never also finishes the ride.
+const LEG = 3_600_000;
 const HANDOVER = env.HANDOVER_SECONDS * 1000;
 
 async function codOrderOutForDelivery() {
@@ -33,8 +34,11 @@ async function codOrderOutForDelivery() {
 }
 
 /** Moves the dispatch back so the rider is `msAfterArrival` past arriving at the door. */
-async function rewindDispatch(id: string, msAfterArrival: number) {
-  const at = Date.now() - LEG - msAfterArrival;
+async function rewindDispatch(t: string, id: string, msAfterArrival: number) {
+  // The order's own ride (pickup + leg): distance-based unless DELIVERY_LEG_SECONDS is set.
+  const tr = await api().get(`/api/orders/${id}/tracking`).set(bearer(t));
+  const rideMs = ((tr.body.pickup?.seconds ?? 0) + tr.body.leg_seconds) * 1000;
+  const at = Date.now() - rideMs - msAfterArrival;
   await db.update(schema.orderEvents).set({ createdAt: at }).where(and(eq(schema.orderEvents.orderId, id), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY')));
   await db.update(schema.orders).set({ updatedAt: at }).where(eq(schema.orders.id, id));
 }
@@ -42,7 +46,7 @@ async function rewindDispatch(id: string, msAfterArrival: number) {
 describe.skipIf(!LOCAL_TEST_DB)('doorstep hand-over (local test database only)', () => {
   it('is reported by tracking while the order is still out for delivery, then DELIVERED only after it ends', async () => {
     const { t, id } = await codOrderOutForDelivery();
-    await rewindDispatch(id, 12_000);
+    await rewindDispatch(t, id, 12_000);
     const tr = await api().get(`/api/orders/${id}/tracking`).set(bearer(t));
     expect(tr.status).toBe(200);
     expect(tr.body.state).toBe('at_door');
@@ -54,7 +58,7 @@ describe.skipIf(!LOCAL_TEST_DB)('doorstep hand-over (local test database only)',
     expect((await api().get(`/api/orders/${id}`).set(bearer(t))).body.status).toBe('OUT_FOR_DELIVERY');
 
     // Once the hand-over window has passed, the next simulator pass delivers.
-    await rewindDispatch(id, HANDOVER + 1_000);
+    await rewindDispatch(t, id, HANDOVER + 1_000);
     await advanceDueOrders(undefined, [id]);
     const done = await api().get(`/api/orders/${id}`).set(bearer(t));
     expect(done.body.status).toBe('DELIVERED');
@@ -67,7 +71,7 @@ describe.skipIf(!LOCAL_TEST_DB)('doorstep hand-over (local test database only)',
     const { t, id } = await codOrderOutForDelivery();
     const early = await api().post(`/api/orders/${id}/pay-on-delivery`).set(bearer(t)).send({});
     expect(early.status).toBe(409);
-    await rewindDispatch(id, 15_000);
+    await rewindDispatch(t, id, 15_000);
     const paid = await api().post(`/api/orders/${id}/pay-on-delivery`).set(bearer(t)).send({});
     expect(paid.status).toBe(200);
     expect(paid.body.payment.status).toBe('SIMULATED_SUCCESS');

@@ -10,6 +10,7 @@ import { reorder } from '../services/reorder.service.js';
 import { computeTracking, getTracking, loadTrackingInputs, persistPosition, trackingEvents, type TrackingInputs, type TrackingView } from '../services/tracking.service.js';
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
+import { createIdSequence, parseLastEventId } from '../lib/sseIds.js';
 import { ADDRESS_LABELS, PAYMENT_METHODS } from '../db/schema.js';
 import { createAddress, deleteAddress, listAddresses, selectAddress, updateAddress } from '../services/address.service.js';
 import { checkout, payOnDelivery } from '../services/payment.service.js';
@@ -52,6 +53,13 @@ function coerceQuery(q: Request['query']): Record<string, unknown> {
   }
   return out;
 }
+
+// SSE timing. Ticks recompute tracking; the heartbeat covers slow ticks; serverless streams end before
+// the platform limit (vercel.json maxDuration 300 s) so the client reconnects cleanly.
+const SSE_TICK_MS = 2_000;
+const SSE_HEARTBEAT_MS = 15_000;
+const SSE_RETRY_MS = 3_000;
+const SSE_MAX_STREAM_MS = process.env.VERCEL ? 280_000 : 0;
 
 export function commerceRouter(): Router {
   const r = Router();
@@ -155,13 +163,31 @@ export function commerceRouter(): Router {
     res.json(await getTracking(currentUser(req).id, String(req.params.id)));
   });
 
-  /** Live order tracking (SSE). Backed by the order_events table, so it works across instances. */
+  /**
+   * Live order tracking (SSE). Backed by the order_events table, so it works across instances.
+   *
+   * Resilience: a `retry:` hint, an `id:` on every event (= the tracking `seq`, strictly increasing per
+   * stream and above a reconnecting client's Last-Event-ID header / ?last_event_id=), a full snapshot on
+   * every (re)connect (positions are recomputed from the clock, so nothing has to be replayed), a
+   * keep-alive comment every 2 s tick plus a heartbeat even when a tick is slow, ONE timer chain per
+   * connection, cleared on close. On serverless hosts the stream ends itself before the function limit
+   * so clients reconnect cleanly instead of being cut mid-event.
+   */
   r.get('/orders/:id/stream', async (req: Request, res: Response) => {
     const userId = currentUser(req).id;
     const orderId = String(req.params.id);
     const initial = await getOrderForUser(userId, orderId); // ownership check before streaming
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let closed = false;
+    const nextId = createIdSequence(parseLastEventId(req.get('last-event-id'), req.query.last_event_id));
+    let lastWriteAt = Date.now();
+    const write = (chunk: string) => {
+      if (closed || res.writableEnded || res.destroyed) return;
+      res.write(chunk);
+      lastWriteAt = Date.now();
+    };
+    const send = (event: string, data: unknown, id = nextId()) => write(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    write(`retry: ${SSE_RETRY_MS}\n\n`);
     send('snapshot', initial);
     // ?tracking=1 adds typed delivery events (DELIVERY_STARTED, RIDER_LOCATION_UPDATED, ETA_UPDATED, RIDER_AT_DOOR, HANDOVER_UPDATED,
     // DELIVERY_COMPLETED, DELIVERY_CANCELLED) to the same authenticated stream: no second channel.
@@ -179,9 +205,12 @@ export function commerceRouter(): Router {
         // A newly available route changes the whole view: send a fresh snapshot.
         if (incomplete && tInputs.route) tPrev = null;
       }
-      const view = computeTracking(tInputs, Date.now());
-      if (!tPrev) send('tracking', { type: 'SNAPSHOT', tracking: view });
-      for (const ev of trackingEvents(tPrev, view)) send('tracking', ev);
+      const now = Date.now();
+      // One id per computation: the view's seq, its events' seq and their SSE ids are the same number.
+      const seq = nextId(now);
+      const view = { ...computeTracking(tInputs, now), seq };
+      if (!tPrev) send('tracking', { type: 'SNAPSHOT', tracking: view }, seq);
+      for (const ev of trackingEvents(tPrev, view)) send('tracking', ev, seq);
       tPrev = view;
       await persistPosition(view);
     };
@@ -192,11 +221,25 @@ export function commerceRouter(): Router {
     }
     if (['DELIVERED', 'CANCELLED'].includes(initial.status)) {
       send('end', { order_id: orderId });
+      closed = true;
       res.end();
       return;
     }
     let since = Math.max(0, ...initial.events.map((e) => Date.parse(e.at)));
-    let closed = false;
+    const openedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Heartbeat independent of tick latency (a slow database read must not let proxies idle the
+    // connection out). One interval per connection, cleared on close.
+    const heartbeat = setInterval(() => {
+      if (Date.now() - lastWriteAt >= SSE_HEARTBEAT_MS) write(': heartbeat\n\n');
+    }, SSE_HEARTBEAT_MS);
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      if (timer) clearTimeout(timer);
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
+    };
     const tick = async () => {
       if (closed) return;
       try {
@@ -211,21 +254,26 @@ export function commerceRouter(): Router {
         await emitTracking(events.length > 0);
         if (events.length && ['DELIVERED', 'CANCELLED'].includes(events.at(-1)!.status)) {
           send('end', { order_id: orderId });
-          res.end();
-          closed = true;
+          finish();
           return;
         }
-        res.write(': keep-alive\n\n');
+        write(': keep-alive\n\n');
       } catch (e) {
         send('error', { message: e instanceof AppError ? e.message : 'Tracking interrupted.' });
       }
-      if (!closed) timer = setTimeout(() => void tick(), 2000);
+      if (closed) return;
+      // Serverless: end before the platform cuts the function; the client reconnects (Last-Event-ID).
+      if (SSE_MAX_STREAM_MS > 0 && Date.now() - openedAt >= SSE_MAX_STREAM_MS) {
+        send('reconnect', { order_id: orderId, after_ms: SSE_RETRY_MS });
+        finish();
+        return;
+      }
+      timer = setTimeout(() => void tick(), SSE_TICK_MS);
     };
-    let timer = setTimeout(() => void tick(), 2000);
-    req.on('close', () => {
-      closed = true;
-      clearTimeout(timer);
-    });
+    timer = setTimeout(() => void tick(), SSE_TICK_MS);
+    // res 'close' fires when the client goes away (or the response ends); req 'close' can fire as soon
+    // as the request body is read on newer Node versions, so it is not used here.
+    res.on('close', finish);
   });
 
   r.get('/preferences/insights', async (req, res) => res.json(await preferenceInsights(currentUser(req).id)));

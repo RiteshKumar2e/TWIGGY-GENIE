@@ -8,6 +8,7 @@ import { logger } from '../lib/logger.js';
 import { loadCartState, type CartState, type CartView } from './cart.service.js';
 import { selectedAddressFor } from './address.service.js';
 import { paymentJson, type PaymentChannel } from './payment.service.js';
+import { deliveredDueAtMs, minLegMs } from '../domain/rideTiming.js';
 
 // ---------------------------------------------------------------------------
 // Lifecycle state machine
@@ -433,40 +434,56 @@ export async function cancelOrder(userId: string, orderId: string, reason?: stri
   return getOrderForUser(userId, orderId);
 }
 
-/** One simulator pass: advance every order whose current status is older than the step time. */
+/**
+ * One simulator pass: advance every order whose current status is older than the step time.
+ *
+ * OUT_FOR_DELIVERY → DELIVERED waits for pickup + the order's own ride leg + the doorstep hand-over,
+ * where the leg comes from tracking.service rideLegsFor: the same persisted facts and formula that
+ * computeTracking uses (domain/rideTiming.ts), so DELIVERED is never written before the rider, as
+ * every client sees it, has arrived and handed the order over.
+ *
+ * Tests may pass a fixed `legMs` (and then handover/pickup default to 0, as before). With no legMs and
+ * the default step, the leg is per order (or DELIVERY_LEG_SECONDS when that demo override is set).
+ */
 export async function advanceDueOrders(
   stepMs = env.SIMULATOR_STEP_SECONDS * 1000,
   onlyOrderIds?: string[],
-  // OUT_FOR_DELIVERY → DELIVERED waits for the simulated rider to finish the road route
-  // (tracking.service computes the rider from the same dispatch time and leg length).
-  legMs = stepMs === env.SIMULATOR_STEP_SECONDS * 1000 ? env.DELIVERY_LEG_SECONDS * 1000 : stepMs,
+  legMs: number | undefined = stepMs === env.SIMULATOR_STEP_SECONDS * 1000 ? undefined : stepMs,
   // ...and then for the doorstep hand-over (domain/handover.ts): DELIVERED only once it is complete.
-  handoverMs = legMs === env.DELIVERY_LEG_SECONDS * 1000 ? env.HANDOVER_SECONDS * 1000 : 0,
+  handoverMs = legMs === undefined || legMs === (env.DELIVERY_LEG_SECONDS ?? -1) * 1000 ? env.HANDOVER_SECONDS * 1000 : 0,
   // ...and the restaurant pickup before the ride (domain/pickup.ts).
-  pickupMs = legMs === env.DELIVERY_LEG_SECONDS * 1000 ? env.PICKUP_SECONDS * 1000 : 0,
+  pickupMs = legMs === undefined || legMs === (env.DELIVERY_LEG_SECONDS ?? -1) * 1000 ? env.PICKUP_SECONDS * 1000 : 0,
 ): Promise<number> {
   const nowMs = Date.now();
-  const outMs = pickupMs + legMs + handoverMs;
-  const due = await db
-    .select({ id: schema.orders.id, status: schema.orders.status })
-    .from(schema.orders)
-    .where(
-      and(
-        notInArray(schema.orders.status, [...TERMINAL]),
-        // Outer brackets matter: and() does not wrap raw SQL, and OR binds looser than AND.
-        sql`((${schema.orders.status} <> 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - stepMs}) OR (${schema.orders.status} = 'OUT_FOR_DELIVERY' AND ${schema.orders.updatedAt} <= ${nowMs - outMs}))`,
-        onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined,
-      ),
-    )
-    .orderBy(asc(schema.orders.updatedAt))
-    .limit(100)
-    .all();
+  const tracking = await import('./tracking.service.js'); // lazy: tracking.service imports this module
+  const policy = tracking.envLegPolicy();
+  // Shortest possible out-for-delivery window: a cheap SQL pre-filter; the exact per-order check follows.
+  const outMinMs = pickupMs + (legMs ?? minLegMs(policy)) + handoverMs;
+  const only = onlyOrderIds ? inArray(schema.orders.id, onlyOrderIds) : undefined;
+  const [steps, out] = await Promise.all([
+    db.select({ id: schema.orders.id, status: schema.orders.status }).from(schema.orders)
+      .where(and(notInArray(schema.orders.status, [...TERMINAL, 'OUT_FOR_DELIVERY']), sql`${schema.orders.updatedAt} <= ${nowMs - stepMs}`, only))
+      .orderBy(asc(schema.orders.updatedAt)).limit(100).all(),
+    db.select({ id: schema.orders.id, status: schema.orders.status, restaurantId: schema.orders.restaurantId, updatedAt: schema.orders.updatedAt }).from(schema.orders)
+      .where(and(eq(schema.orders.status, 'OUT_FOR_DELIVERY'), sql`${schema.orders.updatedAt} <= ${nowMs - outMinMs}`, only))
+      .orderBy(asc(schema.orders.updatedAt)).limit(200).all(),
+  ]);
+  // orders.updatedAt of an OUT_FOR_DELIVERY order is its dispatch time (transition() writes both together).
+  const legs = legMs === undefined ? await tracking.rideLegsFor(out.map((o) => ({ id: o.id, restaurantId: o.restaurantId, dispatchedAtMs: o.updatedAt })), pickupMs) : null;
+  const due = [
+    ...steps,
+    ...out.filter((o) => nowMs >= deliveredDueAtMs(o.updatedAt, pickupMs, legs ? (legs.get(o.id) ?? Number.POSITIVE_INFINITY) : legMs!, handoverMs)),
+  ];
   let advanced = 0;
   for (const o of due) {
     const next = NEXT_STATUS[o.status];
     if (!next) continue;
     try {
-      if (await transition(o.id, o.status, next, 'simulator', `Simulated: ${next.toLowerCase().replace(/_/g, ' ')}.`)) advanced++;
+      if (await transition(o.id, o.status, next, 'simulator', `Simulated: ${next.toLowerCase().replace(/_/g, ' ')}.`)) {
+        advanced++;
+        // Distance-based rides: route the order now, so its duration uses the real road distance.
+        if (next === 'OUT_FOR_DELIVERY' && legMs === undefined && policy.fixedSeconds === null) await tracking.prepareTracking(o.id);
+      }
     } catch (e) {
       logger.warn('simulator.transition_failed', { orderId: o.id, error: String(e) });
     }

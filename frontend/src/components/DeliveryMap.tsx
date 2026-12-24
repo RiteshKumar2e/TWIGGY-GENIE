@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type CustomLayerInterface, type GeoJSONSource, type Map as MLMap, type Marker, type StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as THREE from 'three';
@@ -8,8 +8,9 @@ import { along, cumulativeKm, distanceAtProgress, headingBetween, liveProgress, 
 import { useProfile } from '../lib/queries';
 import { receiverFromPreference, type ReceiverKind } from '../lib/receiver';
 import { HANDOVER_SECONDS, handoverClock } from '../lib/handover';
-import { prefetchStreet } from '../street/streetData';
-import { StreetBoundary } from '../street/StreetBoundary';
+import { prefetchStreet, prefetchStreetAssets } from '../street/streetData';
+import { StreetBoundary, webglAvailable } from '../street/StreetBoundary';
+import { RouteSketch } from './RouteSketch';
 import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings, buildingsOnPlot, buildingsUrl, excludeBuildings } from '../lib/buildings';
 import { createCityDetail } from './cityDetail';
@@ -573,7 +574,10 @@ const angleLerp = (a: number, b: number, t: number) => a + ((((b - a) % 360) + 5
 /** Street-level view on Google's real 3D city: its own chunk, loaded only when opened. */
 // Street-level follow view: its own three.js scene, loaded only when opened.
 const loadStreetScene = () => import('../street/StreetScene');
-const StreetScene = lazy(() => loadStreetScene().then((m) => ({ default: m.StreetScene })));
+/** A fresh lazy component per attempt, so Retry re-requests a scene chunk that failed to download. */
+const lazyStreetScene = () => lazy(() => loadStreetScene().then((m) => ({ default: m.StreetScene })));
+/** The map has this long to load its style before the plain 2D route overview takes its place. */
+const MAP_LOAD_TIMEOUT_MS = 20_000;
 
 /**
  * Which view the tracking area shows. 'auto' follows the delivery: the route map until the rider sets
@@ -590,8 +594,17 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const offset = useRef(0);
   const rider = useRef<RiderState>({ visible: false, moving: false, lng: 0, lat: 0, heading: 0, progress: 0, wheel: 0, time: 0, roll: 0, speed: 0, braking: false });
   const followRef = useRef(true);
+  /** The 3D street view fully covers the map: skip the map's per-frame work (QA: ~250 draws/frame hidden). */
+  const covered = useRef(false);
   const [follow, setFollow] = useState(true);
   const [webglError, setWebglError] = useState(false);
+  // The map style/tiles did not load in time (map service down or blocked): show the 2D sketch.
+  const [mapFailed, setMapFailed] = useState(false);
+  // The 3D street cannot run here (no WebGL2, repeated GPU loss): the route map is the only view.
+  const [streetUnavailable, setStreetUnavailable] = useState(false);
+  const [sceneKey, setSceneKey] = useState(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const StreetScene = useMemo(lazyStreetScene, [sceneKey]);
   const [viewChoice, setViewChoice] = useState<ViewChoice>('auto');
   const [handoverOver, setHandoverOver] = useState(false);
   const [mapGen, setMapGen] = useState(0); // bumps when a map instance is created, so data effects re-run
@@ -627,10 +640,14 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   // Warm up the 3D street view in the background as soon as the route is known, so it is ready by the
   // time the rider sets off: the scene's code and the street data along the route.
   const finished = tracking.state === 'delivered' || tracking.state === 'cancelled';
+  // Tiles around the rider's current position (and ahead) download first, so opening mid-ride is quick.
+  // Leaving the page or switching route releases the download (cancelled if nothing else needs it).
   useEffect(() => {
-    if (!route || finished) return;
+    if (!route || finished || !webglAvailable()) return;
     void loadStreetScene().catch(() => {});
-    prefetchStreet(route);
+    const release = prefetchStreet(route, liveProgress(live.current, offset.current) ?? 0);
+    prefetchStreetAssets();
+    return release;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeKey, finished]);
 
@@ -680,11 +697,21 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         cooperativeGestures: window.matchMedia('(pointer: coarse)').matches,
       });
       quietMissingImages(m);
+      // [city] dev-only alignment probe (?streetdebug): the overview map and its rider marker state.
+      if (new URLSearchParams(location.search).has('streetdebug')) Object.assign(window, { __overviewMap: m, __overviewRider: rider });
     } catch {
       setWebglError(true);
       return;
     }
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    // A style that never loads (map service down, blocked or offline) must not leave a blank box:
+    // after a while the 2D route sketch is shown on top; it goes away if the map loads later.
+    const loadTimer = setTimeout(() => !cancelled && !m.loaded() && setMapFailed(true), MAP_LOAD_TIMEOUT_MS);
+    m.once('load', () => {
+      clearTimeout(loadTimer);
+      if (!cancelled) setMapFailed(false);
+    });
+    m.on('remove', () => clearTimeout(loadTimer));
     const stopFollow = (e: { originalEvent?: unknown }) => {
       if (!e.originalEvent) return; // ignore our own camera moves
       followRef.current = false;
@@ -872,7 +899,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const m = map.current;
-      if (!m || !ready.current) return;
+      if (!m || !ready.current || covered.current) return;
       const t = live.current;
       const r = t.route?.coordinates as LngLat[] | undefined;
       const s = rider.current;
@@ -1052,7 +1079,16 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
   // The rider is on the road or at the door: the street view's moment.
   const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door' || tracking.state === 'at_restaurant');
-  const streetView = viewChoice === 'street' || (viewChoice === 'auto' && streetMoment);
+  const streetView = !streetUnavailable && !webglError && (viewChoice === 'street' || (viewChoice === 'auto' && streetMoment));
+  // Delivery confirmed and the hand-over over: back to the automatic choice, i.e. the completed overview.
+  useEffect(() => {
+    if (handoverOver) setViewChoice('auto');
+  }, [handoverOver]);
+  /** 'Route overview' from the street view: the map's whole-route view, kept until the user picks 3D again. */
+  const closeStreet = () => {
+    setViewChoice('overview');
+    overview();
+  };
 
   // Transitions. Into the street view: the map swoops down behind the rider while the 3D scene gets
   // ready (it fades in over the map), so the view never jumps. Back out once the hand-over is over:
@@ -1071,40 +1107,56 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streetView, handoverOver]);
 
+  // Screen-reader summary of the delivery (the map itself is a picture).
+  const srSummary = `${tracking.restaurant ? `From ${tracking.restaurant.name}` : 'From the restaurant'} to your address${tracking.route ? `, ${tracking.route.distance_km.toFixed(1)} km by road` : ''}.${moving && tracking.remaining_distance_km != null ? ` Rider ${tracking.remaining_distance_km.toFixed(1)} km away` : ''}${moving && tracking.eta_minutes != null ? `, about ${tracking.eta_minutes} min.` : ''}`;
   if (webglError) {
-    return <div className="grid size-full place-items-center p-6 text-center text-sm text-muted">This device cannot draw the map (WebGL is unavailable). Order status and arrival time are still live.</div>;
+    return <RouteSketch tracking={tracking} note="This device cannot draw the interactive map (WebGL unavailable): simplified route overview." />;
   }
   return (
     <div className="relative size-full">
-      <div ref={box} className="size-full" aria-label="Delivery map" role="region" />
+      <div ref={box} className="size-full" aria-label="Delivery map" role="region" aria-describedby="delivery-map-summary" />
+      <p id="delivery-map-summary" className="sr-only">{srSummary}</p>
+      {mapFailed && (
+        <div className="absolute inset-0 z-10">
+          <RouteSketch tracking={tracking} note="The map could not load (map service unavailable): simplified route overview. It switches back when the map loads." />
+        </div>
+      )}
       {streetView && (
-        <StreetBoundary onClose={() => setViewChoice('overview')}>
+        <StreetBoundary onClose={closeStreet} onRetry={() => setSceneKey((k) => k + 1)}>
         <Suspense fallback={<div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center" role="status"><span className="rounded-full bg-surface/95 px-3 py-1.5 text-xs text-ink-soft shadow ring-1 ring-line">Preparing the 3D street view…</span></div>}>
-          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={() => setViewChoice('overview')} />
+          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={closeStreet} onUnavailable={() => setStreetUnavailable(true)} onCoverChange={(c) => {
+            covered.current = c;
+            if (!c) map.current?.triggerRepaint();
+          }} />
         </Suspense>
         </StreetBoundary>
       )}
-      {tracking.route && !streetView && (
+      {tracking.route && !streetView && !streetUnavailable && !mapFailed && (
         <button
           type="button"
           onClick={() => setViewChoice(streetMoment ? 'auto' : 'street')}
-          className="absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
+          className="absolute right-3 top-3 z-10 inline-flex min-h-9 items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11"
         >
           <Box className="size-3.5" aria-hidden="true" />{streetMoment ? 'Follow rider in 3D' : 'Street view (3D)'}
         </button>
+      )}
+      {streetUnavailable && streetMoment && (
+        <p className="pointer-events-none absolute right-3 top-3 z-10 max-w-[55%] rounded-md bg-surface/95 px-2.5 py-1.5 text-[11px] text-ink-soft shadow" role="note">
+          3D street view isn't available on this device; following the rider on the map.
+        </p>
       )}
       {(moving || arrived) && !follow && (
         <button
           type="button"
           onClick={recentre}
-          className="absolute right-3 bottom-10 inline-flex sm:bottom-16 items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle"
+          className="absolute right-3 bottom-10 inline-flex min-h-9 sm:bottom-16 items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-lg ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11"
         >
           <LocateFixed className="size-3.5" />{arrived ? 'View the door' : 'Follow rider'}
         </button>
       )}
       <div className="absolute right-36 bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
         <details className="relative">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
             <Info className="size-3.5" aria-hidden="true" />What's real?
           </summary>
           <div className="absolute bottom-full left-0 mb-2 w-72 space-y-1.5 rounded-xl bg-surface/95 p-3 text-xs text-ink-soft shadow-lg ring-1 ring-line">
@@ -1119,7 +1171,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
             if (streetView) setViewChoice('overview');
             overview();
           }}
-          className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11"
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />Overview
         </button>
@@ -1127,7 +1179,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           type="button"
           onClick={() => setSatellite((v) => !v)}
           aria-pressed={satellite}
-          className="inline-flex items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11"
         >
           <Layers className="size-3.5" />{satellite ? 'Map view' : 'Satellite'}
         </button>

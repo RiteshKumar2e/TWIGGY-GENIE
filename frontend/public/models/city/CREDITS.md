@@ -18,8 +18,12 @@ People (pedestrians, rider, customer) are the Microsoft Rocketbox avatars alread
 
 ## Not available under a free licence (reported, not faked)
 
-- **Motorcycle, scooter, auto-rickshaw**: no CC0 or CC-BY model with clear terms was found. The free candidates are
-  "royalty free" with unclear terms or need a minimum payment. The rider's scooter is still the app's own modelled
-  scooter. No two-wheelers or autos appear in traffic.
+- **Motorcycle, scooter, auto-rickshaw**: no suitable CC0 model was found. A re-check on 2026-12-24 found only paid
+  "royalty free" listings (CGTrader, Fab, RenderHub) and Poly Pizza's Google Poly scooters (CC-BY 3.0, stylised, wrong
+  scale, no attachment points); there was no rickshaw. The delivery scooter is therefore original procedural geometry,
+  `frontend/src/street/scooter.ts`. It is an Indian step-through scooter (Activa-class proportions: 1.26 m wheelbase,
+  12"/10" wheels, footboard, leg shield, handlebar cowl with headlight and mirrors, centre stand, delivery box with a
+  hinged lid). It has no licence terms and uses no files. Traffic two-wheelers and autos are still the older
+  procedural shapes in `vehicles.ts`.
 - **Market stall canopies and produce**: none suitable. Markets are shown as shop fronts with shutters, glass, signboards,
   awnings and crates.

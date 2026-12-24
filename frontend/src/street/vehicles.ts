@@ -179,3 +179,10 @@ export function varyProc(obj: THREE.Object3D, kind: ProcKind, r: () => number) {
     m.material = c;
   });
 }
+
+/** Real-world size of each kind in metres (length along Z, width along X, height), for colliders. */
+export const PROC_DIMENSIONS: Record<ProcKind, { length: number; width: number; height: number }> = {
+  'proc-scooter': { length: 1.6, width: 0.6, height: 1.5 },
+  'proc-motorcycle': { length: 1.8, width: 0.66, height: 1.6 },
+  'proc-auto': { length: 2.6, width: 1.4, height: 1.85 },
+};

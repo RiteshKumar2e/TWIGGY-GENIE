@@ -4,11 +4,43 @@
  * every visit. Placement is simulated: open data does not map individual trees or poles here.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { instanced, prepare, type AssetId } from './assets';
 import { rng } from './builder';
-import { at, inCut, type Network } from './network';
+import { at, inCut, type Network, type Road } from './network';
 import { openSpans, KERB } from './roads';
 import type { BuildingsResult } from './buildings';
+
+/** The bare ground's height (the soil plane in engine.ts sits at roads.groundY). */
+export const GROUND = -0.04;
+
+/**
+ * Height of whatever surface is at (x, z): carriageway 0, a sidewalk KERB (raised 15 cm, outside
+ * junction mouths), else bare ground. Everything placed by the scatter stands on it, never floats.
+ */
+export function surfaceY(net: Network, x: number, z: number): number {
+  if (net.roadClearance(x, z) < 0) return 0;
+  const n = net.nearest(x, z);
+  const road = n.road;
+  if (!road || road.sw <= 0 || n.d > road.hw + road.sw) return GROUND;
+  return inCut(road, arcAt(road, x, z), 0.2) ? GROUND : KERB;
+}
+/** Arc length of the point on `road` nearest to (x, z). */
+function arcAt(road: Road, x: number, z: number): number {
+  let best = Infinity;
+  let bestS = 0;
+  for (let i = 0; i + 1 < road.pts.length; i++) {
+    const [ax, az] = road.pts[i]!;
+    const [bx, bz] = road.pts[i + 1]!;
+    const ex = bx - ax;
+    const ez = bz - az;
+    const l2 = ex * ex + ez * ez || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2));
+    const d = Math.hypot(ax + t * ex - x, az + t * ez - z);
+    if (d < best) [best, bestS] = [d, road.cum[i]! + t * Math.sqrt(l2)];
+  }
+  return bestS;
+}
 
 export class SolidGrid {
   private cells = new Map<string, number[]>();
@@ -64,8 +96,12 @@ function edgeDist(r: Array<[number, number]>, x: number, z: number) {
 
 type Placement = { id: AssetId; x: number; y: number; z: number; rot: number; scale: number };
 
+/** A street vendor: a tea stall or a fruit-and-vegetable push cart (procedural, merged into one mesh). */
+export interface Vendor { kind: 'tea' | 'thela'; x: number; y: number; z: number; rot: number; seed: number }
+
 export interface ScatterPlan {
   items: Placement[];
+  vendors: Vendor[];
   /** Points where props stand (for pedestrians and the camera to keep clear of). */
   blockers: Array<[number, number, number]>;
 }
@@ -79,6 +115,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
   const density = lite ? 0.55 : 1;
   // Junction areas stay open: no tree where turning traffic and crossings are.
   const nearJunction = (x: number, z: number) => net.junctions.some((j) => Math.hypot(j.x - x, j.z - z) < Math.max(9, ...j.arms.map((m) => m.road.hw + 5)));
+  const Y = (x: number, z: number) => surfaceY(net, x, z);
 
   for (const road of net.roads) {
     const spans = openSpans(road, 6);
@@ -94,7 +131,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           const z = p.z - p.dx * side * lat;
           if (r() < 0.7 * density && free(x, z, 1.4) && net.roadClearance(x, z) > 1.5 && !nearJunction(x, z) && !nearShop(x, z, 5) && !inCut(road, s, 4)) {
             const id: AssetId = r() < 0.5 ? 'island_tree_01' : 'island_tree_02';
-            items.push({ id, x, y: road.sw > 0 ? KERB : 0, z, rot: r() * Math.PI * 2, scale: 0.8 + r() * 0.45 });
+            items.push({ id, x, y: Y(x, z), z, rot: r() * Math.PI * 2, scale: 0.8 + r() * 0.45 });
             blockers.push([x, z, 0.6]);
           }
           s += 14 + r() * 14;
@@ -108,8 +145,8 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           const z = p.z - p.dx * side * lat;
           if (free(x, z, 0.8) && !nearShop(x, z, 3)) {
             const k = r();
-            if (k < 0.3 * density) items.push({ id: 'shrub_02', x, y: 0, z, rot: r() * 6.28, scale: 0.55 + r() * 0.6 });
-            else if (k < 0.75 * density) items.push({ id: 'grass_medium_01', x, y: 0, z, rot: r() * 6.28, scale: 0.8 + r() * 0.6 });
+            if (k < 0.3 * density) items.push({ id: 'shrub_02', x, y: Y(x, z), z, rot: r() * 6.28, scale: 0.55 + r() * 0.6 });
+            else if (k < 0.75 * density) items.push({ id: 'grass_medium_01', x, y: Y(x, z), z, rot: r() * 6.28, scale: 0.8 + r() * 0.6 });
           }
           s += 3 + r() * 5;
         }
@@ -121,7 +158,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
         const x = p.x + p.dz * lat;
         const z = p.z - p.dx * lat;
         if (!free(x, z, 0.5) || nearShop(x, z, 2.5)) continue;
-        items.push({ id: 'modular_electricity_poles', x, y: road.sw > 0 ? KERB : 0, z, rot: Math.atan2(p.dx, p.dz), scale: 1 });
+        items.push({ id: 'modular_electricity_poles', x, y: Y(x, z), z, rot: Math.atan2(p.dx, p.dz), scale: 1 });
         blockers.push([x, z, 0.4]);
       }
       if (main) {
@@ -131,7 +168,7 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           const x = p.x + p.dz * lat;
           const z = p.z - p.dx * lat;
           if (!free(x, z, 0.5) || nearShop(x, z, 2.5)) continue;
-          items.push({ id: 'street_lamp_01', x, y: KERB, z, rot: Math.atan2(-p.dz, p.dx), scale: 1 });
+          items.push({ id: 'street_lamp_01', x, y: Y(x, z), z, rot: Math.atan2(-p.dz, p.dx), scale: 1 });
           blockers.push([x, z, 0.3]);
         }
       }
@@ -145,16 +182,16 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
         const along = (i - n / 2) * 0.62;
         const x = f.x - f.nx * 0.9 + f.nz * along;
         const z = f.z - f.nz * 0.9 - f.nx * along;
-        items.push({ id: 'plastic_crate_01', x, y: KERB + (i % 3 === 2 ? 0.32 : 0), z, rot: Math.atan2(f.nx, f.nz) + (r() - 0.5) * 0.2, scale: 1 });
+        items.push({ id: 'plastic_crate_01', x, y: Y(x, z) + (i % 3 === 2 ? 0.32 : 0), z, rot: Math.atan2(f.nx, f.nz) + (r() - 0.5) * 0.2, scale: 1 });
         blockers.push([x, z, 0.4]);
       }
     } else if (r() < 0.35) {
       const x = f.x + f.nz * (f.width / 2 - 0.4);
       const z = f.z - f.nx * (f.width / 2 - 0.4);
-      items.push({ id: 'metal_trash_can', x, y: KERB, z, rot: r() * 6.28, scale: 1 });
+      items.push({ id: 'metal_trash_can', x, y: Y(x, z), z, rot: r() * 6.28, scale: 1 });
       blockers.push([x, z, 0.4]);
     } else if (r() < 0.3) {
-      items.push({ id: 'planter_box_01', x: f.x - f.nx * 0.5, y: KERB, z: f.z - f.nz * 0.5, rot: Math.atan2(f.nx, f.nz), scale: 1 });
+      items.push({ id: 'planter_box_01', x: f.x - f.nx * 0.5, y: Y(f.x - f.nx * 0.5, f.z - f.nz * 0.5), z: f.z - f.nz * 0.5, rot: Math.atan2(f.nx, f.nz), scale: 1 });
     }
   }
   // Open ground: where the map has no building for a good distance (parks, campuses, open plots),
@@ -172,20 +209,48 @@ export function planScatter(net: Network, b: BuildingsResult, solids: SolidGrid,
           if (solids.hit(x, z, 11) !== null || net.roadClearance(x, z) < 4 || nearShop(x, z, 8)) continue;
           const k = r();
           if (k < 0.42 * density) {
-            items.push({ id: r() < 0.5 ? 'island_tree_01' : 'island_tree_02', x, y: 0, z, rot: r() * Math.PI * 2, scale: 0.85 + r() * 0.5 });
+            items.push({ id: r() < 0.5 ? 'island_tree_01' : 'island_tree_02', x, y: Y(x, z), z, rot: r() * Math.PI * 2, scale: 0.85 + r() * 0.5 });
             blockers.push([x, z, 0.6]);
             placed++;
           } else if (k < 0.6 * density) {
-            items.push({ id: 'shrub_02', x, y: 0, z, rot: r() * 6.28, scale: 0.7 + r() * 0.7 });
+            items.push({ id: 'shrub_02', x, y: Y(x, z), z, rot: r() * 6.28, scale: 0.7 + r() * 0.7 });
           } else if (k < 0.85 * density) {
-            items.push({ id: 'grass_medium_01', x, y: 0, z, rot: r() * 6.28, scale: 1 + r() * 0.8 });
+            items.push({ id: 'grass_medium_01', x, y: Y(x, z), z, rot: r() * 6.28, scale: 1 + r() * 0.8 });
           }
         }
       }
     }
   }
 
-  return { items, blockers };
+  // Street vendors: a tea stall or a fruit-and-vegetable cart beside food and market fronts, always on
+  // the plot or verge beyond the sidewalk (never in a lane, on the walking line or inside a building).
+  const vendors: Vendor[] = [];
+  const maxVendors = lite ? 4 : 10;
+  const taken = (x: number, z: number, d: number) => blockers.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < d) || vendors.some((v) => Math.hypot(v.x - x, v.z - z) < 25);
+  for (const f of b.shopFronts) {
+    if (vendors.length >= maxVendors) break;
+    if (f.kind === 0 && r() > 0.25) continue;
+    const mx = f.x - f.nx * 1.6;
+    const mz = f.z - f.nz * 1.6;
+    for (const out of [1.4, 2.2, 3.0]) {
+      const along = (r() - 0.5) * Math.max(0, f.width - 2);
+      const x = mx + f.nx * out - f.nz * along;
+      const z = mz + f.nz * out + f.nx * along;
+      const n = net.nearest(x, z);
+      const road = n.road;
+      if (!road) break;
+      const beyondWalk = n.d - (road.hw + road.sw); // > 0: past the sidewalk's outer edge
+      if (beyondWalk < (road.sw > 0 ? 1.0 : 1.6) || net.roadClearance(x, z) < 1.6) continue;
+      if (solids.hit(x, z, 1.15) !== null || nearJunction(x, z) || taken(x, z, 1.8)) continue;
+      vendors.push({ kind: f.kind === 1 || r() < 0.35 ? 'tea' : 'thela', x, y: Y(x, z), z, rot: Math.atan2(f.nx, f.nz), seed: Math.floor(r() * 1e6) });
+      blockers.push([x, z, 1.0]);
+      break;
+    }
+  }
+
+  // Nothing stands in a carriageway: drop any prop whose base ended up on asphalt.
+  const kept = items.filter((it) => net.roadClearance(it.x, it.z) > 0.05);
+  return { items: kept, blockers, vendors };
 }
 
 /** Real-world sizes the models are scaled to (metres). */
@@ -208,7 +273,12 @@ const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
 const VIEW: Partial<Record<AssetId, number>> = { island_tree_01: 320, island_tree_02: 320, modular_electricity_poles: 240, street_lamp_01: 240, shrub_02: 110, grass_medium_01: 60, plastic_crate_01: 70, metal_trash_can: 80, planter_box_01: 80 };
 const CHUNK = 120;
 
-export interface ScatterLayer { missing: string[]; update: (camera: THREE.Vector3) => void }
+export interface ScatterLayer { missing: string[]; update: (camera: THREE.Vector3, focus?: THREE.Vector3) => void }
+
+/** Tall props the chase camera can end up inside (or behind): hidden while they are in its way. */
+const TALL: Partial<Record<AssetId, number>> = { island_tree_01: 3.2, island_tree_02: 3, street_lamp_01: 0.9, modular_electricity_poles: 0.9 };
+type Tall = { g: THREE.Group; items: Placement[]; r: number; saved: Float32Array[]; hidden: Set<number>; x: number; z: number };
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
  * Load the models in the plan and add them as instanced meshes, one group per 120 m cell, so the
@@ -223,6 +293,9 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
   }
   const missing: string[] = [];
   const chunks: Array<{ g: THREE.Group; x: number; z: number; far: number }> = [];
+  const tall: Tall[] = [];
+  const vendorMesh = buildVendors(plan.vendors, !lite);
+  if (vendorMesh) parent.add(vendorMesh);
   await Promise.all(
     [...byId].map(async ([id, list]) => {
       try {
@@ -244,6 +317,11 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
           const [cx, cz] = k.split(',').map(Number) as [number, number];
           chunks.push({ g, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far: (VIEW[id] ?? 200) * (lite ? 0.7 : 1) });
           parent.add(g);
+          const r = TALL[id];
+          if (r) {
+            const saved = g.children.map((c) => Float32Array.from((c as THREE.InstancedMesh).instanceMatrix.array));
+            tall.push({ g, items, r, saved, hidden: new Set(), x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK });
+          }
         }
       } catch {
         missing.push(id);
@@ -252,8 +330,121 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
   );
   return {
     missing,
-    update: (cam) => {
+    update: (cam, focus) => {
       for (const c of chunks) c.g.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < c.far + CHUNK * 0.71;
+      if (focus) for (const t of tall) hideInTheWay(t, cam, focus);
     },
   };
+}
+
+/**
+ * Street vendors as one merged mesh (vertex colours, one draw call): a tea stall (painted wooden
+ * counter, tin roof on poles, kettle on a stove, a bench) or a fruit-and-vegetable push cart (thela:
+ * wooden bed on four wheels, heaps of produce, a sun umbrella). Origin on the ground, facing +z.
+ */
+function buildVendors(vendors: Vendor[], shadows: boolean): THREE.Mesh | null {
+  if (!vendors.length) return null;
+  const parts: THREE.BufferGeometry[] = [];
+  const m4 = new THREE.Matrix4();
+  const put = (g: THREE.BufferGeometry, col: [number, number, number], local: THREE.Matrix4, world: THREE.Matrix4) => {
+    const geo = g.index ? g.toNonIndexed() : g;
+    if (geo !== g) g.dispose();
+    geo.applyMatrix4(m4.multiplyMatrices(world, local));
+    const n = geo.attributes.position!.count;
+    const c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.set(col, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    geo.deleteAttribute('uv');
+    parts.push(geo);
+  };
+  const T = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1));
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  const cyl = (rt: number, rb: number, h: number, seg = 10) => new THREE.CylinderGeometry(rt, rb, h, seg);
+  const PAINT: Array<[number, number, number]> = [[0.27, 0.5, 0.52], [0.62, 0.3, 0.22], [0.3, 0.42, 0.62], [0.72, 0.58, 0.25]];
+  const PRODUCE: Array<[number, number, number]> = [[0.72, 0.12, 0.08], [0.25, 0.5, 0.15], [0.9, 0.55, 0.1], [0.45, 0.16, 0.32], [0.85, 0.78, 0.2], [0.55, 0.7, 0.25]];
+  for (const v of vendors) {
+    const r = rng(v.seed);
+    const W = new THREE.Matrix4().compose(new THREE.Vector3(v.x, v.y, v.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.rot), new THREE.Vector3(1, 1, 1));
+    const wood: [number, number, number] = [0.45, 0.32, 0.2];
+    const steel: [number, number, number] = [0.6, 0.61, 0.62];
+    const dark: [number, number, number] = [0.12, 0.12, 0.12];
+    if (v.kind === 'tea') {
+      const paint = PAINT[Math.floor(r() * PAINT.length)]!;
+      put(box(1.5, 0.95, 0.75), paint, T(0, 0.475, 0), W); // counter
+      put(box(1.62, 0.04, 0.86), steel, T(0, 0.97, 0), W); // steel top
+      for (const [px, pz] of [[-0.76, -0.38], [0.76, -0.38], [-0.76, 0.38], [0.76, 0.38]] as const) put(box(0.04, 1.22, 0.04), dark, T(px, 1.58, pz), W);
+      const tin: [number, number, number] = r() < 0.5 ? [0.56, 0.47, 0.4] : [0.22, 0.36, 0.6];
+      put(box(1.95, 0.03, 1.25), tin, T(0, 2.2, 0, -0.08, 0, 0), W); // roof sheet, sloping to the front
+      put(box(0.3, 0.14, 0.3), dark, T(-0.35, 1.06, -0.1), W); // stove
+      put(cyl(0.09, 0.12, 0.22), steel, T(-0.35, 1.24, -0.1), W); // kettle
+      put(cyl(0.03, 0.03, 0.08, 6), [0.9, 0.85, 0.75], T(0.2, 1.03, 0.15), W); // glasses
+      put(cyl(0.03, 0.03, 0.08, 6), [0.9, 0.85, 0.75], T(0.3, 1.03, 0.12), W);
+      put(box(0.5, 0.3, 0.3), [0.85, 0.75, 0.3], T(0.45, 1.14, -0.2), W); // biscuit jars
+      // A bench beside the stall.
+      put(box(1.3, 0.06, 0.32), wood, T(1.55, 0.44, 0.15), W);
+      put(box(0.06, 0.42, 0.28), wood, T(1.0, 0.21, 0.15), W);
+      put(box(0.06, 0.42, 0.28), wood, T(2.1, 0.21, 0.15), W);
+    } else {
+      put(box(1.8, 0.08, 0.95), wood, T(0, 0.82, 0), W); // bed
+      put(box(1.8, 0.14, 0.04), wood, T(0, 0.92, 0.46), W); // rims
+      put(box(1.8, 0.14, 0.04), wood, T(0, 0.92, -0.46), W);
+      for (const [px, pz] of [[-0.62, 0.42], [0.62, 0.42], [-0.62, -0.42], [0.62, -0.42]] as const) {
+        put(cyl(0.3, 0.3, 0.05, 14), dark, T(px, 0.3, pz * 1.12, Math.PI / 2, 0, 0), W); // wheel
+        put(cyl(0.05, 0.05, 0.07, 8), steel, T(px, 0.3, pz * 1.12, Math.PI / 2, 0, 0), W); // hub
+        put(box(0.04, 0.52, 0.04), steel, T(px, 0.56, pz), W); // strut
+      }
+      put(box(0.5, 0.04, 0.04), steel, T(-1.15, 0.85, 0.3), W); // handles
+      put(box(0.5, 0.04, 0.04), steel, T(-1.15, 0.85, -0.3), W);
+      for (let k = 0; k < 4; k++) {
+        const col = PRODUCE[Math.floor(r() * PRODUCE.length)]!;
+        // A heap: a low, wide cone.
+        put(cyl(0.05, 0.28, 0.2, 9), col, T(-0.62 + k * 0.42, 0.96, (r() - 0.5) * 0.25), W);
+      }
+      if (r() < 0.7) {
+        put(cyl(0.015, 0.015, 1.4, 6), dark, T(0.75, 1.55, 0), W); // umbrella pole
+        put(cyl(0.0, 1.05, 0.32, 10), r() < 0.5 ? [0.78, 0.2, 0.15] : [0.2, 0.4, 0.75], T(0.75, 2.3, 0), W);
+      }
+    }
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  if (!merged) return null;
+  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.05 }));
+  mesh.name = 'vendors';
+  mesh.castShadow = shadows;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Hide the instances of a tall prop chunk that the camera is inside (canopy or trunk) or that stand on
+ * the line from the subject to the camera; show them again once they are clear. Only chunks near the
+ * camera are touched, and only changed instances are rewritten.
+ */
+function hideInTheWay(t: Tall, cam: THREE.Vector3, focus: THREE.Vector3) {
+  if (Math.abs(t.x - cam.x) > CHUNK && Math.abs(t.z - cam.z) > CHUNK && !t.hidden.size) return;
+  const ex = cam.x - focus.x;
+  const ez = cam.z - focus.z;
+  const len2 = ex * ex + ez * ez || 1;
+  let changed = false;
+  t.items.forEach((it, i) => {
+    const near = Math.hypot(it.x - cam.x, it.z - cam.z) < t.r * it.scale;
+    let block = false;
+    if (!near) {
+      // Trunk or pole between the subject and the camera (not right at the subject, which is never hidden by it).
+      const k = ((it.x - focus.x) * ex + (it.z - focus.z) * ez) / len2;
+      if (k > 0.15 && k < 1) block = Math.hypot(focus.x + ex * k - it.x, focus.z + ez * k - it.z) < 0.9;
+    }
+    const hide = near || block;
+    if (hide === t.hidden.has(i)) return;
+    changed = true;
+    t.g.children.forEach((c, ci) => {
+      const m = c as THREE.InstancedMesh;
+      if (hide) m.setMatrixAt(i, ZERO);
+      else m.instanceMatrix.array.set(t.saved[ci]!.subarray(i * 16, i * 16 + 16), i * 16);
+    });
+    if (hide) t.hidden.add(i);
+    else t.hidden.delete(i);
+  });
+  if (changed) for (const c of t.g.children) (c as THREE.InstancedMesh).instanceMatrix.needsUpdate = true;
 }

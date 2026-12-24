@@ -50,7 +50,7 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 /** Map-first delivery tracking. Every position shown comes from the server's simulation. */
 export function TrackOrderPage() {
   const { id = '' } = useParams();
-  const { order, live, tracking, lastEventAt } = useLiveOrder(id, { tracking: true });
+  const { order, live, tracking, lastEventAt, lastActivityAt } = useLiveOrder(id, { tracking: true });
   const now = useNow(5_000);
 
   if (order.isLoading) return <Spinner label="Loading tracking…" />;
@@ -58,7 +58,8 @@ export function TrackOrderPage() {
   const o = order.data;
   const t = tracking.data;
   const terminal = o.status === 'DELIVERED' || o.status === 'CANCELLED';
-  const stale = !terminal && lastEventAt !== null && now - lastEventAt > STALE_MS;
+  // Keep-alives count: a quiet stream (nothing changed, e.g. while the food is prepared) is still live.
+  const stale = !terminal && (lastActivityAt ?? lastEventAt) !== null && now - (lastActivityAt ?? lastEventAt)! > STALE_MS;
   const stage = t ? (t.state === 'at_door' && t.handover ? { ...STAGE.at_door, label: HANDOVER_LABEL[t.handover.phase] } : STAGE[t.state]) : null;
   const showMap = Boolean(t && (t.route || (t.restaurant && t.destination)));
 
@@ -78,13 +79,15 @@ export function TrackOrderPage() {
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-        <div className="card relative h-[55vh] min-h-[320px] overflow-hidden p-0 lg:h-[70vh]">
+        {/* Short landscape phones: the map takes the whole viewport height once scrolled to. */}
+        <div className="card relative h-[55vh] min-h-[320px] overflow-hidden p-0 lg:h-[70vh] [@media(orientation:landscape)_and_(max-height:520px)]:h-[calc(100svh-16px)] [@media(orientation:landscape)_and_(max-height:520px)]:min-h-0">
           {tracking.isLoading ? (
             <Spinner label="Loading map…" />
           ) : showMap && t ? (
             <>
               <Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense>
-              <div className="pointer-events-none absolute top-3 left-3 max-w-[75%] rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow">
+              {/* Status chip, top left: compact, never over the rider (lower middle) or the camera controls (top right). */}
+              <div className="pointer-events-none absolute top-3 left-3 z-30 max-w-[calc(100%-11rem)] rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow sm:max-w-[min(60%,26rem)]" aria-live="polite">
                 {t.state === 'awaiting_dispatch'
                   ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
                   : t.state === 'at_restaurant'
@@ -96,6 +99,11 @@ export function TrackOrderPage() {
                     : t.state === 'delivered'
                       ? 'Delivered · this is the route your order took (simulated)'
                       : 'Simulated rider · not live GPS'}
+                {(t.state === 'in_transit' || t.state === 'arriving') && (t.eta_minutes != null || t.remaining_distance_km != null) && (
+                  <div className="mt-0.5 font-semibold tabular-nums">
+                    {[t.eta_minutes != null ? `${t.eta_minutes} min` : null, t.remaining_distance_km != null ? `${t.remaining_distance_km.toFixed(1)} km left` : null].filter(Boolean).join(' · ')}
+                  </div>
+                )}
               </div>
             </>
           ) : (

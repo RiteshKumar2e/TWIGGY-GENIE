@@ -67,15 +67,14 @@ describe('SSE tracking stream with a hung database query', () => {
     const reader = res.body!.getReader();
     const dec = new TextDecoder();
     let text = '';
-    const until = Date.now() + 13_000;
-    while (Date.now() < until && (text.match(/RIDER_LOCATION_UPDATED/g)?.length ?? 0) < 2) {
+    const until = Date.now() + 15_000;
+    while (Date.now() < until && (text.match(/RIDER_LOCATION_UPDATED/g)?.length ?? 0) < 4) {
       const chunk = await within(reader.read(), until - Date.now());
       if (!chunk || chunk.value.done) break;
       text += dec.decode(chunk.value.value);
     }
     ctrl.abort();
-    if (process.env.DUMP) (await import('node:fs')).writeFileSync(process.env.DUMP, text.split('\n').filter((l) => l.startsWith('data')).map((l) => l.slice(0, 90)).join('\n'));
     expect(listEventsSince).toHaveBeenCalledTimes(1); // the hung query is not stacked tick after tick
-    expect(text.match(/RIDER_LOCATION_UPDATED/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(text.match(/RIDER_LOCATION_UPDATED/g)?.length ?? 0).toBeGreaterThanOrEqual(4); // the opening burst has 2: later ticks must add more
   }, 20_000);
 });

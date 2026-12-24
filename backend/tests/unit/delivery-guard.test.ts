@@ -7,7 +7,7 @@ const T0 = Date.parse('2026-12-24T10:00:00Z');
 const PICKUP = 30_000;
 const HANDOVER = 36_000;
 const ROUTE_KM = 7;
-const LEG = 840_000; // 7 km at 30 km/h
+const LEG = 840_000; // 7 km at 30 km/h (any physical leg works here)
 const facts = (over: Partial<DeliveryFacts> = {}): DeliveryFacts => ({
   orderId: 'ord_a', status: 'OUT_FOR_DELIVERY', dispatchedAtMs: T0, pickupMs: PICKUP, legMs: LEG, handoverMs: HANDOVER, routeKm: ROUTE_KM, ...over,
 });
@@ -81,7 +81,7 @@ describe('delivery guard: DELIVERED only after arrival and hand-over', () => {
     // Where the old 150 s timing had already delivered, the guard sees the rider mid-route.
     const c = checkDelivery(f, T0 + PICKUP + 150_000 + HANDOVER);
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.remainingM!).toBeGreaterThan(3500); // 3.64 km of 5.5 km still to ride
+    if (!c.ok) expect(c.remainingM!).toBeGreaterThan(3000); // 3.23 km of 5.5 km still to ride (leg ≥ 450 s at 44 km/h)
   });
 
   it('is deterministic and idempotent: the same facts and time give the same answer', () => {

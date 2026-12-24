@@ -35,7 +35,7 @@ export interface LegPolicy {
 }
 
 /** Fastest average a simulated ride may have (bends, pull-away, signals and the final approach included). */
-export const MAX_AVG_RIDE_KMPH = 36;
+export const MAX_AVG_RIDE_KMPH = 44;
 /** Slowest average (short rides the minimum duration would otherwise stretch into a crawl). */
 export const MIN_AVG_RIDE_KMPH = 12;
 

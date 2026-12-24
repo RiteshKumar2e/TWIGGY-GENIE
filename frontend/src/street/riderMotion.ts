@@ -8,13 +8,13 @@
  *
  * Authority: the SERVER's simulated rider (tracking.service computeTracking, ℓ_auth). The backend
  * completes a delivery only when that rider has covered the whole route and handed the order over
- * (backend domain/deliveryGuard.ts), and its ride timing is physically bounded (12–36 km/h average,
+ * (backend domain/deliveryGuard.ts), and its ride timing is physically bounded (12–44 km/h average, 40 by default,
  * rideTiming.ts), so following it never needs an impossible speed. This controller renders it like a
  * real rider (3D scene, overview marker, progress card and ETA all read this one rider):
  *  - it never runs more than AHEAD metres ahead of ℓ_auth (0 before the ride starts: the scooter never
  *    moves while the rider mounts), so it can never be at the door before the server says so;
  *  - it may fall behind (signals, queues, curves) by a lag budget, then catches up within a scooter's
- *    limits: at most V_CATCH (45 km/h), accel ≤ A_MAX, comfortable braking ≤ B_COMF (B_HARD only for an
+ *    limits: at most V_CATCH (55 km/h), accel ≤ A_MAX, comfortable braking ≤ B_COMF (B_HARD only for an
  *    amber commitment or a car braking ahead). The budget shrinks to what can still be recovered before
  *    the server's arrival, so it is caught up when the hand-over starts;
  *  - it NEVER crosses a stop line on red: the stop line is a hard clamp on the scooter's FRONT inside
@@ -80,7 +80,7 @@ const S0 = 2.0; // m standstill gap to the vehicle ahead
 const T_HEAD = 0.9; // s time headway when following
 const STOP_MARGIN = 0.7; // m between the scooter's front and the stop line while waiting
 /** Scooter dynamics (simulation defaults, not legal limits). */
-export const V_CATCH = 12.5; // m/s (45 km/h): the fastest the rider ever goes, only to make up a wait
+export const V_CATCH = 15.3; // m/s (55 km/h): the fastest the rider ever goes, only to make up a wait (rides average 40 km/h)
 export const A_MAX = 2.0; // m/s² comfortable acceleration
 export const B_COMF = 3.0; // m/s² comfortable braking
 export const B_HARD = 6.5; // m/s² hard braking (amber commitment, a car braking ahead)

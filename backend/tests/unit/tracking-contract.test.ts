@@ -43,15 +43,15 @@ describe('ride duration from distance and speed', () => {
     const fixed = policy({ fixedSeconds: 150 });
     // 500 m in 150 s (12 km/h): within the physical band, kept.
     expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 500 }) }, fixed)).toEqual({ ms: 150_000, basis: 'fixed', km: 0.5 });
-    // 5.5 km in 150 s would be 132 km/h: lengthened to MAX_AVG_RIDE_KMPH (36 km/h) = 550 s.
-    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 5500 }) }, fixed).ms).toBe(550_000);
-    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 30_000 }) }, fixed).ms).toBe(3_000_000);
+    // 5.5 km in 150 s would be 132 km/h: lengthened to MAX_AVG_RIDE_KMPH (44 km/h) = 450 s.
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 5500 }) }, fixed).ms).toBe(450_000);
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 30_000 }) }, fixed).ms).toBe(2_455_000); // 30 km at 44 km/h
     expect(minLegMs(fixed)).toBe(150_000);
     expect(minLegMs(policy())).toBe(10_000);
   });
 
-  it('keeps every leg inside a scooter\'s physical band (12–36 km/h average)', () => {
-    expect(physicalLegSeconds(150, 5.5)).toBe(550); // too fast → 36 km/h
+  it('keeps every leg inside a scooter\'s physical band (12–44 km/h average)', () => {
+    expect(physicalLegSeconds(150, 5.5)).toBe(450); // too fast → 44 km/h
     expect(physicalLegSeconds(120, 0.3)).toBe(90); // 9 km/h crawl → 12 km/h
     expect(physicalLegSeconds(750, 5)).toBe(750); // 24 km/h: unchanged
     expect(physicalLegSeconds(120, 0)).toBe(10);

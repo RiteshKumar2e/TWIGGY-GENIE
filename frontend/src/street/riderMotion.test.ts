@@ -149,7 +149,7 @@ describe('RiderMotion', () => {
     for (const p of r.log) expect(p.l + FRONT).toBeLessThanOrEqual(320 + 1e-6);
   });
 
-  it('never exceeds 45 km/h, even if a server timing were impossibly fast (it resyncs instead of racing)', () => {
+  it('never exceeds V_CATCH (55 km/h), even if a server timing were impossibly fast (it resyncs instead of racing)', () => {
     const len = 5500;
     const { m, log } = run({ len, vAuth: 36, seconds: 170 });
     for (const p of log) {

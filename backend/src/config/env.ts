@@ -53,7 +53,7 @@ const EnvSchema = z.object({
   TAX_RATE_BPS: z.coerce.number().int().min(0).max(5000).default(0),
   HIGH_VALUE_THRESHOLD_INR: z.coerce.number().int().positive().default(2000),
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().min(30).default(600),
-  DELIVERY_SPEED_KMPH: z.coerce.number().positive().default(30),
+  DELIVERY_SPEED_KMPH: z.coerce.number().positive().default(40),
   ROAD_DISTANCE_FACTOR: z.coerce.number().min(1).default(1.3),
   MAX_ITEM_QUANTITY: z.coerce.number().int().positive().default(20),
 
@@ -69,7 +69,7 @@ const EnvSchema = z.object({
   // Delivery tracking (simulated rider). The ride's duration comes from the order's road distance and
   // a realistic average urban speed (domain/rideTiming.ts), clamped to [MIN, MAX]. The rider's position
   // is a pure function of time along the road route, so it is the same on every instance.
-  DELIVERY_RIDE_SPEED_KMPH: z.coerce.number().min(5).max(60).default(30),
+  DELIVERY_RIDE_SPEED_KMPH: z.coerce.number().min(5).max(60).default(40),
   DELIVERY_LEG_MIN_SECONDS: z.coerce.number().int().min(10).max(3600).default(120),
   DELIVERY_LEG_MAX_SECONDS: z.coerce.number().int().min(10).max(7200).default(2700),
   // DEMO OVERRIDE: when set, every ride lasts exactly this long regardless of distance (the old

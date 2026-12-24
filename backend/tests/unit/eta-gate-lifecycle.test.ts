@@ -3,6 +3,7 @@ import { estimateEta, haversineKm, isWithinOpenHours, normalizeCity, resolveDeli
 import { decide, isExplicitApproval, type GenieState } from '../../src/agent/confirmGate.js';
 import { placeOrderInput } from '../../src/mcp/tools.js';
 import { canTransition } from '../../src/services/order.service.js';
+import { env } from '../../src/config/env.js';
 
 describe('ETA engine', () => {
   it('haversine matches a known distance (Bengaluru centre → R001 ≈ 8 km)', () => {
@@ -14,7 +15,7 @@ describe('ETA engine', () => {
     const to = resolveDeliveryPoint({ city: 'Bengaluru', deliveryLat: null, deliveryLng: null })!;
     const e = estimateEta({ lat: 13.04221, lng: 77.61355 }, 10, to);
     const km = haversineKm({ lat: 12.9716, lng: 77.5946 }, { lat: 13.04221, lng: 77.61355 });
-    const travel = Math.ceil(((km * 1.3) / 30) * 60); // default ROAD_DISTANCE_FACTOR=1.3, DELIVERY_SPEED_KMPH=30
+    const travel = Math.ceil(((km * env.ROAD_DISTANCE_FACTOR) / env.DELIVERY_SPEED_KMPH) * 60); // defaults 1.3 and 40 km/h
     expect(e.travelMinutes).toBe(travel);
     expect(e.etaMinutes).toBe(10 + travel);
     expect(e.distanceKm).toBeCloseTo(km, 1);

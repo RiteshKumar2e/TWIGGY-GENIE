@@ -5,8 +5,8 @@
  * only the "server" is simulated here, on a virtual clock with pause / resume / speed / seek.
  *
  * Only reachable when built for development (vite dev) or with VITE_STREET_LAB=1 — see main.tsx.
- *   /?streetlab                          pickup first (30 s), then a distance-based ride (25 km/h)
- *   &leg=150                             old fast demo timing (leg seconds; default: distance at 25 km/h)
+ *   /?streetlab                          pickup first (30 s), then a distance-based ride (40 km/h, the app's default)
+ *   &leg=150                             old fast demo timing (leg seconds; default: distance at 40 km/h)
  *   &start=pickup|ride|mid|arrive|door   where on the timeline to open (mid = opening mid-delivery)
  *   &speed=4                             initial simulation speed
  *   &real=1                              payload says simulated:false (real GPS behaviour)
@@ -28,7 +28,7 @@ const ROUTE = fixture.route.coordinates as LngLat[];
 const CUM = cumulativeKm(ROUTE);
 const PROFILE = timeProfile(ROUTE, CUM);
 const TOTAL_KM = CUM.at(-1) ?? 0;
-const LEG = Number(q.get('leg')) || Math.round((TOTAL_KM / 25) * 3600); // 25 km/h unless told
+const LEG = Number(q.get('leg')) || Math.round((TOTAL_KM / 40) * 3600); // 40 km/h unless told
 const PRE = 4; // s awaiting dispatch before the pickup starts
 
 /** Virtual server clock: real time × speed, pausable and seekable. */

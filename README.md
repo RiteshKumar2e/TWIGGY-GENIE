@@ -519,11 +519,11 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 | `DELIVERY_FEE_INR` / `PLATFORM_FEE_INR` | Flat fees in ₹ (defaults `25` / `5`). | No |
 | `HIGH_VALUE_THRESHOLD_INR` | Extra confirmation threshold in ₹ (default `2000`). | No |
 | `CONFIRMATION_TTL_SECONDS` | `confirmation_id` expiry in seconds (default `600`). | No |
-| `DELIVERY_SPEED_KMPH` / `ROAD_DISTANCE_FACTOR` | Pre-order ETA estimation tuning (defaults `30` / `1.3`). The simulated ride itself uses `DELIVERY_RIDE_SPEED_KMPH`. | No |
+| `DELIVERY_SPEED_KMPH` / `ROAD_DISTANCE_FACTOR` | Pre-order ETA estimation tuning (defaults `40` / `1.3`). The simulated ride itself uses `DELIVERY_RIDE_SPEED_KMPH`. | No |
 | `MAX_ITEM_QUANTITY` | Per-item cart quantity cap (default `20`). | No |
 | `SIMULATOR_ENABLED` | Enable background order lifecycle progression (default `true`). | No |
 | `SIMULATOR_STEP_SECONDS` / `SIMULATOR_TICK_SECONDS` | Simulator cadence (defaults `45` / `5`). | No |
-| `DELIVERY_RIDE_SPEED_KMPH` | Average speed of the simulated rider over the whole ride, bends and stops included (default `30`; on screen the rider then cruises at about 30–40 km/h). The ride lasts the order's OSRM road distance ÷ this speed. | No |
+| `DELIVERY_RIDE_SPEED_KMPH` | Average speed of the simulated rider over the whole ride, bends and stops included (default `40`; on screen the rider then cruises at about 40–50 km/h, briefly up to 55 km/h to make up a red-light wait). The ride lasts the order's OSRM road distance ÷ this speed. | No |
 | `DELIVERY_LEG_MIN_SECONDS` / `DELIVERY_LEG_MAX_SECONDS` | Bounds for the distance-based ride duration (defaults `120` / `2700`). | No |
 | `DELIVERY_LEG_SECONDS` | **Demo override.** When set, every ride lasts exactly this many seconds whatever the distance (the old fixed timing; e.g. `150` for a quick demo, which means ~120 km/h on a 5 km route). Unset (default) = realistic, distance-based rides. Tracking reports which one applied in `leg_basis` (`fixed` / `distance` / `estimate`). | No |
 | `PICKUP_SECONDS` | Length of the restaurant pickup after dispatch, before the ride starts (default `30`, `0` skips it). Tracking reports `state: "at_restaurant"` with a `pickup` phase meanwhile. | No |

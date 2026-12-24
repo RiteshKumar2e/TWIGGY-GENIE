@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { instanced, prepare, type AssetId } from './assets';
+import { instanced, prepare, prepareLevel, type AssetId, type Prepared } from './assets';
 import { rng } from './builder';
 import { at, inCut, type Network, type Road } from './network';
 import { openSpans, KERB } from './roads';
@@ -275,13 +275,14 @@ const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
 const VIEW: Partial<Record<AssetId, number>> = { island_tree_01: 320, island_tree_02: 320, modular_electricity_poles: 240, street_lamp_01: 240, shrub_02: 110, grass_medium_01: 60, plastic_crate_01: 40, metal_trash_can: 80, planter_box_01: 80 };
 const CHUNK = 120;
 /**
- * Level of detail, per instance: kinds with a simplified `<id>_lod1.glb` draw the full model only
- * within LOD_FULL metres of the camera and the simplified one beyond. Measured in the street lab
- * (2026-12-24, Radeon Vega 3): trees alone were 56% of the drawn triangles (31.7k / 25.8k each); the
- * LOD1 trees are 6.0k / 5.0k, the lamp 2.1k (from 10.7k), the shrub 1.3k (from 4.6k). LOD_HYST keeps
- * an instance near the boundary from flickering between levels.
+ * Levels of detail, per instance: `[a, b]` draws the full model within a metres of the camera,
+ * `<id>_lod1.glb` up to b and `<id>_lod2.glb` beyond (to the kind's view distance). Measured in the
+ * street lab (2026-12-24, Radeon Vega 3): trees were over half the drawn triangles. Per tree: full
+ * 31.7k / 25.8k, LOD1 14.5k / 11.7k, LOD2 2.0k / 1.7k (5% of the leaf cards, limbs simplified;
+ * lodgen.mjs). The lamp LOD1 is 2.1k (from 10.7k), the shrub 1.3k (from 4.6k). LOD_HYST keeps an
+ * instance near a boundary from flickering between levels.
  */
-const LOD_FULL: Partial<Record<AssetId, number>> = { island_tree_01: 45, island_tree_02: 45, street_lamp_01: 35, modular_electricity_poles: 35, shrub_02: 25 };
+const LOD: Partial<Record<AssetId, number[]>> = { island_tree_01: [45, 110], island_tree_02: [45, 110], street_lamp_01: [35], modular_electricity_poles: [35], shrub_02: [25] };
 const LOD_HYST = 4;
 /** Re-sort instances between levels only after the camera has moved this far (metres). */
 const LOD_STEP = 2;
@@ -299,12 +300,13 @@ interface Chunk {
   x: number;
   z: number;
   far: number;
-  full: { g: THREE.Group; saved: Float32Array[] };
-  low: { g: THREE.Group; saved: Float32Array[] } | null;
-  lodFull: number;
+  /** Full detail first, then each simplified level. */
+  levels: Array<{ g: THREE.Group; saved: Float32Array[] }>;
+  /** Outer distance of each level (metres); the last is the view distance. */
+  bounds: number[];
   tallR: number;
-  /** Per instance: drawn at full detail (only meaningful with a low level). */
-  isFull: Uint8Array;
+  /** Per instance: the level it is drawn at, or -1 when it is beyond the view distance. */
+  level: Int8Array;
   hidden: Set<number>;
   shown: boolean;
 }
@@ -329,10 +331,18 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
       try {
         const opts = { ...SIZE[id], shadows: !lite || id.includes('tree') };
         const p = await prepare(id, opts);
-        // The far level is optional: if it fails to load, the full model is drawn everywhere.
-        const pLow = LOD_FULL[id] ? await prepare(`${id}_lod1`, opts).catch(() => null) : null;
+        // The far levels are optional: if one fails to load, the nearer one is drawn in its place.
+        const lod = LOD[id] ?? [];
+        const lower: Prepared[] = [];
+        for (let li = 1; li <= lod.length; li++) {
+          const pl = await prepareLevel(`${id}_lod${li as 1 | 2}`, p, opts.shadows).catch(() => null);
+          if (!pl) break;
+          shareMaterials(p.object, pl.object);
+          lower.push(pl);
+        }
         if (!isAlive()) return;
-        if (pLow) shareMaterials(p.object, pLow.object);
+        const far = (VIEW[id] ?? 200) * (lite ? 0.7 : 1);
+        const bounds = [...lod.slice(0, lower.length), far];
         const cells = new Map<string, Placement[]>();
         for (const it of list) {
           const k = `${Math.floor(it.x / CHUNK)},${Math.floor(it.z / CHUNK)}`;
@@ -345,25 +355,22 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
         for (const [k, items] of cells) {
           const mats = items.map((it) => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot).clone(), new THREE.Vector3(it.scale, it.scale, it.scale)));
           const castShadow = !lite ? id !== 'grass_medium_01' && id !== 'plastic_crate_01' : id.includes('tree');
-          const g = instanced(p, mats, { castShadow });
-          g.name = `${id}@${k}`;
-          const low = pLow ? instanced(pLow, mats, { castShadow }) : null;
+          // The farthest tree level starts beyond the shadow camera's reach: it casts nothing.
+          const groups = [p, ...lower].map((pl, li) => instanced(pl, mats, { castShadow: castShadow && li < 2 }));
+          groups.forEach((g, li) => {
+            g.name = li ? `${id}:lod${li}@${k}` : `${id}@${k}`;
+            parent.add(g);
+          });
           const save = (grp: THREE.Group) => ({ g: grp, saved: grp.children.map((c) => Float32Array.from((c as THREE.InstancedMesh).instanceMatrix.array)) });
-          if (low) {
-            low.name = `${id}:lod1@${k}`;
-            low.visible = false;
-            parent.add(low);
-          }
           const [cx, cz] = k.split(',').map(Number) as [number, number];
           const chunk: Chunk = {
-            items, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far: (VIEW[id] ?? 200) * (lite ? 0.7 : 1),
-            full: save(g), low: low ? save(low) : null, lodFull: LOD_FULL[id] ?? 0, tallR: TALL[id] ?? 0,
-            isFull: new Uint8Array(items.length).fill(1), hidden: new Set(), shown: true,
+            items, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far,
+            levels: groups.map(save), bounds, tallR: TALL[id] ?? 0,
+            level: new Int8Array(items.length), hidden: new Set(), shown: true,
           };
+          // Until the first update places the camera: everything at full detail.
+          pack(chunk);
           chunks.push(chunk);
-          parent.add(g);
-          // Until the first update places the camera: everything at full detail, nothing simplified.
-          if (low) pack(chunk);
         }
       } catch {
         missing.push(id);
@@ -386,20 +393,15 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
         const wasShown = c.shown;
         c.shown = shown;
         if (!shown) {
-          c.full.g.visible = false;
-          if (c.low) c.low.g.visible = false;
+          for (const lv of c.levels) lv.g.visible = false;
           continue;
         }
-        // Only cells within reach of the camera can hold an instance that changes level or is in its way.
-        const close = d < CHUNK * 0.71 + Math.max(c.lodFull + LOD_HYST, c.tallR ? CHUNK : 0);
+        // Only cells within reach of the camera can hold a tall prop that is in its way.
+        const close = d < CHUNK * 0.71 + (c.tallR ? CHUNK : 0);
         let changed = !wasShown;
-        if (c.low && (relod || !wasShown)) changed = relevel(c, cam) || changed;
+        if (relod || !wasShown) changed = relevel(c, cam) || changed;
         if (c.tallR && focus && (close || c.hidden.size)) changed = rehide(c, cam, focus) || changed;
         if (changed) pack(c);
-        else if (!wasShown) {
-          c.full.g.visible = true;
-          if (c.low) c.low.g.visible = true;
-        }
       }
     },
   };
@@ -409,14 +411,27 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
 function relevel(c: Chunk, cam: THREE.Vector3): boolean {
   let changed = false;
   c.items.forEach((it, i) => {
-    const d = Math.hypot(it.x - cam.x, it.z - cam.z);
-    const full = c.isFull[i] ? d < c.lodFull + LOD_HYST : d < c.lodFull - LOD_HYST;
-    if (full !== !!c.isFull[i]) {
-      c.isFull[i] = full ? 1 : 0;
+    const lv = levelAt(Math.hypot(it.x - cam.x, it.z - cam.z), c.level[i]!, c.bounds);
+    if (lv !== c.level[i]) {
+      c.level[i] = lv;
       changed = true;
     }
   });
   return changed;
+}
+
+/**
+ * The level for distance `d` given the current one: the first whose outer bound is beyond d, or -1
+ * past the last (not drawn). The current level is kept within LOD_HYST metres of its bounds.
+ */
+export function levelAt(d: number, cur: number, bounds: number[]): number {
+  const last = bounds.length - 1;
+  if (cur >= 0 && cur <= last) {
+    const lo = cur > 0 ? bounds[cur - 1]! - LOD_HYST : -Infinity;
+    if (d >= lo && d < bounds[cur]! + LOD_HYST) return cur;
+  } else if (cur < 0 && d >= bounds[last]! - LOD_HYST) return -1;
+  for (let i = 0; i <= last; i++) if (d < bounds[i]!) return i;
+  return -1;
 }
 
 /**
@@ -447,8 +462,7 @@ function rehide(c: Chunk, cam: THREE.Vector3, focus: THREE.Vector3): boolean {
 
 /** Write each level's drawn instances (not hidden, at that level) to the front of its meshes. */
 function pack(c: Chunk) {
-  const levels = c.low ? [c.full, c.low] : [c.full];
-  levels.forEach((lv, li) => {
+  c.levels.forEach((lv, li) => {
     let n = 0;
     lv.g.children.forEach((child, ci) => {
       const m = child as THREE.InstancedMesh;
@@ -456,8 +470,7 @@ function pack(c: Chunk) {
       const dst = m.instanceMatrix.array as Float32Array;
       n = 0;
       for (let i = 0; i < c.items.length; i++) {
-        if (c.hidden.has(i)) continue;
-        if (c.low && (li === 0) !== !!c.isFull[i]) continue;
+        if (c.level[i] !== li || c.hidden.has(i)) continue;
         dst.set(src.subarray(i * 16, i * 16 + 16), n * 16);
         n++;
       }

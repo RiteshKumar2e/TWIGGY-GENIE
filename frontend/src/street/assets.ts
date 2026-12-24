@@ -13,9 +13,9 @@ export type AssetId =
   | 'car-sedan' | 'car-hatchback-sports' | 'car-suv' | 'car-taxi' | 'car-van' | 'car-truck' | 'car-delivery' | 'car-garbage-truck'
   | 'bus' | 'traffic-light' | 'streetlight';
 
-/** A model file: the asset itself, or its simplified far-distance level of detail (`<id>_lod1.glb`,
- * made with gltf-transform simplify from the same CC0 source; see CREDITS.md). */
-export type AssetFile = AssetId | `${AssetId}_lod1`;
+/** A model file: the asset itself, or one of its simplified far-distance levels of detail
+ * (`<id>_lod1.glb`, `<id>_lod2.glb`, made from the same CC0 source; see CREDITS.md). */
+export type AssetFile = AssetId | `${AssetId}_lod1` | `${AssetId}_lod2`;
 
 const BASE = `${import.meta.env.BASE_URL}models/city/`;
 let loader: GLTFLoader | null = null;
@@ -72,6 +72,32 @@ export async function prepare(id: AssetFile, opts: { height?: number; length?: n
     }
   });
   return { object: holder, size: new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3()) };
+}
+
+/**
+ * A level of detail placed exactly like its full model: the same scale and offset, not fitted to
+ * its own bounds (a thinned canopy is smaller, so fitting it would grow and shift the tree).
+ */
+export async function prepareLevel(id: AssetFile, full: Prepared, shadows: boolean): Promise<Prepared> {
+  const gltf = await loadAsset(id);
+  const src = gltf.scene.clone(true);
+  const fullInner = full.object.children[0]!;
+  const holder = new THREE.Group();
+  const inner = new THREE.Group();
+  inner.add(src);
+  inner.position.copy(fullInner.position);
+  inner.rotation.copy(fullInner.rotation);
+  inner.scale.copy(fullInner.scale);
+  holder.add(inner);
+  holder.updateMatrixWorld(true);
+  holder.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.castShadow = shadows;
+      m.receiveShadow = true;
+    }
+  });
+  return { object: holder, size: full.size.clone() };
 }
 
 /**

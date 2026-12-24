@@ -29,7 +29,7 @@ function Tween({ value, format }: { value: number; format: (n: number) => string
   return <span ref={ref}>{format(shown.current)}</span>;
 }
 
-const km = (n: number) => fmtRemaining(n * 1000);
+const km = (n: number) => (n * 1000 < 0.5 ? 'Arrived' : fmtRemaining(n * 1000));
 const mins = (n: number) => `${Math.max(0, Math.round(n))} min`;
 
 /**

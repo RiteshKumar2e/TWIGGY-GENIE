@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import type { BuildingFoot } from './data.worker';
 import { GeoBuilder, rng } from './builder';
 import { pbr } from './materials';
-import type { Network, V2 } from './network';
+import { footprintReachesLine, type Network, type V2 } from './network';
 import { SolidGrid } from './scatter';
 
 const BAY = 3; // metres per window bay
@@ -498,10 +498,18 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
   const roomOut = (x: number, z: number, nx: number, nz: number, depth: number, grid: SolidGrid | null) =>
     net.roadClearance(x + nx * depth, z + nz * depth) > 0.6 && (!grid || grid.hit(x + nx * (depth + 0.15), z + nz * (depth + 0.15), 0) === null);
 
+  // The rider's road: no footprint may touch its carriageway (+ 0.6 m for the scooter at the kerb),
+  // whichever road happens to be nearest, and none may contain it (a route that starts inside a
+  // footprint, e.g. a campus or a mall forecourt, would have the rider ride out of a building).
+  const onRiderRoad = footprintReachesLine(net.route.pts, net.route.hw + 0.6);
   foots.forEach((b, bi) => {
     let ring: V2[] = [];
     for (let k = 0; k + 1 < b.ring.length; k += 2) ring.push([b.ring[k]!, b.ring[k + 1]!]);
     if (area(ring) < 0) ring = ring.reverse(); // positive area: the left-hand normal of each edge points out
+    if (ring.length >= 3 && onRiderRoad(ring)) {
+      stats.droppedInRoad++;
+      return;
+    }
     // Never in a vehicle's way: drop a footprint that reaches a traffic lane (lane centre + a car's
     // half width) of any road, or the route's carriageway. The two data sets disagree by a few metres
     // here and there; where they do, the mapped road wins and the overview still shows the building.

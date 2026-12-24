@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approachPhaseA, buildNetwork, signalState, type V2 } from './network';
+import { approachPhaseA, buildNetwork, signalState, type V2, footprintReachesLine } from './network';
 import type { RoadLine } from './data.worker';
 
 const line = (cls: RoadLine['cls'], pts: V2[], oneway = false): RoadLine => ({ cls, oneway, bridge: false, pts: pts.flat() });
@@ -63,5 +63,28 @@ describe('signal phases by approach direction', () => {
     const arm = j!.arms.find((a) => a.road === net.route)!;
     // signals.ts builds the head for this approach with side −1 (from the route's lower-s side).
     expect(approachPhaseA(j!, net.route, arm.s, arm.r, -1)).toBe(stop.phaseA);
+  });
+});
+
+describe('footprintReachesLine (no building on the rider road)', () => {
+  // A straight route along z = 0 from x = 0 to x = 200, carriageway half width 3.5 (+0.6 kerb room).
+  const reaches = footprintReachesLine([[0, 0], [200, 0]], 4.1);
+  const box = (x0: number, z0: number, x1: number, z1: number): Array<[number, number]> => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+  it('catches a route that STARTS inside a building (no edge near the centreline)', () => {
+    expect(reaches(box(-30, -30, 30, 30))).toBe(true);
+  });
+  it('catches a route running through a building', () => {
+    expect(reaches(box(50, -10, 70, 10))).toBe(true);
+  });
+  it('catches a building whose wall stands on the carriageway', () => {
+    expect(reaches(box(50, 3, 70, 20))).toBe(true);
+  });
+  it('keeps a building beside the road, beyond the carriageway and the kerb room', () => {
+    expect(reaches(box(50, 4.5, 70, 20))).toBe(false);
+    expect(reaches(box(50, -20, 70, -4.5))).toBe(false);
+  });
+  it('keeps a building far away and past the route end', () => {
+    expect(reaches(box(220, -5, 240, 5))).toBe(false);
   });
 });

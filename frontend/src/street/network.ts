@@ -137,6 +137,61 @@ export function slice(pts: V2[], cum: number[], s0: number, s1: number): V2[] {
 }
 
 /** Nearest point of a polyline to (x, z): its arc length and distance. */
+/**
+ * A checker for "does this building footprint reach the rider's road?": true when the polygon contains
+ * a point of the polyline, or comes within `reach` metres of it (carriageway half width + margin).
+ * Unlike a nearest-road test it does not care which road is nearest, and it catches a route that
+ * starts or runs INSIDE a footprint (no edge near the centreline). Pure; segments are bbox-filtered.
+ */
+export function footprintReachesLine(pts: V2[], reach: number): (ring: V2[]) => boolean {
+  const segs: Array<[number, number, number, number, number, number, number, number]> = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, az] = pts[i]!;
+    const [bx, bz] = pts[i + 1]!;
+    segs.push([ax, az, bx, bz, Math.min(ax, bx) - reach, Math.max(ax, bx) + reach, Math.min(az, bz) - reach, Math.max(az, bz) + reach]);
+  }
+  const ptSeg = (x: number, z: number, ax: number, az: number, bx: number, bz: number) => {
+    const vx = bx - ax;
+    const vz = bz - az;
+    const L = vx * vx + vz * vz;
+    const t = L > 0 ? Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)) : 0;
+    return Math.hypot(ax + vx * t - x, az + vz * t - z);
+  };
+  const cross = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) => {
+    const o = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) => Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+    return o(ax, az, bx, bz, cx, cz) * o(ax, az, bx, bz, dx, dz) < 0 && o(cx, cz, dx, dz, ax, az) * o(cx, cz, dx, dz, bx, bz) < 0;
+  };
+  const inside = (x: number, z: number, ring: V2[]) => {
+    let c = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, zi] = ring[i]!;
+      const [xj, zj] = ring[j]!;
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+    }
+    return c;
+  };
+  return (ring) => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of ring) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    for (const [ax, az, bx, bz, sx0, sx1, sz0, sz1] of segs) {
+      if (sx1 < minX || sx0 > maxX || sz1 < minZ || sz0 > maxZ) continue;
+      if (inside(ax, az, ring) || inside(bx, bz, ring)) return true;
+      for (let k = 0; k < ring.length; k++) {
+        const [px, pz] = ring[k]!;
+        const [qx, qz] = ring[(k + 1) % ring.length]!;
+        if (cross(ax, az, bx, bz, px, pz, qx, qz)) return true;
+        if (ptSeg(px, pz, ax, az, bx, bz) < reach || ptSeg(ax, az, px, pz, qx, qz) < reach || ptSeg(bx, bz, px, pz, qx, qz) < reach) return true;
+      }
+    }
+    return false;
+  };
+}
+
 export function project(pts: V2[], cum: number[], x: number, z: number): { s: number; d: number } {
   let best = Infinity;
   let bs = 0;

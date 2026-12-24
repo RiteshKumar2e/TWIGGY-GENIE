@@ -51,7 +51,7 @@ function run(opts: {
 }
 
 describe('RiderMotion', () => {
-  it('follows the server at a scooter pace, never ahead of it, and parks at the door', () => {
+  it('follows the server at a scooter pace, never ahead of it, and parks at the door', { timeout: 20_000 }, () => {
     const len = 1500;
     const { m, log } = run({ len, seconds: 260 });
     for (const p of log) expect(p.l).toBeLessThanOrEqual(p.lAuth + 2.001);

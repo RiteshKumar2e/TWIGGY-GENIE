@@ -77,12 +77,12 @@ const RIDE_LEAN = 0.2;
 const TORSO_YAW = 0.55;
 const NECK_UNYAW = 0.5;
 /** Largest forward roll of a shoulder (clavicle) to reach a grip still beyond the arm (rad). */
-const CLAVICLE_REACH = 0.35;
+const CLAVICLE_REACH = 0.45;
 /** Arms reach at most this fraction of their full length (a locked-straight elbow looks wrong). */
 const ARM_REACH = 0.97;
 /** Extra forward lean / shoulder yaw the rider may add to reach the grips (rad); see reachBody. */
 const REACH_LEAN_MAX = 0.3;
-const REACH_YAW_MAX = 0.4;
+const REACH_YAW_MAX = 0.55;
 
 type Side = 'L' | 'R';
 interface Limb {

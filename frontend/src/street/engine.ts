@@ -291,7 +291,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   const scene = new THREE.Scene();
-  if (new URLSearchParams(location.search).has('streetdebug')) (window as unknown as { __streetScene?: THREE.Scene }).__streetScene = scene;
+  if (new URLSearchParams(location.search).has('streetdebug')) Object.assign(window, { __streetScene: scene, __streetRenderer: renderer });
   const sky = skyTexture();
   scene.background = sky;
   scene.fog = new THREE.Fog('#d3dde5', 140, lite ? 380 : 560);

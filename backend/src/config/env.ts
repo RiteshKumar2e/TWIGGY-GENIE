@@ -94,6 +94,9 @@ const EnvSchema = z.object({
   RATE_LIMIT_MCP_PER_MIN: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_GENIE_PER_MIN: z.coerce.number().int().positive().default(30),
 
+  /** Deadline for each request to Turso (ms); 0 = none. A hung request fails instead of blocking for minutes. */
+  DB_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(0).max(600_000).default(15_000),
+
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 }).refine((e) => e.DELIVERY_LEG_MIN_SECONDS <= e.DELIVERY_LEG_MAX_SECONDS, {
   message: 'DELIVERY_LEG_MIN_SECONDS must not exceed DELIVERY_LEG_MAX_SECONDS',

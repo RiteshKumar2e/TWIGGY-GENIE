@@ -499,6 +499,7 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 |---|---|---|
 | `DATABASE_URL` | Hosted Turso database URL (`libsql://`, `https://`, or `wss://`). Local SQLite is rejected. | **Yes** |
 | `DATABASE_AUTH_TOKEN` | Turso authentication token. | **Yes** |
+| `DB_REQUEST_TIMEOUT_MS` | Deadline for each request to Turso in ms (default `15000`, `0` = none). A dropped or very slow network fails the query instead of holding the request for minutes. | No |
 | `JWT_SECRET` | Signing secret for JWT tokens (minimum 32 characters). | **Yes** |
 | `PORT` | HTTP server port (defaults to `8080` in code, `8787` in `.env.example`). | No |
 | `NODE_ENV` | `development` \| `test` \| `production`. | No |

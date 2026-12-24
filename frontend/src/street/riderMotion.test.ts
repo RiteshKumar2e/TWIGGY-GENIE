@@ -124,11 +124,28 @@ describe('RiderMotion', () => {
     expect(f.log.at(-1)!.l).toBeGreaterThan(carRear + 50);
   });
 
-  it('waits behind a bus instead of filtering through it', () => {
-    const lead = (_t: number, lFront: number): LeadInfo | null => (lFront < 300 ? { gap: 300 - lFront, speed: 0, kind: 'bus' } : null);
+  it('waits behind a slow bus instead of filtering through it', () => {
+    // The bus creeps along at 1 m/s: the rider follows it, never squeezes past.
+    const lead = (t: number, lFront: number): LeadInfo | null => {
+      const rear = 300 + t;
+      return lFront < rear ? { gap: rear - lFront, speed: 1, kind: 'bus' } : null;
+    };
     const { log, m } = run({ seconds: 80, lead, canFilter: true, busy: () => true });
-    for (const p of log) expect(p.l + FRONT).toBeLessThanOrEqual(300 - 0.8 + 1e-6);
-    expect(m.filtering === false || log.every((p) => p.l + FRONT <= 299.2)).toBe(true);
+    for (const p of log) expect(p.l + FRONT).toBeLessThanOrEqual(300 + p.t - 0.8 + 1e-6);
+    expect(m.filtering).toBe(false);
+  });
+
+  it('passes a bus that has stood still too long (no deadlock), but never through a red light', () => {
+    const lead = (_t: number, lFront: number): LeadInfo | null => (lFront < 300 ? { gap: 300 - lFront, speed: 0, kind: 'bus' } : null);
+    const { log } = run({ seconds: 120, lead, canFilter: true, busy: (_t, l) => l > 285 && l < 305 });
+    const stopped = log.filter((p) => p.v < 0.05 && p.l > 250 && p.l < 300);
+    expect(stopped.length).toBeGreaterThan(60 * 5); // it waited first
+    expect(log.at(-1)!.l).toBeGreaterThan(400); // then passed
+    for (const p of log) expect(p.v).toBeLessThanOrEqual(V_MAX + 1e-6);
+    // A bus queued at a red light is waited out with it, however long.
+    const red = { l: 320, state: 'red' as const, redLeft: 200, id: 9 };
+    const r = run({ seconds: 120, lead, canFilter: true, busy: () => false, stop: () => red });
+    for (const p of r.log) expect(p.l + FRONT).toBeLessThanOrEqual(320 + 1e-6);
   });
 
   it('never exceeds 40 km/h even when the server times the ride at 130 km/h', () => {

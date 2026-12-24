@@ -84,6 +84,10 @@ const PACE_MARGIN = 1.12; // plan slightly faster than the bare average, for the
 const ARRIVE_ZONE = 30; // m before the door: slow to a walking-pace park
 const FILTER_WAIT = 2.5; // s stopped behind a vehicle before filtering past it
 const UNFILTERABLE = /bus|truck|garbage/i;
+/** s a vehicle ahead may stand still (not at a red light) before the rider pulls out and passes it,
+ * even a bus or a truck: a stopped vehicle never holds the rider for ever (no deadlock with traffic
+ * that is itself waiting for the rider's corridor). */
+const STUCK_PASS = 6;
 
 export class RiderMotion {
   l = 0;
@@ -111,6 +115,9 @@ export class RiderMotion {
   private clearFor = 0;
   private latch = new Map<number, 'stop' | 'go'>();
   private stoppedAtRed = false;
+  private stuckFor = 0;
+  /** Passing a vehicle that has stood still too long (any kind). */
+  private passing = false;
 
   /** Jump to the authority (first frame, long gap, server jump). Never replays anything. */
   resync(lAuth: number, vAuth: number, len: number) {
@@ -219,9 +226,22 @@ export class RiderMotion {
         this.waitBehind = 0;
       }
     }
+    // A vehicle standing still ahead (not a red light: that is waited out) for STUCK_PASS seconds is passed.
+    // Never on a narrow road, and never a vehicle standing in (or past) the junction ahead: a blocked
+    // junction is waited for, whatever the light says.
+    const inJunction = stop !== null && leadRear >= stop.l - 1;
+    if (lead && lead.speed < 0.3 && this.v < 0.5 && env.moving && env.canFilter && !inJunction && lead.gap < 12) this.stuckFor += dt;
+    else if (!lead || lead.speed > 1) this.stuckFor = 0;
+    if (this.stuckFor > STUCK_PASS && !this.passing) {
+      this.passing = true;
+      if (!this.filtering) this.stats.filters++;
+      this.filtering = true;
+      this.clearFor = 0;
+    }
+    if (!this.filtering) this.passing = false;
     this.splitTarget = this.filtering ? 1 : 0;
     // While filtering, two-wheelers and cars are passed; a bus or truck still has to be waited for.
-    if (this.filtering && lead && !UNFILTERABLE.test(lead.kind)) {
+    if (this.filtering && lead && (this.passing || !UNFILTERABLE.test(lead.kind))) {
       lead = null;
       leadRear = Infinity;
     }

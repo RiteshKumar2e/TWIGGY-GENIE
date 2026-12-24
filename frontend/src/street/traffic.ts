@@ -317,6 +317,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
     return c;
   }
   interface Ask { v: Vehicle; move: Move; prio: number }
+  let riderNow: RiderObstacle | null = null;
   interface JState { holders: Set<Vehicle>; rider: Move | null; asks: Ask[]; prevAsks: Ask[] }
   const jstate = new Map<Junction, JState>();
   const js = (j: Junction) => {
@@ -476,7 +477,11 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       const sig = signalState(lj.junction, lj.stop.phaseA, t);
       if (sig === 'red' || (sig === 'amber' && distToBox > (v.v * v.v) / (2 * B) + 1)) return 'signal';
     }
-    if (st.rider && conflicts(move, st.rider)) return 'rider';
+    // The rider's corridor holds back crossing traffic, but never a vehicle AHEAD of the rider in the
+    // rider's own lane: the rider queues behind that one, so holding it would deadlock both (seen live:
+    // a bus turning off the rider's lane waited for the rider, the rider waited for the bus, for ever).
+    const aheadOfRider = riderNow !== null && riderNow.lane === lane && v.s > riderNow.s;
+    if (st.rider && !aheadOfRider && conflicts(move, st.rider)) return 'rider';
     for (const h of st.holders) if (h !== v && h.hold && conflicts(move, h.hold.move)) return 'conflict';
     // Only enter when the far side has room (no blocking the box).
     const ex = exitOf(v);
@@ -734,6 +739,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
   let pedLookup = 0;
 
   const update: Traffic['update'] = (dt, t, focus, rider) => {
+    riderNow = rider;
     if (dt <= 0 || !vehicles.length) return;
     const t0 = performance.now();
     let tq = 0;

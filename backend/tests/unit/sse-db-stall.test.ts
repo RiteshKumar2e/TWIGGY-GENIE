@@ -74,6 +74,7 @@ describe('SSE tracking stream with a hung database query', () => {
       text += dec.decode(chunk.value.value);
     }
     ctrl.abort();
+    if (process.env.DUMP) (await import('node:fs')).writeFileSync(process.env.DUMP, text.split('\n').filter((l) => l.startsWith('data')).map((l) => l.slice(0, 90)).join('\n'));
     expect(listEventsSince).toHaveBeenCalledTimes(1); // the hung query is not stacked tick after tick
     expect(text.match(/RIDER_LOCATION_UPDATED/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   }, 20_000);

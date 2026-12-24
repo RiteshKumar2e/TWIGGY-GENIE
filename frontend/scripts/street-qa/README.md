@@ -36,6 +36,7 @@ node scripts/street-qa/serve.cjs ../qa-artifacts/lab-dist 4173
 | `record.cjs <outDir> [url] [seconds]` | Records a WebM of the lab, samples `window.__street` once a second (`samples.json`), screenshots every 15 s and whenever a signal ahead is within 45 m (`signal-<id>-<state>-t<sec>.png`), logs page errors. |
 | `bench.cjs base=<url> new=<url> [--reps=2]` | A/B frame-time benchmark: same timeline points (`start=ride`, `start=mid`), lab clock paused, frame times from `requestAnimationFrame` (mean fps, median, p95), triangles and draw calls. |
 | `lamps.cjs <outDir> [url]` | Close-up stills of the nearest signal heads through the real renderer (tone mapping, fog, sun), saved per lit colour. |
+| `busmaterials.mjs <in.glb> <out.glb>` | Names and colours the bus model's parts (paint-lower, glass, grille, trim, lights, paint-upper, tyre); the app varies the livery per bus by these names. |
 | `lodgen.mjs <in.glb> <out.glb> <materialRegex>=<keep>[:<minWholeTris>] …` | Foliage LOD: keeps a deterministic fraction of small disconnected pieces (leaf cards, twigs, leaf clusters), scales each kept piece about its centre by 1/√keep, keeps pieces of ≥ minWholeTris whole, strips textures but keeps the UVs (the app shares the full model's materials by name). `<re>=simplify:<ratio>:<error>` welds and simplifies a primitive instead. |
 
 The LOD files in `public/models/city` were made with:

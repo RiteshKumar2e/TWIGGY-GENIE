@@ -17,6 +17,9 @@ The `*_lod1.glb` files (trees, shrub, street lamp, electricity poles) and `*_lod
 from the same CC0 models in this repository (foliage thinned, hard-surface meshes simplified; no textures, the app
 reuses the full model's materials). How they were made: `frontend/scripts/street-qa/README.md`.
 
+`bus.glb` had lost its materials in optimisation (one grey material on every part); its parts were re-coloured
+with `frontend/scripts/street-qa/busmaterials.mjs` (geometry unchanged).
+
 People (pedestrians, rider, customer) are the Microsoft Rocketbox avatars already in `models/people/` (MIT, see
 `models/people/LICENSE-Rocketbox.md`).
 

@@ -13,6 +13,7 @@
 import { buildingsUrl } from '../lib/buildings';
 import type { DataAbort, DataProgress, DataRequest, DataResult } from './data.worker';
 import { fetchRetry } from './fetchRetry';
+import { metresPerDegree } from './geo';
 
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 /** Metres either side of the route that the street scene shows. */
@@ -71,7 +72,7 @@ function touch(e: Entry) {
 interface DemoIndexEntry { file: string; start: LngLat; end: LngLat; label: string }
 interface DemoFile { origin: LngLat; attribution: string; roads: DataResult['roads']; buildings: DataResult['buildings']; shops: number[] }
 const DEMO_BASE = `${import.meta.env.BASE_URL ?? '/'}street-demo/`;
-const metres = (a: LngLat, b: LngLat) => Math.hypot((a[0] - b[0]) * 111_320 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 110_540);
+const metres = (a: LngLat, b: LngLat) => Math.hypot((a[0] - b[0]) * metresPerDegree(a[1]).lon, (a[1] - b[1]) * metresPerDegree(a[1]).lat);
 
 /** The cached demo street for this route, moved into this route's local frame; null if none matches. */
 async function demoFallback(route: LngLat[], origin: LngLat, signal: AbortSignal): Promise<StreetResult | null> {
@@ -83,9 +84,9 @@ async function demoFallback(route: LngLat[], origin: LngLat, signal: AbortSignal
     if (!hit) return null;
     const f = (await (await fetchRetry(`${DEMO_BASE}${hit.file}`, { timeoutMs: 10000, retries: 1, signal })).json()) as DemoFile;
     // Stored in metres around its own origin: shift to this route's origin (a few metres at most).
-    const mx = 111_320 * Math.cos((origin[1] * Math.PI) / 180);
+    const mx = metresPerDegree(origin[1]).lon;
     const dx = (f.origin[0] - origin[0]) * mx;
-    const dz = -(f.origin[1] - origin[1]) * 110_540;
+    const dz = -(f.origin[1] - origin[1]) * metresPerDegree(origin[1]).lat;
     const shift = (pts: number[]) => pts.map((v, i) => v + (i % 2 === 0 ? dx : dz));
     return {
       id: 1,

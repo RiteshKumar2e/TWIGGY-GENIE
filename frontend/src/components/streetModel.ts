@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Clip, Human } from './humans';
+import { metresPerDegree } from '../street/geo';
 
 /**
  * Houses lining the delivery route where the map has no building data, and the street in front of
@@ -426,8 +427,8 @@ export interface StreetFrame {
 }
 
 export function streetFrame(lng0: number, lat0: number): StreetFrame {
-  const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180);
-  return { lng0, lat0, toLocal: (lng, lat) => [(lng - lng0) * kx, -(lat - lat0) * 110_540] };
+  const k = metresPerDegree(lat0);
+  return { lng0, lat0, toLocal: (lng, lat) => [(lng - lng0) * k.lon, -(lat - lat0) * k.lat] };
 }
 
 const PALETTE = ['#efe4cf', '#e8d9b5', '#f2e6d8', '#d9e2d3', '#ead2c4', '#e4dccb', '#f0d9b5', '#cfd9e0', '#e9c9a8', '#dfe6ea'];

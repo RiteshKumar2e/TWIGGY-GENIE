@@ -21,6 +21,7 @@ import { WALKER_IDS, customerHumanId, loadHuman, preloadHumans, warmUp, type Hum
 // The delivery partner is in every tracking view: start fetching as soon as the map code loads.
 preloadHumans(['partner']);
 import { buildStreet, streetFrame, type StreetDressing, type StreetLot } from './streetModel';
+import { metresPerDegree } from '../street/geo';
 
 /**
  * Satellite imagery (Esri World Imagery, attribution shown on the map). The OpenStreetMap roads and
@@ -81,7 +82,7 @@ function applyBasemap(m: MLMap, satellite: boolean) {
 /** A point `metres` away from `p` towards compass bearing `deg`. */
 function offsetMetres(p: LngLat, deg: number, metres: number): LngLat {
   const b = (deg * Math.PI) / 180;
-  return [p[0] + (metres * Math.sin(b)) / (111_320 * Math.cos((p[1] * Math.PI) / 180)), p[1] + (metres * Math.cos(b)) / 110_540];
+  return [p[0] + (metres * Math.sin(b)) / (metresPerDegree(p[1]).lon), p[1] + (metres * Math.cos(b)) / metresPerDegree(p[1]).lat];
 }
 
 /** Vector tiles from OpenFreeMap (OpenStreetMap data, no key), with 3D buildings. Override with VITE_MAP_STYLE_URL. */
@@ -319,10 +320,10 @@ function keepCameraClear(m: MLMap, topAt: ((lng: number, lat: number) => number)
   const back = d * Math.sin(pitchRad);
   const alt = d * Math.cos(pitchRad);
   const from = {
-    lng: to.lng - (back * Math.sin(bearingRad)) / (111_320 * Math.cos((to.lat * Math.PI) / 180)),
-    lat: to.lat - (back * Math.cos(bearingRad)) / 110_540,
+    lng: to.lng - (back * Math.sin(bearingRad)) / (metresPerDegree(to.lat).lon),
+    lat: to.lat - (back * Math.cos(bearingRad)) / metresPerDegree(to.lat).lat,
   };
-  const across = Math.hypot((to.lng - from.lng) * 111_320 * Math.cos((to.lat * Math.PI) / 180), (to.lat - from.lat) * 110_540);
+  const across = Math.hypot((to.lng - from.lng) * metresPerDegree(to.lat).lon, (to.lat - from.lat) * metresPerDegree(to.lat).lat);
   let blocked = false;
   for (let i = 0; i <= 12 && !blocked; i++) {
     const t = i / 14;
@@ -376,7 +377,7 @@ function riderLayer(state: { current: RiderState }, home: { current: HomeState }
         });
     }
     const c = map.getCenter();
-    const focus: [number, number] = [(c.lng - st.lng0) * 111_320 * Math.cos((st.lat0 * Math.PI) / 180), -(c.lat - st.lat0) * 110_540];
+    const focus: [number, number] = [(c.lng - st.lng0) * metresPerDegree(st.lat0).lon, -(c.lat - st.lat0) * metresPerDegree(st.lat0).lat];
     streetModel.tick(performance.now() / 1000, zoom, focus);
     streetModel.setGhost(st.ghost);
     const mc = maplibregl.MercatorCoordinate.fromLngLat([st.lng0, st.lat0], 0);
@@ -927,8 +928,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         let flip = false;
         const d = t.destination;
         if (d) {
-          const dx = (d.lng - end[0]) * 111_320 * Math.cos((end[1] * Math.PI) / 180);
-          const dy = (d.lat - end[1]) * 110_540;
+          const dx = (d.lng - end[0]) * metresPerDegree(end[1]).lon;
+          const dy = (d.lat - end[1]) * metresPerDegree(end[1]).lat;
           // Cross product of the road direction with the pin offset: negative means the pin is on the right.
           if (Math.hypot(dx, dy) > 2) flip = Math.sin((hd * Math.PI) / 180) * dy - Math.cos((hd * Math.PI) / 180) * dx < 0;
         }

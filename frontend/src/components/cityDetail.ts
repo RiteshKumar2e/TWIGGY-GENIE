@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import maplibregl, { type Map as MLMap } from 'maplibre-gl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DetailRequest, DetailResult } from './cityDetail.worker';
+import { metresPerDegree } from '../street/geo';
 
 /**
  * Close-range detail on the real (Overture) buildings: windows, sunshades and shop fronts on the walls,
@@ -158,7 +159,7 @@ const NOT_ROADS = new Set(['rail', 'transit', 'ferry', 'aerialway']);
 function mappedStreets(map: MLMap, lng: number, lat: number, radius: number): { roads: Float32Array; shops: Float32Array } {
   const roads: number[] = [];
   const shops: number[] = [];
-  const near = (p: number[]) => Math.hypot((p[0]! - lng) * 111_320 * Math.cos((lat * Math.PI) / 180), (p[1]! - lat) * 110_540) < radius + 80;
+  const near = (p: number[]) => Math.hypot((p[0]! - lng) * metresPerDegree(lat).lon, (p[1]! - lat) * metresPerDegree(lat).lat) < radius + 80;
   const style = map.getStyle();
   for (const [id, src] of Object.entries(style?.sources ?? {})) {
     if (src.type !== 'vector') continue;

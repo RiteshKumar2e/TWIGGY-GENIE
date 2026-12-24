@@ -80,6 +80,7 @@ export function PayAtDoor({ order, tracking }: { order: Order; tracking?: Tracki
           confirmingText="Demo payment received · settling with your rider…"
           onAutoPay={() => pay.mutate()}
           onCancel={() => setOpen(false)}
+          docked={Boolean(tracking)}
         />
       )}
     </>

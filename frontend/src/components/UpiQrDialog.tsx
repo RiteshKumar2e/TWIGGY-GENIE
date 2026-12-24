@@ -11,10 +11,15 @@ const AUTO_PAY_SECONDS = 5;
  * a real UPI app cannot send money to anyone. When the countdown ends, the order is placed on the
  * server; success is shown only after the server confirms it (the checkout page navigates then).
  */
-export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 'Scan to pay (demo)', intro, confirmingText = 'Demo payment received · confirming your order…' }: {
+export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 'Scan to pay (demo)', intro, confirmingText = 'Demo payment received · confirming your order…', docked = false }: {
   total: number; confirming: boolean; onAutoPay: () => void; onCancel: () => void;
   /** Optional wording for other moments, such as paying the rider at the door. */
   heading?: string; intro?: string; confirmingText?: string;
+  /**
+   * Docked: a compact card in the corner (a bottom sheet on phones) with no backdrop, so the live
+   * delivery view behind it (the rider at the door) stays visible.
+   */
+  docked?: boolean;
 }) {
   const [qr, setQr] = useState<string | null>(null);
   const [left, setLeft] = useState(AUTO_PAY_SECONDS);
@@ -58,8 +63,13 @@ export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 
   const progress = ((AUTO_PAY_SECONDS - Math.max(left, 0)) / AUTO_PAY_SECONDS) * 100;
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="upi-demo-title">
-      <div className="relative w-full max-w-sm overflow-hidden rounded-2xl bg-surface shadow-xl">
+    <div
+      className={docked
+        ? 'pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center p-3 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:p-0'
+        : 'fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/35 p-4 backdrop-blur-sm'}
+      role="dialog" aria-modal={docked ? undefined : true} aria-labelledby="upi-demo-title"
+    >
+      <div className={`pointer-events-auto relative w-full overflow-hidden rounded-2xl bg-surface shadow-xl ${docked ? 'max-w-xs border border-line' : 'max-w-sm'}`}>
         <div className="flex items-center gap-2 bg-warning-soft px-4 py-2.5 text-warning">
           <ShieldAlert className="size-4 shrink-0" />
           <p className="text-xs font-semibold">Demo payment mode · just for showing. No real money is charged.</p>
@@ -69,12 +79,12 @@ export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 
             <X className="size-4" />
           </button>
         )}
-        <div className="px-6 pb-6 pt-5 text-center">
+        <div className={docked ? 'px-4 pb-4 pt-3 text-center' : 'px-6 pb-6 pt-5 text-center'}>
           <h2 id="upi-demo-title" className="flex items-center justify-center gap-2 text-lg font-semibold text-ink"><QrCode className="size-5 text-brand" />{heading}</h2>
           {intro && <p className="mt-1 text-sm text-ink-soft">{intro}</p>}
           <p className="mt-0.5 text-2xl font-semibold tabular-nums text-ink">{inr(total)}</p>
 
-          <div className="relative mx-auto mt-4 aspect-square w-56 rounded-xl border border-line bg-[#fffefa] p-2">
+          <div className={`relative mx-auto aspect-square rounded-xl border border-line bg-[#fffefa] p-2 ${docked ? 'mt-2 w-32' : 'mt-4 w-56'}`}>
             {qr ? (
               <img src={qr} alt="Demo QR code. It holds a note saying this is not a real payment and cannot be paid." className={`size-full transition-opacity ${confirming ? 'opacity-25' : ''}`} />
             ) : (
@@ -88,18 +98,18 @@ export function UpiQrDialog({ total, confirming, onAutoPay, onCancel, heading = 
             )}
           </div>
 
-          <div className="mt-4" aria-live="polite">
+          <div className={docked ? 'mt-2' : 'mt-4'} aria-live="polite">
             {confirming ? (
               <p className="inline-flex items-center gap-2 text-sm font-medium text-ink"><Loader2 className="size-4 animate-spin" />{confirmingText}</p>
             ) : (
               <p className="text-sm text-ink-soft">Waiting for payment… In demo mode it completes by itself in <strong className="tabular-nums">{Math.max(left, 0)}s</strong>.</p>
             )}
-            <div className="mx-auto mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-subtle">
+            <div className={`mx-auto mt-2 h-1.5 overflow-hidden ${docked ? 'w-32' : 'w-56'} rounded-full bg-subtle`}>
               <div className="h-full rounded-full bg-brand transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${confirming ? 100 : progress}%` }} />
             </div>
           </div>
 
-          <p className="mt-4 text-[11.5px] leading-snug text-muted">
+          <p className={`${docked ? 'mt-2 text-[10.5px]' : 'mt-4 text-[11.5px]'} leading-snug text-muted`}>
             This QR is for show only: it holds a text note, not a UPI payment link, so scanning it with a real UPI app does nothing. No UPI PIN is ever asked for.
           </p>
           {!sent && <button type="button" onClick={onCancel} className="mt-3 text-sm font-medium text-brand hover:text-brand-deep">Cancel</button>}

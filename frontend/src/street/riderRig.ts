@@ -69,6 +69,17 @@ const FOOT_X = 0.115;
 const FOOT_Z = -0.25;
 /** Forward lean of the upper body while riding (rad). */
 const RIDE_LEAN = 0.2;
+/**
+ * Steering: the shoulders yaw this fraction of the handlebar angle toward the turn (the grip on the
+ * outside of the turn moves forward, out of a square-shouldered reach), spread down the spine; the neck
+ * takes back part of it, so the head turns into the turn a little less than the shoulders.
+ */
+const TORSO_YAW = 0.55;
+const NECK_UNYAW = 0.5;
+/** Largest forward roll of a shoulder (clavicle) to reach a grip still beyond the arm (rad). */
+const CLAVICLE_REACH = 0.35;
+/** Arms reach at most this fraction of their full length (a locked-straight elbow looks wrong). */
+const ARM_REACH = 0.97;
 
 type Side = 'L' | 'R';
 interface Limb {
@@ -353,6 +364,15 @@ export class RiderRig {
     h.turn('Bip01 Spine2', latX, -lean * 0.2);
     h.turn('Bip01 Neck', latX, lean * 0.45);
     h.turn('Bip01 Head', latX, lean * 0.4);
+    // Into the turn: shoulders follow the handlebar (more once fully seated and riding).
+    const yaw = this.steerAngle() * TORSO_YAW * leanIn;
+    if (yaw !== 0) {
+      const upW = _v.set(0, 1, 0).transformDirection(f.lean.matrixWorld).clone();
+      h.turn('Bip01 Spine', upW, yaw * 0.4);
+      h.turn('Bip01 Spine1', upW, yaw * 0.35);
+      h.turn('Bip01 Spine2', upW, yaw * 0.25);
+      h.turn('Bip01 Neck', upW, -yaw * NECK_UNYAW);
+    }
     h.root.updateMatrixWorld(true);
 
     const L2W = (x: number, y: number, z: number, out = new THREE.Vector3()) => f.lean.localToWorld(out.set(x, y, z));
@@ -407,6 +427,7 @@ export class RiderRig {
         // Wrist: back from the grip along the fingers, and up off it by the palm's thickness + grip radius.
         const wrist = gripW.clone().addScaledVector(fingers, -0.068).addScaledVector(palm, -0.043);
         const pole = dirW(sx * 0.6, -0.55, 0.55);
+        this.reachShoulder(s, limb, wrist);
         this.twoBone(limb, wrist, pole);
         const handQ = new THREE.Quaternion();
         // Hand bone: X along the fingers, Y toward the palm → Z = X × Y.
@@ -506,6 +527,37 @@ export class RiderRig {
     }
   }
 
+  /** Handlebar angle (rad, + turns left) from where the grips are in the scooter frame. */
+  private steerAngle(): number {
+    const f = this.f;
+    const inv = _m.copy(f.lean.matrixWorld).invert();
+    const l = worldPos(f.gripL, new THREE.Vector3()).applyMatrix4(inv);
+    const r = worldPos(f.gripR, new THREE.Vector3()).applyMatrix4(inv);
+    // Turning left swings the right grip (+X) forward (−Z).
+    return Math.atan2(-(r.z - l.z), r.x - l.x);
+  }
+
+  /**
+   * Roll the shoulder (clavicle) toward `target` when the arm cannot reach it, up to CLAVICLE_REACH:
+   * the outside hand on a turned handlebar is carried forward by the shoulder, not by a stretched arm.
+   */
+  private reachShoulder(s: Side, limb: Limb, target: THREE.Vector3) {
+    const clav = this.h.bone(`Bip01 ${s} Clavicle`);
+    const C = worldPos(clav, new THREE.Vector3());
+    const U = worldPos(limb.upper, new THREE.Vector3());
+    const need = U.distanceTo(target) - (limb.a + limb.b) * ARM_REACH;
+    if (need <= 0) return;
+    const U2 = U.clone().addScaledVector(_w.subVectors(target, U).normalize(), need);
+    const from = U.sub(C).normalize();
+    const to = U2.sub(C).normalize();
+    const angle = Math.min(from.angleTo(to), CLAVICLE_REACH);
+    if (angle < 1e-4) return;
+    const axis = _v.crossVectors(from, to);
+    if (axis.lengthSq() < 1e-12) return;
+    _q.setFromAxisAngle(axis.normalize(), angle);
+    setWorldQuat(clav, _q.multiply(clav.getWorldQuaternion(new THREE.Quaternion())));
+  }
+
   // ───────────────────────── IK ─────────────────────────
   /**
    * Two-bone IK: put `limb.end` at `target` (world) with the middle joint bending toward `pole` (a world
@@ -520,6 +572,7 @@ export class RiderRig {
     const a = limb.a;
     const b = limb.b;
     const d = THREE.MathUtils.clamp(len, Math.abs(a - b) + 1e-3, (a + b) * 0.9995);
+    // (Arms are first brought within ARM_REACH by reachShoulder where they can be.)
     const cosA = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
     const sinA = Math.sqrt(1 - cosA * cosA);
     const perp = pole.clone().addScaledVector(dir, -pole.dot(dir));

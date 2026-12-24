@@ -58,6 +58,11 @@ export interface BuildingsResult {
   door: Door | null;
   /** The restaurant's entrance (the building nearest the start of the route), for the pickup. */
   pickupDoor: Door | null;
+  /**
+   * The customer's front door leaf, hinged on one jamb: call with 0 (closed) … 1 (open, swung out
+   * onto the step). The doorway behind it is dark (the hallway), so the customer only appears once it opens.
+   */
+  setDoorOpen: (open: number) => void;
   /** Data honesty: where heights come from, and footprints left out because a road runs through them. */
   stats: { kept: number; heightMapped: number; heightFromFloors: number; heightEstimated: number; droppedInRoad: number };
   dispose: () => void;
@@ -717,14 +722,49 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
   const grid = new SolidGrid(solids);
   const door = homeWalls.length ? pickDoor(homeWalls, destination, homeTop, grid) : null;
   const pickupDoor = restWalls.length && pickup ? pickDoor(restWalls.filter((w) => w.front).length ? restWalls.filter((w) => w.front) : restWalls, pickup, restTop, grid) : null;
-  const entrance = (x: number, z: number, nx: number, nz: number, porch: boolean, open = false) => {
+  let leafSwing: THREE.Group | null = null;
+  const leafMats: THREE.Material[] = [];
+  /** A real door leaf (its own mesh) on a hinge at the doorway's u = 0.05 jamb, swinging out onto the step. */
+  const doorLeaf = (w: Wall) => {
+    const hinge = new THREE.Group();
+    hinge.name = 'customer-door';
+    hinge.position.set(w.p[0] + w.dx * 0.06, 0, w.p[1] + w.dz * 0.06);
+    // Local +X along the wall (toward the other jamb), local +Z into the building (−normal).
+    hinge.rotation.y = Math.atan2(-w.dz, w.dx);
+    const swing = new THREE.Group();
+    hinge.add(swing);
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b4026, roughness: 0.6 });
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc9a34a, roughness: 0.35, metalness: 0.8 });
+    leafMats.push(wood, brass);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.12, 0.05), wood);
+    leaf.position.set(0.54, 1.06, -0.06);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    swing.add(leaf);
+    // Two recessed panels and a handle, so it reads as a door at a glance.
+    for (const y of [0.6, 1.5]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.7, 0.012), wood);
+      panel.position.set(0.54, y, -0.091);
+      swing.add(panel);
+    }
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.05), brass);
+    handle.position.set(0.95, 1.02, -0.105);
+    swing.add(handle);
+    leafSwing = swing;
+    return hinge;
+  };
+  const leafHinges: THREE.Object3D[] = [];
+  const entrance = (x: number, z: number, nx: number, nz: number, porch: boolean, open = false, leaf = false) => {
     // The wall's direction for this outward normal (normal = (dz, -dx)), centred on the doorway.
     const dx = -nz;
     const dz = nx;
     const w: Wall = { p: [x - dx * 0.6, z - dz * 0.6], q: [x + dx * 0.6, z + dz * 0.6], dx, dz, nx, nz, len: 1.2, front: true, shop: false };
     // Leaf: closed wooden door, or a dark open doorway where someone comes out (customer, restaurant).
-    if (open) wallBox(trim, w, 0.05, 1.15, FOOT, 2.15, -0.02, 0.03, DARK);
-    else {
+    if (open) {
+      // The doorway: the dark hallway beyond it (the leaf, when there is one, closes it).
+      wallBox(trim, w, 0.05, 1.15, FOOT, 2.15, -0.02, 0.035, DARK);
+      if (leaf) leafHinges.push(doorLeaf(w));
+    } else {
       wallBox(trim, w, 0.05, 1.15, 0, 2.15, 0.0, 0.07, WOOD);
       wallBox(trim, w, 0.95, 1.02, 1.0, 1.08, 0.07, 0.11, DARK); // handle
     }
@@ -738,7 +778,7 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
   };
   for (const d of [door, pickupDoor]) {
     if (!d) continue;
-    entrance(d.x, d.z, d.nx, d.nz, d !== pickupDoor, true);
+    entrance(d.x, d.z, d.nx, d.nz, d !== pickupDoor, true, d === door);
   }
   for (const e of entrances) {
     const w = e.w;
@@ -751,6 +791,7 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
 
   const group = new THREE.Group();
   group.name = 'buildings';
+  for (const hge of leafHinges) group.add(hge);
   const wallMat = facadeMaterial(anisotropy, atlas);
   // Closed from every side: a footprint drawn with the wrong winding still shows a wall, never a hole.
   wallMat.side = THREE.DoubleSide;
@@ -813,8 +854,12 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     shopFronts,
     door,
     pickupDoor,
+    setDoorOpen: (o: number) => {
+      if (leafSwing) leafSwing.rotation.y = 1.45 * Math.max(0, Math.min(1, o));
+    },
     stats,
     dispose: () => {
+      leafMats.forEach((m) => m.dispose());
       group.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();

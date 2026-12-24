@@ -381,6 +381,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
 
   let loadMs: number | null = null;
   let door: { x: number; z: number; nx: number; nz: number } | null = null;
+  let setDoorOpen: ((o: number) => void) | null = null;
   let pickupDoor: { x: number; z: number; nx: number; nz: number } | null = null;
 
   function build(d: DataResult) {
@@ -441,6 +442,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
           world.add(takeawayCounter(pickupDoor, restaurantName));
         }
       }
+      setDoorOpen = bld.door ? bld.setDoorOpen : null;
       door = bld.door ?? { x: endP.x + lx * (route.hw + route.sw + 3), z: endP.z + lz * (route.hw + route.sw + 3), nx: -lx, nz: -lz };
 
       // The rider's path along the left lane of the route road, and its stop lines in path stations.
@@ -695,7 +697,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
     if (typeof rx.update === 'function') {
       // Pose state on the same server clocks as the pickup / hand-over choreography below: get off
       // before the rider walks away (pickup 1–3 s, door 1–3 s), get on after they come back (pickup
-      // 27–29.5 s, door 35.5–38 s), a foot on the road whenever the scooter stands still. While the
+      // 27–29.5 s, door 33.5–36 s), a foot on the road whenever the scooter stands still. While the
       // walking figure is out, the rig stays at the end of getting off (under `body`, hidden with it).
       if (typeof rx.setPose === 'function') {
         const pk0 = pickupClock(tr, off);
@@ -708,8 +710,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
         else if (atPickup && pk0 >= 3 && pk0 < 27) rx.setPose('dismounting', { progress: 1, t: t0 });
         else if (atPickup && pk0 >= 27) rx.setPose('mounting', { progress: Math.min(1, (pk0 - 27) / 2.5), t: t0 });
         else if (!atPickup && h0 !== null && h0 >= 1 && h0 < 3) rx.setPose('dismounting', { progress: (h0 - 1) / 2, t: t0 });
-        else if (!atPickup && h0 !== null && h0 >= 3 && h0 < 35.5) rx.setPose('dismounting', { progress: 1, t: t0 });
-        else if (!atPickup && h0 !== null && h0 >= 35.5 && h0 < 38) rx.setPose('mounting', { progress: (h0 - 35.5) / 2.5, t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 3 && h0 < 33.5) rx.setPose('dismounting', { progress: 1, t: t0 });
+        else if (!atPickup && h0 !== null && h0 >= 33.5 && h0 < 36) rx.setPose('mounting', { progress: (h0 - 33.5) / 2.5, t: t0 });
         else rx.setPose(still, { t: t0 });
       }
       rx.update(dt, { speed, steer: Math.atan(1.3 * curv), lean, braking: motion.braking });
@@ -795,46 +797,56 @@ export function startStreet(o: StreetOptions): StreetEngine {
       if (onFoot) walkTarget = wp.root;
       if (customer) customer.root.visible = false;
     } else if (h !== null && door && walkerPartner && route) {
-      const doorFront: V2 = [door.x + door.nx * 1.1, door.z + door.nz * 1.1];
+      // Where each person stands: the customer on the step in the doorway; the rider beside it on the
+      // handle side, clear of the leaf (which swings out on the hinge side) and of the customer.
+      const tx = -door.nz;
+      const tz = door.nx;
+      const doorFront: V2 = [door.x + door.nx * 0.9 + tx * 0.65, door.z + door.nz * 0.9 + tz * 0.65];
       const inside: V2 = [door.x - door.nx * 0.6, door.z - door.nz * 0.6];
       const step: V2 = [door.x + door.nx * 0.45, door.z + door.nz * 0.45];
+      const faceDoor = Math.atan2(door.x - doorFront[0], door.z - doorFront[1]);
+      const faceCustomer = Math.atan2(step[0] - doorFront[0], step[1] - doorFront[1]);
       // From the scooter as it actually stands (it is parked at the kerb by now).
       const side = kerbSide();
       const wp = walkerPartner;
-      const showPartner = h >= 3 && h < 35.5;
+      // Off the scooter 1–3 s, walk 3–9.5, knock, the door opens 11–12.3 and the customer steps out;
+      // hand-over 17–22; the customer goes back in and the door closes 27–28.8; the rider walks back
+      // 29–33.5 and gets on 33.5–36 (the end of the server's schedule).
+      const showPartner = h >= 3 && h < 33.5;
       rider.body.visible = !showPartner;
       wp.root.visible = showPartner;
-      if (customer) customer.root.visible = h >= 12 && h < 27;
+      setDoorOpen?.(h < 11 ? 0 : h < 12.3 ? THREE.MathUtils.smoothstep(h, 11, 12.3) : h < 27 ? 1 : 1 - THREE.MathUtils.smoothstep(h, 27, 28.8));
+      if (customer) customer.root.visible = h >= 12.1 && h < 27;
       bag.visible = h >= 3 && h < 27;
       if (h < 3) phase = 'parking';
       else if (h < 10) {
         phase = 'walking_to_door';
         walkPath(wp, side, doorFront, [door.nx, door.nz], (h - 3.5) / 6); // [city]
       } else if (h < 17) {
-        phase = h < 12 ? 'at the door' : 'customer coming out';
+        phase = h < 11 ? 'at the door' : h < 12.3 ? 'door opening' : 'customer coming out';
         wp.root.position.set(doorFront[0], KERB, doorFront[1]);
-        wp.root.rotation.y = Math.atan2(-door.nx, -door.nz);
-        wp.pose([{ clip: h < 12 ? 'knock_door' : 'hold_bag_idle', time: h - 10, weight: 1 }]);
+        wp.root.rotation.y = h < 12.3 ? faceDoor : faceCustomer;
+        wp.pose([{ clip: h < 11 ? 'knock_door' : 'hold_bag_idle', time: h - 10, weight: 1 }]);
       } else if (h < 22) {
         phase = 'handing over';
         wp.root.position.set(doorFront[0], KERB, doorFront[1]);
-        wp.root.rotation.y = Math.atan2(-door.nx, -door.nz);
+        wp.root.rotation.y = faceCustomer;
         wp.pose([{ clip: 'documents_take', time: h - 17, weight: 1 }]);
       } else if (h < 29) {
-        phase = 'order received';
+        phase = h < 27 ? 'order received' : 'door closing';
         wp.root.position.set(doorFront[0], KERB, doorFront[1]);
-        wp.root.rotation.y = Math.atan2(door.nx, door.nz);
+        wp.root.rotation.y = faceCustomer + Math.PI;
         wp.pose([{ clip: 'idle_neutral', time: h, weight: 1 }]);
-      } else if (h < 35.5) {
+      } else if (h < 33.5) {
         phase = 'rider leaving';
-        walkPath(wp, side, doorFront, [door.nx, door.nz], (h - 29) / 6, true); // [city]
+        walkPath(wp, side, doorFront, [door.nx, door.nz], (h - 29) / 4.5, true); // [city]
       }
       if (customer && customer.root.visible) {
         const c = customer;
-        if (h < 17) walk(c, inside, step, (h - 12) / 4.5);
+        if (h < 17) walk(c, inside, step, (h - 12.1) / 3.6);
         else if (h < 22) {
           c.root.position.set(step[0], KERB, step[1]);
-          c.root.rotation.y = Math.atan2(door.nx, door.nz);
+          c.root.rotation.y = Math.atan2(doorFront[0] - step[0], doorFront[1] - step[1]);
           c.pose([{ clip: 'documents_take', time: h - 17, weight: 1 }]);
         } else walk(c, step, inside, (h - 22.5) / 4);
       }
@@ -895,7 +907,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const pa = path.pose(Math.min(path.len, motion.l + 14 + speed * 1.2));
       headingAhead = threeHeading(pa.dx, pa.dz);
     }
-    const handoverDone = tr.state === 'delivered' || (h !== null && h >= 35.5);
+    const handoverDone = tr.state === 'delivered' || (h !== null && h >= 33.5);
     cam.update(realDt, {
       subject: subjectPos,
       walking,

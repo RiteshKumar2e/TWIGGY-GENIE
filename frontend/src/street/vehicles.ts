@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeStaticMeshes } from './mergeStatic';
 
 export type ProcKind = 'proc-scooter' | 'proc-motorcycle' | 'proc-auto';
 
@@ -152,6 +153,9 @@ export function procVehicle(kind: ProcKind): THREE.Group {
   let g = cache.get(kind);
   if (!g) {
     g = BUILDERS[kind]();
+    // Fewer draw calls per vehicle (the template is cloned for every vehicle of this kind; clones
+    // share these geometries, which live as long as the page, like the template itself).
+    mergeStaticMeshes(g);
     cache.set(kind, g);
   }
   return g;

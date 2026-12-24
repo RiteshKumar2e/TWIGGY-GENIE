@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Human } from './humans';
 import { buildScooter, SCOOTER, STAND_UP } from '../street/scooter';
+import { mergeStaticMeshes } from '../street/mergeStatic';
 import { RiderRig, SEATED_STATES, SPOTS, type PoseOptions, type RiderState } from '../street/riderRig';
 
 /**
@@ -159,6 +160,8 @@ export function buildRider(): RiderModel {
 
   const sc = buildScooter({ paint, plastic, rubber, chrome, alloy, seat: seatMat, headlight, brakeLight, amber, glass, boxBody, boxLid, plate }, { box: true, detail: 'hero' });
   sc.geometries.forEach(track);
+  // 76 meshes → one per material per moving part (wheels, steering, lid keep their own groups).
+  mergeStaticMeshes(sc.group).forEach(track);
   lean.add(sc.group);
 
   // Built-in figure (shown until the rigged person has loaded, and on the overview map without one):

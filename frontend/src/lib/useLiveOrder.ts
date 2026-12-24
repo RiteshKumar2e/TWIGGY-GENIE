@@ -187,6 +187,9 @@ export function useLiveOrder(id: string, opts: { tracking?: boolean } = {}) {
               const e = data as OrderEvent & { order_id: string };
               qc.setQueryData<Order>(qk.order(id), (o) => (o && !o.events.some((x) => x.status === e.status) ? { ...o, status: e.status, cancellable: ['PLACED', 'ACCEPTED'].includes(e.status), events: [...o.events, { status: e.status, at: e.at, actor: 'simulator', note: e.note }] } : o));
               void qc.invalidateQueries({ queryKey: qk.orders });
+              // A status change changes the delivery state too: take the server's REST view as well,
+              // so a stream whose tracking part is held up (slow database) cannot keep an old state.
+              if (withTracking) void qc.invalidateQueries({ queryKey: trackingKey(id) });
             }
           },
         });

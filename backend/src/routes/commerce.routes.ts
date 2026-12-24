@@ -202,21 +202,47 @@ export function commerceRouter(): Router {
     let tInputs: TrackingInputs | null = null;
     let tPrev: TrackingView | null = null;
     let tLoadedAt = 0;
-    let reloadPending = false;
+    /** A reload still running past its budget, and its answer once in: used, never discarded, never stacked. */
+    let loading: Promise<TrackingInputs> | null = null;
+    let late: TrackingInputs | null = null;
+    let wantReload = false;
     const emitTracking = async (reload: boolean) => {
       if (!withTracking) return;
       // Reload on status changes, and every 30 s while the map still lacks a route or destination.
       const incomplete = tInputs !== null && (!tInputs.route || !tInputs.destination);
-      if (reload || reloadPending || !tInputs || (incomplete && Date.now() - tLoadedAt > 30_000)) {
-        // The first load is awaited in full; later reloads within the budget, else the cached inputs
-        // stay in use (positions still come from the clock) and the reload is retried next tick.
-        const loaded = tInputs ? await within(loadTrackingInputs(userId, orderId), SSE_DB_BUDGET_MS) : { value: await loadTrackingInputs(userId, orderId) };
-        reloadPending = loaded === null;
-        if (loaded) {
-          tInputs = loaded.value;
-          tLoadedAt = Date.now();
-          // A newly available route changes the whole view: send a fresh snapshot.
-          if (incomplete && tInputs.route) tPrev = null;
+      const adopt = (next: TrackingInputs) => {
+        tInputs = next;
+        tLoadedAt = Date.now();
+        // A newly available route changes the whole view: send a fresh snapshot.
+        if (incomplete && next.route) tPrev = null;
+      };
+      if (late) {
+        adopt(late);
+        late = null;
+      }
+      if (reload) wantReload = true;
+      if (!loading && (wantReload || !tInputs || (incomplete && Date.now() - tLoadedAt > 30_000))) {
+        const p = loadTrackingInputs(userId, orderId);
+        loading = p;
+        wantReload = false;
+        p.then(
+          (v) => {
+            if (loading === p) late = v; // taken now (below) or by a later tick
+          },
+          () => {
+            if (loading === p) wantReload = true; // try again next tick
+          },
+        ).finally(() => {
+          if (loading === p) loading = null;
+        });
+      }
+      if (loading) {
+        // The first load is awaited in full; later ones get the tick's budget (cached inputs
+        // meanwhile: positions still come from the clock).
+        const got = tInputs ? await within(loading, SSE_DB_BUDGET_MS) : { value: await loading };
+        if (got) {
+          late = null;
+          adopt(got.value);
         }
       }
       if (!tInputs) return;

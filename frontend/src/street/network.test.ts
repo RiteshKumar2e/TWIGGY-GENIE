@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { approachPhaseA, buildNetwork, signalState, type V2, footprintReachesLine } from './network';
+import { approachPhaseA, at, buildNetwork, project, signalState, type V2, footprintReachesLine } from './network';
+import { buildRiderPath, stationMap } from './riderRoute';
 import type { RoadLine } from './data.worker';
 
 const line = (cls: RoadLine['cls'], pts: V2[], oneway = false): RoadLine => ({ cls, oneway, bridge: false, pts: pts.flat() });
@@ -86,5 +87,62 @@ describe('footprintReachesLine (no building on the rider road)', () => {
   });
   it('keeps a building far away and past the route end', () => {
     expect(reaches(box(220, -5, 240, 5))).toBe(false);
+  });
+});
+
+describe('stop lines: before the zebra, and at the same place on the rider path', () => {
+  /** A winding 1.2 km route (many curves, so lane, road and rider path lengths drift apart) that ends
+   * at a signalised crossroads. */
+  function windingRoute() {
+    const route: V2[] = [];
+    // Two full S-waves (back on x = 0 at the junction), then straight through it.
+    for (let i = 0; i <= 120; i++) route.push([Math.sin((i * Math.PI) / 30) * 20, 1200 - i * 10]);
+    route.push([0, -300]);
+    const end = 120;
+    const lines = [
+      line('primary', route),
+      line('secondary', [[-300, 0], [300, 0]]),
+    ];
+    const net = buildNetwork(lines, route);
+    const j = net.junctions.find((q) => Math.hypot(q.x, q.z) < 15 && q.signal);
+    return { net, j, end };
+  }
+
+  it('puts every route stop line outside the zebra of its approach (scooter front + margin fits before it)', () => {
+    const { net, j } = windingRoute();
+    expect(j).toBeTruthy();
+    const lane = net.lanes.find((l) => l.road === net.route && l.dir === 1)!;
+    const st = lane.stops.find((s) => s.junction === j)!;
+    expect(st).toBeTruthy();
+    const p = at(lane.pts, lane.cum, st.s);
+    const arm = j!.arms.find((a) => a.road === net.route)!;
+    const sStopRoad = project(net.route.pts, net.route.cum, p.x, p.z).s;
+    // Approach from lower s: the zebra spans [arm.s - (arm.r - 1.6) - 1.5, ... + 1.5].
+    const zebraNear = arm.s - (arm.r - 1.6) - 1.5;
+    expect(sStopRoad).toBeLessThan(zebraNear - 0.5);
+    expect(sStopRoad).toBeGreaterThan(zebraNear - 3);
+  });
+
+  it('maps the stop line onto the rider path where it really is (not by a global length ratio)', () => {
+    const { net, j } = windingRoute();
+    const lane = net.lanes.find((l) => l.road === net.route && l.dir === 1)!;
+    const st = lane.stops.find((s) => s.junction === j)!;
+    const path = buildRiderPath(net.route.pts, net.route.hw, 40);
+    const map = stationMap(lane.pts, lane.cum, path);
+    const p = at(lane.pts, lane.cum, st.s);
+    const along = (l: number) => {
+      const q = path.pose(l);
+      return (p.x - q.x) * q.dx + (p.z - q.z) * q.dz; // + = the stop line is still ahead of station l
+    };
+    expect(Math.abs(along(map.toPath(st.s)))).toBeLessThan(0.3);
+    // Round trip.
+    expect(Math.abs(map.toLane(map.toPath(st.s)) - st.s)).toBeLessThan(0.5);
+    // Monotone over the whole route.
+    let prev = -Infinity;
+    for (let s = 0; s <= lane.len; s += 7) {
+      const l = map.toPath(s);
+      expect(l).toBeGreaterThanOrEqual(prev);
+      prev = l;
+    }
   });
 });

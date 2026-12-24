@@ -136,7 +136,6 @@ export function slice(pts: V2[], cum: number[], s0: number, s1: number): V2[] {
   return out;
 }
 
-/** Nearest point of a polyline to (x, z): its arc length and distance. */
 /**
  * A checker for "does this building footprint reach the rider's road?": true when the polygon contains
  * a point of the polyline, or comes within `reach` metres of it (carriageway half width + margin).
@@ -192,6 +191,7 @@ export function footprintReachesLine(pts: V2[], reach: number): (ring: V2[]) => 
   };
 }
 
+/** Nearest point of a polyline to (x, z): its arc length and distance. */
 export function project(pts: V2[], cum: number[], x: number, z: number): { s: number; d: number } {
   let best = Infinity;
   let bs = 0;
@@ -203,6 +203,27 @@ export function project(pts: V2[], cum: number[], x: number, z: number): { s: nu
     }
   }
   return { s: bs, d: best };
+}
+
+/**
+ * Nearest point of a polyline to (x, z), searched only within [sLo, sHi] of arc length: a stop line
+ * mapped from a road onto its lane (or onto the rider's path) must land on the same stretch, never on
+ * another part of a route that loops back past it.
+ */
+export function projectNear(pts: V2[], cum: number[], x: number, z: number, sLo: number, sHi: number): { s: number; d: number } {
+  let best = { s: Math.max(0, Math.min(cum[cum.length - 1] ?? 0, sLo)), d: Infinity };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    if (cum[i + 1]! < sLo || cum[i]! > sHi) continue;
+    const [ax, az] = pts[i]!;
+    const [bx, bz] = pts[i + 1]!;
+    const vx = bx - ax;
+    const vz = bz - az;
+    const L = vx * vx + vz * vz;
+    const t = L > 0 ? Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L)) : 0;
+    const d = Math.hypot(ax + vx * t - x, az + vz * t - z);
+    if (d < best.d) best = { s: Math.max(sLo, Math.min(sHi, cum[i]! + t * Math.sqrt(L))), d };
+  }
+  return best;
 }
 
 /** Offset a polyline sideways (positive = left of the direction of travel), with mitred corners. */
@@ -480,8 +501,14 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
         if (!j.signal) continue;
         for (const arm of j.arms) {
           if (arm.road !== road) continue;
-          const s = dir === 1 ? arm.s : road.len - arm.s;
-          const stopAt = s - arm.r - 0.8;
+          // The stop line is 0.8 m outside the junction mouth on the ROAD (the zebra lies inside the
+          // mouth, roads.ts), mapped onto this lane by projection: the lane is an offset of the road,
+          // so on a curvy road its arc length differs from the road's and must not be reused.
+          const sRoad = arm.s - dir * (arm.r + 0.8);
+          if (sRoad < 0 || sRoad > road.len) continue;
+          const p = at(road.pts, road.cum, sRoad);
+          const guess = dir === 1 ? sRoad : road.len - sRoad;
+          const stopAt = projectNear(pts, cum, p.x, p.z, guess - 25, guess + 25).s;
           if (stopAt > 2) stops.push({ s: stopAt, junction: j, phaseA: approachPhaseA(j, road, arm.s, arm.r, dir === 1 ? -1 : 1) });
         }
       }

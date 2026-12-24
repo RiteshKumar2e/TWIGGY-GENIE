@@ -35,7 +35,7 @@ import { buildPedestrians, type Pedestrians } from './pedestrians';
 import { pbr, disposeTextures } from './materials';
 import { disposeAssets } from './assets';
 import { angleDelta, damp } from './coords';
-import { buildRiderPath, buildRouteModel, type RiderPath } from './riderRoute';
+import { buildRiderPath, buildRouteModel, stationMap, type RiderPath } from './riderRoute';
 import { B_COMF, FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
 import { SimClock } from './simClock';
 import { CameraRig, type CameraMode, type CameraState } from './camera';
@@ -340,6 +340,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   // The rider's drivable path (stations ℓ in metres), its signal stop lines, and the motion controller.
   let path: RiderPath | null = null;
   let pathStops: Array<{ l: number; junction: Junction; phaseA: boolean; id: number }> = [];
+  let laneMap: ReturnType<typeof stationMap> | null = null;
   const motion = new RiderMotion();
   let signalsTuned = false;
   let scatterLayer: { update: (c: THREE.Vector3, focus?: THREE.Vector3) => void } | null = null;
@@ -488,13 +489,15 @@ export function startStreet(o: StreetOptions): StreetEngine {
       // The rider's path along the left lane of the route road, and its stop lines in path stations.
       path = buildRiderPath(route.pts, route.hw, 40);
       if (riderLane) {
-        const k = path.len / Math.max(1, riderLane.len);
-        pathStops = riderLane.stops.map((st, i) => ({ l: st.s * k, junction: st.junction, phaseA: st.phaseA, id: i }));
+        // Lane ↔ path stations by local projection (not one global ratio: that drifts metres on curves
+        // and parked the scooter on the zebra); the stop lines and the lead car use the same map.
+        laneMap = stationMap(riderLane.pts, riderLane.cum, path);
+        pathStops = riderLane.stops.map((st, i) => ({ l: laneMap!.toPath(st.s), junction: st.junction, phaseA: st.phaseA, id: i }));
       }
       const tr = o.tracking();
       signalsTuned = tuneSignals(tr);
       if (new URLSearchParams(location.search).has('streetdebug'))
-        Object.assign((window as unknown as { __streetData: object }).__streetData, { path, pathStops: pathStops.map((p) => ({ l: p.l, j: p.junction.id })), routeModel: { version: rm.version, len: rm.len, totalKm: rm.totalKm, turns: rm.turns, bounds: rm.bounds } });
+        Object.assign((window as unknown as { __streetData: object }).__streetData, { path, pathStops: pathStops.map((p, i) => ({ l: p.l, j: p.junction.id, lOldRatio: riderLane ? riderLane.stops[i]!.s * (path!.len / Math.max(1, riderLane.len)) : null })), crossings: net.crossings.filter((c) => c.road === net!.route).map((c) => ({ j: c.junction.id, a: c.a, b: c.b })), routeModel: { version: rm.version, len: rm.len, totalKm: rm.totalKm, turns: rm.turns, bounds: rm.bounds } });
 
       const seed = hashStr(tr.order_id);
       const plan = planScatter(net, bld, solids, seed, lite);
@@ -665,7 +668,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       const arr = rm.arrivalMs(tr);
       const tRem = arr !== null && Number.isFinite(arr) ? (arr - nowMs - off) / 1000 : null;
       const lane = riderLane;
-      const kLane = lane ? lane.len / Math.max(1, p.len) : 1;
+      const lm = laneMap;
       const trf = tl();
       const env: MotionEnv = {
         lAuth,
@@ -683,8 +686,8 @@ export function startStreet(o: StreetOptions): StreetEngine {
           }
           return null;
         },
-        lead: trf && lane && typeof trf.lead === 'function' ? (lFront, range) => trf.lead!(lane, lFront * kLane, range) : undefined,
-        busy: (l, fwd) => (trf && lane ? trf.laneBusy(lane, l * kLane, fwd) : false),
+        lead: trf && lane && typeof trf.lead === 'function' ? (lFront, range) => trf.lead!(lane, lm ? lm.toLane(lFront) : lFront, range) : undefined,
+        busy: (l, fwd) => (trf && lane ? trf.laneBusy(lane, lm ? lm.toLane(l) : l, fwd) : false),
         canFilter: p.hw >= 3,
       };
       if (tick.gap) {
@@ -941,7 +944,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
       riderLane && path
         ? {
             lane: riderLane,
-            s: motion.l * (riderLane.len / Math.max(1, path.len)),
+            s: laneMap ? laneMap.toLane(motion.l) : motion.l * (riderLane.len / Math.max(1, path.len)),
             x: rider.root.position.x,
             z: rider.root.position.z,
             hx: -Math.sin(heading),

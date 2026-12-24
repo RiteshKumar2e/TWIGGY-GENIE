@@ -81,7 +81,7 @@ describe('delivery guard: DELIVERED only after arrival and hand-over', () => {
     // Where the old 150 s timing had already delivered, the guard sees the rider mid-route.
     const c = checkDelivery(f, T0 + PICKUP + 150_000 + HANDOVER);
     expect(c.ok).toBe(false);
-    if (!c.ok) expect(c.remainingM!).toBeGreaterThan(3900); // 3.95 km of 5.5 km still to ride
+    if (!c.ok) expect(c.remainingM!).toBeGreaterThan(3500); // 3.64 km of 5.5 km still to ride
   });
 
   it('is deterministic and idempotent: the same facts and time give the same answer', () => {

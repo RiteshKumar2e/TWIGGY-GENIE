@@ -283,3 +283,59 @@ export function buildRiderPath(centre: V2[], hw: number, vRoad: number): RiderPa
     endLat: (l) => kerbLat * Math.max(smoothstep(l, len - 28, len - 3), 1 - smoothstep(l, 4, 26)),
   };
 }
+
+/**
+ * Station map between a lane polyline (arc length s) and the rider's path (station l). The lane is an
+ * offset of the route road and the path is built separately, so their lengths differ on every curve:
+ * one global ratio (l = s · len_path / len_lane) spreads that difference over the whole route and puts
+ * a stop line metres off at a given junction (the scooter then waits on the zebra, or mid-road). Here
+ * every lane point is projected onto the path locally (a sliding window, so a route that loops back
+ * never jumps), giving a monotone table; both directions interpolate it.
+ */
+export function stationMap(lanePts: V2[], laneCum: number[], path: Pick<RiderPath, 'len' | 'xs' | 'zs'>, step = 2): { toPath: (s: number) => number; toLane: (l: number) => number } {
+  const laneLen = laneCum[laneCum.length - 1] ?? 0;
+  const n = path.xs.length;
+  const S: number[] = [];
+  const L: number[] = [];
+  let prev = 0;
+  for (let s = 0; ; s += step) {
+    const sc = Math.min(s, laneLen);
+    const p = at(lanePts, laneCum, sc);
+    // Path samples are 1 m apart (STEP): search a window ahead of the last match.
+    const lo = Math.max(0, Math.floor(prev) - 3);
+    const hi = Math.min(n - 1, Math.ceil(prev) + 40);
+    let best = prev;
+    let bd = Infinity;
+    for (let i = lo; i < hi; i++) {
+      const ax = path.xs[i]!;
+      const az = path.zs[i]!;
+      const vx = path.xs[i + 1]! - ax;
+      const vz = path.zs[i + 1]! - az;
+      const q = vx * vx + vz * vz;
+      const t = q > 0 ? Math.max(0, Math.min(1, ((p.x - ax) * vx + (p.z - az) * vz) / q)) : 0;
+      const d = Math.hypot(ax + vx * t - p.x, az + vz * t - p.z);
+      if (d < bd) {
+        bd = d;
+        best = (i + t) * STEP;
+      }
+    }
+    prev = Math.max(prev, Math.min(path.len, best));
+    S.push(sc);
+    L.push(prev);
+    if (sc >= laneLen) break;
+  }
+  const interp = (xs: number[], ys: number[], x: number) => {
+    if (x <= xs[0]!) return ys[0]! + (x - xs[0]!);
+    if (x >= xs[xs.length - 1]!) return ys[ys.length - 1]! + (x - xs[xs.length - 1]!);
+    let a = 0;
+    let b = xs.length - 1;
+    while (b - a > 1) {
+      const m = (a + b) >> 1;
+      if (xs[m]! <= x) a = m;
+      else b = m;
+    }
+    const u = xs[b]! > xs[a]! ? (x - xs[a]!) / (xs[b]! - xs[a]!) : 0;
+    return ys[a]! + (ys[b]! - ys[a]!) * u;
+  };
+  return { toPath: (s) => interp(S, L, s), toLane: (l) => interp(L, S, l) };
+}

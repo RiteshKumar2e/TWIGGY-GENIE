@@ -78,7 +78,7 @@ export const FRONT = 0.95; // m from the scooter's ground point to its front whe
 const AHEAD = 2; // m the display may run ahead of the server
 const S0 = 2.0; // m standstill gap to the vehicle ahead
 const T_HEAD = 0.9; // s time headway when following
-const STOP_MARGIN = 0.4; // m short of the stop line
+const STOP_MARGIN = 0.7; // m between the scooter's front and the stop line while waiting
 /** Scooter dynamics (simulation defaults, not legal limits). */
 export const V_CATCH = 12.5; // m/s (45 km/h): the fastest the rider ever goes, only to make up a wait
 export const A_MAX = 2.0; // m/s² comfortable acceleration

@@ -440,6 +440,13 @@ export function startStreet(o: StreetOptions): StreetEngine {
           const off = route.hw + route.sw + 2.6;
           pickupDoor = { x: sp.x + slx * off + sp.dx * 3, z: sp.z + slz * off + sp.dz * 3, nx: -slx, nz: -slz };
           world.add(takeawayCounter(pickupDoor, restaurantName));
+          // The counter is solid for the camera (and scatter) like any building: 3.8 × 2.8 m, 3.1 m tall.
+          const pd = pickupDoor;
+          const cx = pd.x - pd.nx * 1.4;
+          const cz = pd.z - pd.nz * 1.4;
+          const ring = ([[-1.9, -1.4], [1.9, -1.4], [1.9, 1.4], [-1.9, 1.4]] as const).map(([u, v]) => [cx + pd.nz * u + pd.nx * v, cz - pd.nx * u + pd.nz * v] as [number, number]);
+          bld.solids.push({ ring, top: 3.15, minX: Math.min(...ring.map((p) => p[0])), maxX: Math.max(...ring.map((p) => p[0])), minZ: Math.min(...ring.map((p) => p[1])), maxZ: Math.max(...ring.map((p) => p[1])) });
+          solids = new SolidGrid(bld.solids);
         }
       }
       setDoorOpen = bld.door ? bld.setDoorOpen : null;
@@ -885,6 +892,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
             hx: -Math.sin(heading),
             hz: -Math.cos(heading),
             speed: Math.max(0, motion.v),
+            parked: motion.v < 0.3 && (pickingUp || h !== null),
           }
         : null;
     if (tick.gap) {

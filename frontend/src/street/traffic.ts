@@ -128,7 +128,7 @@ interface Vehicle {
 interface Obstacle { qstamp: number; box: Box; vx: number; vz: number; veh: Vehicle | null; tag: 'vehicle' | 'rider' | 'riderAhead' | 'ped' }
 
 /** The delivery rider as traffic sees it: their lane and distance along it, world position, heading and speed. */
-export interface RiderObstacle { lane: Lane | null; s: number; x: number; z: number; hx: number; hz: number; speed: number }
+export interface RiderObstacle { lane: Lane | null; s: number; x: number; z: number; hx: number; hz: number; speed: number; /** Parked at the kerb (pickup, hand-over): traffic passes it. */ parked?: boolean }
 
 export interface Traffic {
   group: THREE.Group;
@@ -855,6 +855,11 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
         const nearJ = (v.decided && v.decided.sIn - v.s < 18) || (v.turn && v.turnAt - v.s < 18) || lane.len - v.s < 18;
         const centre = lane.road.oneway ? (lane.road.hw > 4.5 ? lane.road.hw * 0.75 : lane.road.hw) : lane.road.hw / 2;
         if (!nearJ) latT = Math.max(0, Math.min(0.9, centre - v.dims.hw - 0.3));
+      }
+      // 0b. The scooter parked at the kerb ahead (pickup, hand-over): on a two-way road, edge out
+      //     towards the centre line and pass it, as drivers do, instead of queueing behind it for ever.
+      if (rider && rider.parked && lane && lane === rider.lane && !lane.road.oneway && rider.s - v.s < 35 && v.s - rider.s < v.dims.hl + 3) {
+        latT = -0.9;
       }
       if (!lane) v.lat = 0;
       else v.lat += Math.max(-0.9 * dt, Math.min(0.9 * dt, latT - v.lat));

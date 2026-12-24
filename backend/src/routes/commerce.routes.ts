@@ -11,6 +11,7 @@ import { computeTracking, getTracking, loadTrackingInputs, persistPosition, trac
 import { addToCartInput, cancelOrderInput, getMenuInput, placeOrderInput, searchInput } from '../mcp/tools.js';
 import { AppError } from '../lib/errors.js';
 import { createIdSequence, parseLastEventId } from '../lib/sseIds.js';
+import { within } from '../lib/within.js';
 import { ADDRESS_LABELS, PAYMENT_METHODS } from '../db/schema.js';
 import { createAddress, deleteAddress, listAddresses, selectAddress, updateAddress } from '../services/address.service.js';
 import { checkout, payOnDelivery } from '../services/payment.service.js';
@@ -60,6 +61,12 @@ const SSE_TICK_MS = 2_000;
 const SSE_HEARTBEAT_MS = 15_000;
 const SSE_RETRY_MS = 3_000;
 const SSE_MAX_STREAM_MS = process.env.VERCEL ? 280_000 : 0;
+/**
+ * Database time one tick may wait for. Past it the tick goes on without (the query keeps running and
+ * no second one is stacked on it): the rider is computed from the clock, so a slow or hung database
+ * read must never freeze the live view while the heartbeat keeps the connection looking healthy.
+ */
+const SSE_DB_BUDGET_MS = 4_000;
 
 export function commerceRouter(): Router {
   const r = Router();
@@ -195,16 +202,24 @@ export function commerceRouter(): Router {
     let tInputs: TrackingInputs | null = null;
     let tPrev: TrackingView | null = null;
     let tLoadedAt = 0;
+    let reloadPending = false;
     const emitTracking = async (reload: boolean) => {
       if (!withTracking) return;
       // Reload on status changes, and every 30 s while the map still lacks a route or destination.
       const incomplete = tInputs !== null && (!tInputs.route || !tInputs.destination);
-      if (reload || !tInputs || (incomplete && Date.now() - tLoadedAt > 30_000)) {
-        tInputs = await loadTrackingInputs(userId, orderId);
-        tLoadedAt = Date.now();
-        // A newly available route changes the whole view: send a fresh snapshot.
-        if (incomplete && tInputs.route) tPrev = null;
+      if (reload || reloadPending || !tInputs || (incomplete && Date.now() - tLoadedAt > 30_000)) {
+        // The first load is awaited in full; later reloads within the budget, else the cached inputs
+        // stay in use (positions still come from the clock) and the reload is retried next tick.
+        const loaded = tInputs ? await within(loadTrackingInputs(userId, orderId), SSE_DB_BUDGET_MS) : { value: await loadTrackingInputs(userId, orderId) };
+        reloadPending = loaded === null;
+        if (loaded) {
+          tInputs = loaded.value;
+          tLoadedAt = Date.now();
+          // A newly available route changes the whole view: send a fresh snapshot.
+          if (incomplete && tInputs.route) tPrev = null;
+        }
       }
+      if (!tInputs) return;
       const now = Date.now();
       // One id per computation: the view's seq, its events' seq and their SSE ids are the same number.
       const seq = nextId(now);
@@ -212,7 +227,8 @@ export function commerceRouter(): Router {
       if (!tPrev) send('tracking', { type: 'SNAPSHOT', tracking: view }, seq);
       for (const ev of trackingEvents(tPrev, view)) send('tracking', ev, seq);
       tPrev = view;
-      await persistPosition(view);
+      // Not awaited: a slow write must not hold up the next tick (it logs its own failures).
+      void persistPosition(view).catch(() => {});
     };
     try {
       await emitTracking(true);
@@ -228,6 +244,8 @@ export function commerceRouter(): Router {
     let since = Math.max(0, ...initial.events.map((e) => Date.parse(e.at)));
     const openedAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** The tick's database work while it is still running (possibly past its budget). */
+    let dbWork: Promise<unknown> | null = null;
     // Heartbeat independent of tick latency (a slow database read must not let proxies idle the
     // connection out). One interval per connection, cleared on close.
     const heartbeat = setInterval(() => {
@@ -243,8 +261,21 @@ export function commerceRouter(): Router {
     const tick = async () => {
       if (closed) return;
       try {
-        if (lazySimulator) await advanceDueOrders(undefined, [orderId]);
-        const events = await listEventsSince(userId, orderId, since);
+        // Status events (and the lazy simulator) need the database: bounded, and never stacked on a
+        // query still running from an earlier tick. Missed events are picked up by a later tick.
+        let events: Awaited<ReturnType<typeof listEventsSince>> = [];
+        if (!dbWork) {
+          const work = (async () => {
+            if (lazySimulator) await advanceDueOrders(undefined, [orderId]);
+            return listEventsSince(userId, orderId, since);
+          })();
+          dbWork = work;
+          void work.catch(() => {}).finally(() => {
+            if (dbWork === work) dbWork = null;
+          });
+          const got = await within(work, SSE_DB_BUDGET_MS);
+          if (got) events = got.value;
+        }
         for (const e of events) {
           since = Math.max(since, e.createdAt);
           send('status', { order_id: orderId, status: e.status, at: new Date(e.createdAt).toISOString(), note: e.note });

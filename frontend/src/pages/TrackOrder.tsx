@@ -11,6 +11,7 @@ import { OrderTimeline } from '../components/OrderTimeline';
 import { PayAtDoor } from '../components/PayAtDoor';
 import { RideProgress } from '../components/RideProgress';
 import { ErrorNote, Spinner } from '../components/ui';
+import { displayedRider } from '../lib/displayedRider';
 
 // MapLibre is large; load it only on this page.
 const DeliveryMap = lazy(() => import('../components/DeliveryMap').then((m) => ({ default: m.DeliveryMap })));
@@ -101,7 +102,13 @@ export function TrackOrderPage() {
                       : 'Simulated rider · not live GPS'}
                 {(t.state === 'in_transit' || t.state === 'arriving') && (t.eta_minutes != null || t.remaining_distance_km != null) && (
                   <div className="mt-0.5 font-semibold tabular-nums">
-                    {[t.eta_minutes != null ? `${t.eta_minutes} min` : null, t.remaining_distance_km != null ? `${t.remaining_distance_km.toFixed(1)} km left` : null].filter(Boolean).join(' · ')}
+                    {(() => {
+                      // What the street view shows (same spot as the scooter), else the server's figures.
+                      const shown = displayedRider(t.order_id);
+                      const min = shown ? shown.etaMin : t.eta_minutes;
+                      const km = shown ? shown.remainingM / 1000 : t.remaining_distance_km;
+                      return [min != null ? `${min} min` : null, km != null ? `${km.toFixed(1)} km left` : null].filter(Boolean).join(' · ');
+                    })()}
                   </div>
                 )}
               </div>

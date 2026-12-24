@@ -5,6 +5,7 @@ import { Bike, ChefHat, Home } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { liveProgress } from '../lib/route';
 import { gsap, prefersReducedMotion } from '../animations/gsap/presets';
+import { displayedRider } from '../lib/displayedRider';
 
 /** Number that tweens to each new value with GSAP instead of jumping. */
 function Tween({ value, format }: { value: number; format: (n: number) => string }) {
@@ -52,10 +53,12 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
     return () => clearInterval(t);
   }, [moving]);
 
-  const p = liveProgress(tracking, offset.current) ?? 0;
+  // The street view's displayed rider when it is open (same spot as both views), else the server.
+  const shown = moving ? displayedRider(tracking.order_id) : null;
+  const p = shown ? shown.frac : liveProgress(tracking, offset.current) ?? 0;
   const totalKm = tracking.route?.distance_km ?? null;
   const leftKm = totalKm !== null ? totalKm * (1 - p) : tracking.remaining_distance_km;
-  const leftMin = tracking.leg_seconds ? ((1 - p) * tracking.leg_seconds) / 60 : tracking.eta_minutes;
+  const leftMin = shown ? shown.etaMin : tracking.leg_seconds ? ((1 - p) * tracking.leg_seconds) / 60 : tracking.eta_minutes;
 
   // Rounded so the bar is re-tweened only when it visibly moves, not on every 250 ms tick.
   const pShown = Math.round(p * 1000) / 1000;

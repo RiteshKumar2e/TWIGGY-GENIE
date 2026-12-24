@@ -3,6 +3,7 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import type { Tracking } from '../lib/types';
 import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import type { RiderFix } from './engine';
+import { publishDisplayedRider } from '../lib/displayedRider';
 
 /**
  * The route overview under the 3D street view: the whole road route, the restaurant, the door, the
@@ -65,7 +66,9 @@ export function RouteOverview({ tracking, register, debug }: {
       // with what the views show (it grows a little while the rider waits at a red light).
       const pace = t.remaining_distance_km && t.eta_minutes ? (t.remaining_distance_km * 1000) / (t.eta_minutes * 60) : 6.7;
       const v = Math.min(15, Math.max(3, pace));
-      if (eta.current) eta.current.textContent = riding ? `ETA ~${Math.max(1, Math.ceil(fix.remainingM / v / 60))} min` : '';
+      const etaMin = Math.max(1, Math.ceil(fix.remainingM / v / 60));
+      if (eta.current) eta.current.textContent = riding ? `ETA ~${etaMin} min` : '';
+      if (fix.state !== 'idle') publishDisplayedRider({ orderId: t.order_id, frac: fix.frac, remainingM: fix.remainingM, etaMin, at: performance.now() });
       const stoppedRed = fix.state === 'signal' && fix.speed < 0.3 && fix.signal?.state !== 'green';
       const label = t.state === 'delivered' ? 'Order delivered'
         : t.state === 'at_door' ? 'Rider at your door'
@@ -89,7 +92,10 @@ export function RouteOverview({ tracking, register, debug }: {
     const pt = along(route, geo.cum, total > 0 ? km / total : 0).point;
     put({ lng: pt[0], lat: pt[1], frac: total > 0 ? km / total : 0, remainingM: Math.max(0, (total - km) * 1000), speed: 0, state: 'idle', signal: null });
     register(put);
-    return () => register(null);
+    return () => {
+      register(null);
+      publishDisplayedRider(null);
+    };
   }, [geo, route, register]);
 
   if (!geo) return null;
@@ -98,7 +104,7 @@ export function RouteOverview({ tracking, register, debug }: {
   return (
     <section
       className={`pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-xl bg-surface/95 shadow-lg ring-1 ring-line ${
-        expanded ? 'inset-x-2 top-14 bottom-7' : 'right-2 bottom-7 h-32 w-[min(21rem,calc(100%-8.5rem))] sm:h-36'
+        expanded ? 'inset-x-2 top-14 bottom-7' : 'right-2 bottom-7 h-28 w-[max(9.5rem,min(20rem,38%))] sm:h-32'
       }`}
       aria-label="Route overview"
     >
@@ -118,10 +124,14 @@ export function RouteOverview({ tracking, register, debug }: {
           <circle r={expanded ? 18 : 26} fill="#e8590c" stroke="#fff" strokeWidth={7} />
         </g>
       </svg>
-      <div className="flex items-center gap-2 border-t border-line px-2.5 py-1 text-[11px] text-ink-soft">
-        <span ref={status} className="truncate font-medium text-ink" aria-live="polite" />
-        <span ref={left} className="tabular-nums" />
-        <span ref={eta} className="tabular-nums" />
+      <div className="flex items-center gap-x-2 border-t border-line px-2.5 py-1 text-[11px] leading-tight text-ink-soft">
+        <div className="min-w-0 flex-1">
+          <span ref={status} className="block truncate font-medium text-ink" aria-live="polite" />
+          <span className="flex gap-2 tabular-nums">
+            <span ref={left} />
+            <span ref={eta} />
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => setExpanded((e) => !e)}

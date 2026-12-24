@@ -276,7 +276,7 @@ const CHUNK = 120;
 export interface ScatterLayer { missing: string[]; update: (camera: THREE.Vector3, focus?: THREE.Vector3) => void }
 
 /** Tall props the chase camera can end up inside (or behind): hidden while they are in its way. */
-const TALL: Partial<Record<AssetId, number>> = { island_tree_01: 3.2, island_tree_02: 3, street_lamp_01: 0.9, modular_electricity_poles: 0.9 };
+const TALL: Partial<Record<AssetId, number>> = { island_tree_01: 4.6, island_tree_02: 4.3, street_lamp_01: 1.2, modular_electricity_poles: 1.2 };
 type Tall = { g: THREE.Group; items: Placement[]; r: number; saved: Float32Array[]; hidden: Set<number>; x: number; z: number };
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -433,7 +433,7 @@ function hideInTheWay(t: Tall, cam: THREE.Vector3, focus: THREE.Vector3) {
     if (!near) {
       // Trunk or pole between the subject and the camera (not right at the subject, which is never hidden by it).
       const k = ((it.x - focus.x) * ex + (it.z - focus.z) * ez) / len2;
-      if (k > 0.15 && k < 1) block = Math.hypot(focus.x + ex * k - it.x, focus.z + ez * k - it.z) < 0.9;
+      if (k > 0.15 && k < 1.05) block = Math.hypot(focus.x + ex * k - it.x, focus.z + ez * k - it.z) < 1.4;
     }
     const hide = near || block;
     if (hide === t.hidden.has(i)) return;

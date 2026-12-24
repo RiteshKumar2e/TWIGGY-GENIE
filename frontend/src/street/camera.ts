@@ -54,6 +54,9 @@ export class CameraRig {
   private dist = 8;
   private height = 3;
   private boom = 1;
+  /** Extra bearing (rad) that swings the automatic view around a wall that would otherwise push it onto the subject. */
+  private avoid = 0;
+  private avoidT = 0;
   private focus = new THREE.Vector3();
   private prevSubject = new THREE.Vector3();
   private look = new THREE.Vector3();
@@ -163,6 +166,8 @@ export class CameraRig {
     let yawT = c.heading + angleDelta(c.heading, c.headingAhead) * anticipate;
     if (walking) yawT += 0.6; // on foot: a little to the side, so the door and the scooter both show
     yawT += this.yawOff;
+    const auto = this.intent === 'follow' && !manual;
+    if (auto) yawT += this.avoid;
     const back = (completed ? 11 : walking ? 4.6 : 6.8 + Math.min(2.5, c.speed * 0.12)) * this.zoom;
     const up = (completed ? 5.5 : walking ? 2.4 : 2.6) * Math.sqrt(this.zoom) + this.pitchOff * back;
     const lookAhead = walking || completed ? 2.5 : 10 + Math.min(8, c.speed * 0.6);
@@ -176,27 +181,48 @@ export class CameraRig {
       this.dist += (back - this.dist) * damp(2.5, dt);
       this.height += (up - this.height) * damp(2.5, dt);
     }
-    const fx = -Math.sin(this.yaw);
-    const fz = -Math.cos(this.yaw);
     const headY = this.focus.y + 1.5;
-    this.want.set(this.focus.x - fx * this.dist, this.focus.y + Math.max(0.6, this.height), this.focus.z - fz * this.dist);
-
-    // Obstruction: shorten the boom at once when a building is in the way, relax slowly.
-    let f = 1;
-    if (c.solidTop) {
+    const wantY = this.focus.y + Math.max(0.6, this.height);
+    // Share of the boom that is clear of buildings along a bearing (1 = all of it).
+    const clearance = (yaw: number) => {
+      if (!c.solidTop) return 1;
+      const ex = Math.sin(yaw) * this.dist;
+      const ez = Math.cos(yaw) * this.dist;
       const steps = 28;
       for (let i = 1; i <= steps; i++) {
         const k = i / steps;
-        const x = this.focus.x + (this.want.x - this.focus.x) * k;
-        const z = this.focus.z + (this.want.z - this.focus.z) * k;
-        const y = headY + (this.want.y - headY) * k;
-        const top = c.solidTop(x, z, 0.45);
-        if (top !== null && y < top + 0.3) {
-          f = Math.max(0.12, (i - 1.5) / steps);
-          break;
-        }
+        const top = c.solidTop(this.focus.x + ex * k, this.focus.z + ez * k, 0.45);
+        if (top !== null && headY + (wantY - headY) * k < top + 0.3) return Math.max(0.12, (i - 1.5) / steps);
       }
+      return 1;
+    };
+    // Obstruction: shorten the boom at once when a building is in the way, relax slowly. In the
+    // automatic views, when a wall would push the camera onto the subject (a rider walking away from a
+    // house, a door at a corner), swing round to the nearest clear bearing instead.
+    const f = clearance(this.yaw);
+    if (auto && c.solidTop) {
+      if (f < 0.55) {
+        let best = this.avoidT;
+        let bestF = f;
+        for (const o of [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6]) {
+          const fo = clearance(this.yaw - this.avoid + this.avoidT + o);
+          if (fo > bestF + 0.2) {
+            best = this.avoidT + o;
+            bestF = fo;
+            if (fo >= 0.95) break;
+          }
+        }
+        this.avoidT = Math.max(-Math.PI, Math.min(Math.PI, best));
+      } else if (f > 0.95 && clearance(this.yaw - this.avoid) > 0.95) this.avoidT = 0;
+      this.avoid += angleDelta(this.avoid, this.avoidT) * damp(1.5, dt);
+    } else {
+      this.avoidT = 0;
+      this.avoid *= 1 - damp(1.5, dt);
     }
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    this.want.set(this.focus.x - fx * this.dist, wantY, this.focus.z - fz * this.dist);
+
     if (!this.init || f < this.boom) this.boom = f;
     else this.boom += (f - this.boom) * damp(1.2, dt);
     const pos = this.camera.position;

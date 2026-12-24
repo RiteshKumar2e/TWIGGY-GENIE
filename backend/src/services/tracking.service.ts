@@ -185,7 +185,9 @@ export function computeTracking(i: TrackingInputs, nowMs: number): TrackingView 
       ...base,
       state: 'at_restaurant',
       rider: start ? { lng: start[0], lat: start[1], bearing: 0, progress: 0 } : null,
-      remaining_distance_km: i.routeKm ? round(i.routeKm) : null,
+      // The same measure as the ride below (the length of the geometry the rider follows), not the
+      // router's own distance: otherwise the figure grows by a few metres the moment the ride starts.
+      remaining_distance_km: i.route && i.routeKm ? round(routeTiming(i.route).cum.at(-1)!) : i.routeKm ? round(i.routeKm) : null,
       eta_minutes: Math.ceil((rideStartMs - nowMs + i.legMs) / 60_000),
     };
   }

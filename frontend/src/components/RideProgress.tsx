@@ -1,9 +1,9 @@
 import { HANDOVER_LABEL } from '../lib/handover';
 import { PICKUP_LABEL } from '../lib/pickup';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bike, ChefHat, Home } from 'lucide-react';
 import type { Tracking } from '../lib/types';
-import { liveProgress } from '../lib/route';
+import { cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
 import { gsap, prefersReducedMotion } from '../animations/gsap/presets';
 import { displayedRider, fmtRemaining } from '../lib/displayedRider';
 
@@ -59,10 +59,22 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
   // (Also after the server's own rider has arrived, until the street view's rider has finished its door scene.)
   const live = displayedRider(tracking.order_id);
   const shown = live && (moving || !live.done) ? live : null;
-  const p = shown ? shown.frac : liveProgress(tracking, offset.current) ?? 0;
-  const totalKm = tracking.route?.distance_km ?? null;
-  const leftKm = totalKm !== null ? totalKm * (1 - p) : tracking.remaining_distance_km;
-  const leftMin = shown ? shown.etaMin : tracking.leg_seconds ? ((1 - p) * tracking.leg_seconds) / 60 : tracking.eta_minutes;
+  // The route as the server and the map measure it: its geometry, with the ride's time profile (a
+  // gentle start, slower bends). The server's progress is a fraction of the ride's TIME, so it must go
+  // through the profile to become a distance, as the map does; using it as a distance fraction made
+  // this card disagree with the map by hundreds of metres mid-ride.
+  const coords = tracking.route?.coordinates;
+  const geo = useMemo(() => {
+    if (!coords || coords.length < 2) return null;
+    const pts = coords as LngLat[];
+    const cum = cumulativeKm(pts);
+    return { cum, profile: timeProfile(pts, cum), total: cum.at(-1) ?? 0 };
+  }, [coords]);
+  const pTime = liveProgress(tracking, offset.current) ?? 0;
+  const p = shown ? shown.frac : geo && geo.total > 0 ? distanceAtProgress(geo.cum, geo.profile, pTime) / geo.total : pTime;
+  const totalKm = geo ? geo.total : tracking.route?.distance_km ?? null;
+  const leftKm = shown ? shown.remainingM / 1000 : totalKm !== null ? totalKm * (1 - p) : tracking.remaining_distance_km;
+  const leftMin = shown ? shown.etaMin : tracking.leg_seconds ? ((1 - pTime) * tracking.leg_seconds) / 60 : tracking.eta_minutes;
 
   // Rounded so the bar is re-tweened only when it visibly moves, not on every 250 ms tick.
   const pShown = Math.round(p * 1000) / 1000;

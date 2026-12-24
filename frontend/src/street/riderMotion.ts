@@ -8,7 +8,7 @@
  *
  * Authority: the SERVER's simulated rider (tracking.service computeTracking, ℓ_auth). The backend
  * completes a delivery only when that rider has covered the whole route and handed the order over
- * (backend domain/deliveryGuard.ts), and its ride timing is physically bounded (12–44 km/h average, 40 by default,
+ * (backend domain/deliveryGuard.ts), and its ride timing is physically bounded (12–40 km/h average, 40 by default,
  * rideTiming.ts), so following it never needs an impossible speed. This controller renders it like a
  * real rider (3D scene, overview marker, progress card and ETA all read this one rider):
  *  - it never runs more than AHEAD metres ahead of ℓ_auth (0 before the ride starts: the scooter never

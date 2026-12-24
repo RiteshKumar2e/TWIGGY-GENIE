@@ -13,6 +13,10 @@ licence, authors, size, triangle count and real-world dimensions.
 | City bus | `bus.glb` | Quaternius LowPoly Public Transport, https://opengameart.org/content/lowpoly-public-transport | CC0 |
 | Traffic light, street light | `traffic-light.glb`, `streetlight.glb` | Quaternius LowPoly Modular Street Pack, https://opengameart.org/content/lowpoly-modular-street-pack | CC0 |
 
+The `*_lod1.glb` files (trees, shrub, street lamp, electricity poles) are far-distance levels of detail derived
+from the same CC0 models in this repository (foliage thinned, hard-surface meshes simplified; no textures, the app
+reuses the full model's materials). How they were made: `frontend/scripts/street-qa/README.md`.
+
 People (pedestrians, rider, customer) are the Microsoft Rocketbox avatars already in `models/people/` (MIT, see
 `models/people/LICENSE-Rocketbox.md`).
 

@@ -400,6 +400,88 @@
       "triangles": 1028,
       "animations": [],
       "bytes": 16416
+    },
+    {
+      "name": "island_tree_01_lod1",
+      "category": "tree",
+      "source": "https://polyhaven.com/a/island_tree_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "path": "models/city/island_tree_01_lod1.glb",
+      "derived_from": "island_tree_01",
+      "lod": "far level of detail, no textures (uses the full model's materials)",
+      "method": "foliage thinning (scripts/street-qa/lodgen.mjs: 30% of leaf cards, 35% of twig cards, limbs whole)",
+      "triangles": 14520,
+      "animations": [],
+      "bytes": 188124
+    },
+    {
+      "name": "island_tree_02_lod1",
+      "category": "tree",
+      "source": "https://polyhaven.com/a/island_tree_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rob Tuytel",
+        "Rico Cilliers"
+      ],
+      "path": "models/city/island_tree_02_lod1.glb",
+      "derived_from": "island_tree_02",
+      "lod": "far level of detail, no textures (uses the full model's materials)",
+      "method": "foliage thinning (scripts/street-qa/lodgen.mjs: 30% of leaf cards, 35% of twig cards, limbs whole)",
+      "triangles": 11660,
+      "animations": [],
+      "bytes": 155640
+    },
+    {
+      "name": "shrub_02_lod1",
+      "category": "bush",
+      "source": "https://polyhaven.com/a/shrub_02",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Rico Cilliers"
+      ],
+      "path": "models/city/shrub_02_lod1.glb",
+      "derived_from": "shrub_02",
+      "lod": "far level of detail, no textures (uses the full model's materials)",
+      "method": "foliage thinning (scripts/street-qa/lodgen.mjs: 40% of leaf clusters)",
+      "triangles": 1860,
+      "animations": [],
+      "bytes": 14068
+    },
+    {
+      "name": "street_lamp_01_lod1",
+      "category": "street furniture",
+      "source": "https://polyhaven.com/a/street_lamp_01",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "Josh Dean"
+      ],
+      "path": "models/city/street_lamp_01_lod1.glb",
+      "derived_from": "street_lamp_01",
+      "lod": "far level of detail, no textures (uses the full model's materials)",
+      "method": "gltf-transform simplify --ratio 0.2 --error 0.02",
+      "triangles": 2148,
+      "animations": [],
+      "bytes": 16700
+    },
+    {
+      "name": "modular_electricity_poles_lod1",
+      "category": "street furniture",
+      "source": "https://polyhaven.com/a/modular_electricity_poles",
+      "licence": "CC0 1.0 (public domain)",
+      "authors": [
+        "James Ray Cock"
+      ],
+      "path": "models/city/modular_electricity_poles_lod1.glb",
+      "derived_from": "modular_electricity_poles",
+      "lod": "far level of detail, no textures (uses the full model's materials)",
+      "method": "gltf-transform simplify --ratio 0.5 --error 0.02",
+      "triangles": 3181,
+      "animations": [],
+      "bytes": 34852
     }
   ],
   "textures": [

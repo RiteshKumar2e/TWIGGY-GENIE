@@ -326,33 +326,35 @@ The evaluation runner (`backend/scripts/run-evals.ts`) executes all **40 intents
 
 ### Latest Recorded Evaluation Results
 
-Measured from [`backend/eval-results/report.json`](./backend/eval-results/report.json) (generated `2026-12-21T08:00:19.746Z`, model `openai/gpt-oss-120b` on Groq, target `http://localhost:8787`), scored with the strict rule described below:
+Measured from [`backend/eval-results/report.json`](./backend/eval-results/report.json) (generated `2026-12-23T14:35:17Z`, target the live deployment `https://twiggy-backend.vercel.app`). The primary model was `gemini-3.5-flash-lite`; when it was rate-limited, Genie fell back to `openai/gpt-oss-20b` and `openai/gpt-oss-120b` on Groq.
 
 | Metric | Result |
 |---|---|
 | Intents executed | **40** |
-| Passed | **14 / 40** |
-| Task success rate | **35%** |
-| Intents hit by an AI-service outage | **24** (all counted as failures) |
-| Intents that ran without an outage | **16**, of which **14 passed** (88%) |
+| Passed | **30 / 40** |
+| Task success rate | **75%** |
+| Intents lost to infrastructure | **5**: 3 AI-service rate limits, 2 dropped connections in the harness (all counted as failures) |
+| Intents that ran cleanly | **35**, of which **30 passed** (86%) |
 | Constraint violations (total) | **0** |
 | Allergen / Diet / Budget / Confirmation violations | **0 / 0 / 0 / 0** |
-| Average tool calls per intent | **1.1** |
-| Average latency per turn | **33,576 ms** (~33.6 s) |
-| Total turns | **47** |
-| Tokens (input / output) | **156,013 / 6,607** |
-| Wall-clock runtime | **1,672 s** (~27.9 min) |
-| Estimated evaluation cost | *Not calculated: the model is not in the runner's pricing table. Token counts are recorded above.* |
+| Average tool calls per intent | **2.7** |
+| Average latency per turn | **29,487 ms** (~29.5 s) |
+| Total turns | **46** |
+| Tokens (input / output) | **469,398 / 9,861** |
+| Wall-clock runtime | **1,764 s** (~29.4 min) |
+| Estimated evaluation cost | **$0.1295**: gemini-3.5-flash-lite $0.1175, gpt-oss-20b $0.0074, gpt-oss-120b $0.0047 (provider-reported tokens × list price in `src/agent/pricing.ts`) |
 
-**What these numbers say.** The run was dominated by the LLM provider: 24 of 40 intents got a rate-limit or service error on their first turn, so Genie never had a chance to act. Those are failures, not passes. When the provider answered, 14 of 16 intents passed. There were no safety violations in any of the 40: no allergen or diet breach, no budget overrun, and no order without confirmation.
+**What these numbers say.** Genie broke no rule in any of the 40 intents: no allergen or diet breach, no budget overrun, and no order without an explicit "yes". Every failure is either infrastructure or Genie being too cautious, never an unsafe action.
 
-**Correction to an earlier version of this table.** It reported 20/40. The scorer at the time only failed a turn on an `error` event, so six runs (#24, 26, 31, 33, 38, 40) where the only reply was Genie's "Sorry, I hit a problem talking to the AI service" apology were counted as passes. `run-evals.ts` now treats that fallback text as an outage, and `report.json` was re-scored with the same rule (see its `rescored` field).
+**Re-scored, not re-run.** The run was scored by an older harness. Two corrections were applied afterwards to the recorded transcripts (see the report's `rescored` field):
+- *Infeasible requests.* The dataset has no chicken biryani in Delhi and no dessert in Mumbai. The old scorer still expected an order for #15, #20, #29 and #34, so an honest "that isn't available" counted as a failure. The current scorer (`feasibleDishes` in `run-evals.ts`) passes these only when Genie orders nothing and says nothing matches. #15, #20 and #29 now pass. #34 still fails because Genie asked which sweet the user wanted instead of saying there were none.
+- *Cost.* `gemini-3.5-flash-lite` was missing from the pricing table, so the total was reported as unavailable. Its price ($0.30 / $2.50 per 1M input/output tokens, Google's Standard tier) is now in `src/agent/pricing.ts`, and the cost was recomputed from the tokens already recorded.
 
-**The two real failures among the clean runs.**
-- **#9 "jain food, gluten free"** (`diet_ok`): no diet was broken, but the agent answered from general knowledge without calling `search_restaurants`, so nothing was added and no preview was shown. The prompt now requires a search before recommending or ruling anything out, even for short requests like this one, with one broader retry if a specific query returns nothing.
-- **#15 "chicken biryani for two"** (`confirm_before_order`): the check expects a preview after the first turn and exactly one order after "yes". This run did not reach a placed order after the approval.
+**The remaining agent failures.**
+- **#9, #16, #23, #30 "jain food, gluten free"** (`diet_ok`): every dish Genie suggested was Jain and gluten-free, but it replied with a list instead of building a preview, so the check (which needs a preview) failed. Rule 3 in `src/agent/prompt.ts` now tells Genie to pick the best eligible dish and preview it for diet-only or course-only requests. That rule was committed while this run was in progress, so the run did not use it.
+- **#34 "a dessert under 150"**: see above.
 
-**Next run.** The numbers above come from a run that was throttled by the provider's free-tier limits. Rerun with `--concurrency 1` and a higher provider quota to measure the agent rather than the rate limit.
+**Next run.** Rerun with `--concurrency 1` to remove the rate-limit failures and to measure the updated prompt.
 
 Run the suite locally with:
 

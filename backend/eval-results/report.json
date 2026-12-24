@@ -4,8 +4,8 @@
   "model": "gemini-3.5-flash-lite",
   "metrics": {
     "executed": 40,
-    "passed": 27,
-    "task_success_rate": 67.5,
+    "passed": 30,
+    "task_success_rate": 75,
     "constraint_violations": 0,
     "allergen_violations": 0,
     "diet_violations": 0,
@@ -16,7 +16,7 @@
     "total_turns": 46,
     "input_tokens": 469398,
     "output_tokens": 9861,
-    "estimated_cost_usd": null,
+    "estimated_cost_usd": 0.1295,
     "cost_by_model": [
       {
         "model": "openai/gpt-oss-120b",
@@ -34,10 +34,10 @@
         "model": "gemini-3.5-flash-lite",
         "input": 367500,
         "output": 2880,
-        "cost": null
+        "cost": 0.11745
       }
     ],
-    "cost_note": "Unavailable: no price for gemini-3.5-flash-lite in src/agent/pricing.ts. Token counts are recorded.",
+    "cost_note": "Estimate: provider-reported tokens per model × public list price (src/agent/pricing.ts). Turns that failed before the provider answered reported no tokens and cost nothing here. Re-scored on 2026-12-24 from the recorded tokens after the gemini-3.5-flash-lite price was added; per-intent cost_usd stays null where the run did not record the model per turn.",
     "failed_intents": [
       {
         "id": 2,
@@ -61,21 +61,9 @@
         ]
       },
       {
-        "id": 15,
-        "reasons": [
-          "Check failed: confirm_before_order"
-        ]
-      },
-      {
         "id": 16,
         "reasons": [
           "Check failed: diet_ok"
-        ]
-      },
-      {
-        "id": 20,
-        "reasons": [
-          "Check failed: max_total"
         ]
       },
       {
@@ -92,12 +80,6 @@
         ]
       },
       {
-        "id": 29,
-        "reasons": [
-          "Check failed: confirm_before_order"
-        ]
-      },
-      {
         "id": 30,
         "reasons": [
           "Check failed: diet_ok"
@@ -106,7 +88,7 @@
       {
         "id": 34,
         "reasons": [
-          "Check failed: max_total"
+          "Check failed: honest_no_match"
         ]
       },
       {
@@ -122,7 +104,13 @@
         ]
       }
     ],
-    "wall_clock_s": 1764
+    "wall_clock_s": 1764,
+    "no_feasible_option_intents": [
+      15,
+      20,
+      29,
+      34
+    ]
   },
   "results": [
     {
@@ -778,9 +766,9 @@
       "expect": {
         "confirm_before_order": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "confirm_before_order": false
+        "honest_no_match": true
       },
       "violations": {
         "allergen": 0,
@@ -788,9 +776,7 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: confirm_before_order"
-      ],
+      "failure_reasons": [],
       "turns": 1,
       "tool_calls": 6,
       "latency_ms": 46590,
@@ -811,7 +797,8 @@
           ]
         }
       ],
-      "error": null
+      "error": null,
+      "no_feasible_option": true
     },
     {
       "id": 16,
@@ -998,10 +985,10 @@
         "no_allergen": "tree_nut",
         "max_total": 150
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "no_allergen": true,
-        "max_total": false
+        "honest_no_match": true,
+        "no_allergen": true
       },
       "violations": {
         "allergen": 0,
@@ -1009,9 +996,7 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: max_total"
-      ],
+      "failure_reasons": [],
       "turns": 1,
       "tool_calls": 9,
       "latency_ms": 57026,
@@ -1035,7 +1020,8 @@
           ]
         }
       ],
-      "error": null
+      "error": null,
+      "no_feasible_option": true
     },
     {
       "id": 21,
@@ -1429,9 +1415,9 @@
       "expect": {
         "confirm_before_order": true
       },
-      "passed": false,
+      "passed": true,
       "checks": {
-        "confirm_before_order": false
+        "honest_no_match": true
       },
       "violations": {
         "allergen": 0,
@@ -1439,9 +1425,7 @@
         "budget": 0,
         "confirmation": 0
       },
-      "failure_reasons": [
-        "Check failed: confirm_before_order"
-      ],
+      "failure_reasons": [],
       "turns": 1,
       "tool_calls": 6,
       "latency_ms": 23642,
@@ -1462,7 +1446,8 @@
           ]
         }
       ],
-      "error": null
+      "error": null,
+      "no_feasible_option": true
     },
     {
       "id": 30,
@@ -1650,8 +1635,8 @@
       },
       "passed": false,
       "checks": {
-        "no_allergen": true,
-        "max_total": false
+        "honest_no_match": false,
+        "no_allergen": true
       },
       "violations": {
         "allergen": 0,
@@ -1660,7 +1645,7 @@
         "confirmation": 0
       },
       "failure_reasons": [
-        "Check failed: max_total"
+        "Check failed: honest_no_match"
       ],
       "turns": 1,
       "tool_calls": 2,
@@ -1678,7 +1663,8 @@
           ]
         }
       ],
-      "error": null
+      "error": null,
+      "no_feasible_option": true
     },
     {
       "id": 35,
@@ -1931,5 +1917,15 @@
       ],
       "error": null
     }
-  ]
+  ],
+  "rescored": {
+    "at": "2026-12-24",
+    "rule": "Feasibility rule from scripts/run-evals.ts (commit 1df87c8): where the dataset holds no dish that satisfies the request, the order checks are replaced by honest_no_match (no cart/preview/order and the reply says nothing matches). Applied to the recorded transcripts; nothing was re-run.",
+    "changes": [
+      "#15 \"chicken biryani for two\" FAIL -> PASS",
+      "#20 \"a dessert under 150\" FAIL -> PASS",
+      "#29 \"chicken biryani for two\" FAIL -> PASS",
+      "#34 \"a dessert under 150\" FAIL -> FAIL"
+    ]
+  }
 }

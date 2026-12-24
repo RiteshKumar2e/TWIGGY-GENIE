@@ -55,5 +55,6 @@ for (const mesh of doc.getRoot().listMeshes()) for (const p of mesh.listPrimitiv
 }
 for (const m of doc.getRoot().listMaterials()) m.setBaseColorTexture(null).setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null).setEmissiveTexture(null);
 for (const t of doc.getRoot().listTextures()) t.dispose();
-await doc.transform(prune(), meshopt({ encoder: MeshoptEncoder }));
+// keepAttributes: the UVs stay although the textures are gone (the shared full-model materials sample them).
+await doc.transform(prune({ keepAttributes: true }), meshopt({ encoder: MeshoptEncoder }));
 await io.write(out, doc);

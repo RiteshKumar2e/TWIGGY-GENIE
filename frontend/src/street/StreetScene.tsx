@@ -27,6 +27,8 @@ type CameraApi = StreetEngine;
 const SLOW_MS = 25_000;
 /** After this long the load is declared failed (the data loader's own deadline is 40 s). */
 const GIVE_UP_MS = 65_000;
+/** Background re-downloads of missing street data before the scene settles for what it has. */
+const RECHECKS = 5;
 /** More context losses than this within LOSS_WINDOW_MS: the GPU is not coping, stay on the map. */
 const MAX_LOSSES = 3;
 const LOSS_WINDOW_MS = 60_000;
@@ -190,6 +192,40 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, []);
+
+  // Drawn without (some of) its map data, e.g. a network blip at load time that never fired
+  // 'online': keep fetching the data quietly in the background (30 s, then 60 s, up to 120 s apart)
+  // and rebuild the scene only once it has arrived, so a working scene is never torn down for nothing.
+  // At most RECHECKS tries per scene (a place may simply have no mapped buildings).
+  const thin = status.status === 'ready' && Boolean(status.notice && /could not be loaded/.test(status.notice));
+  useEffect(() => {
+    if (!thin) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let release = () => {};
+    let tries = 0;
+    const tryAgain = (wait: number) => {
+      if (++tries > RECHECKS) return;
+      timer = setTimeout(() => {
+        const route = live.current.route?.coordinates as Array<[number, number]> | undefined;
+        if (stop || !route || route.length < 2) return;
+        const job = loadStreetData(route);
+        release = job.unlisten;
+        void job.promise.then((d) => {
+          release();
+          if (stop) return;
+          if (d.roads.length > 0 && d.buildings.length > 0) setAttempt((a) => a + 1);
+          else tryAgain(Math.min(wait * 2, 120_000));
+        });
+      }, wait);
+    };
+    tryAgain(30_000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      release();
+    };
+  }, [thin, attempt]);
 
   const pick = (m: UiCamera) => {
     setMode(m);

@@ -11,7 +11,7 @@
  * expire quickly so a retry, or the browser coming back online, fetches afresh.
  */
 import { buildingsUrl } from '../lib/buildings';
-import type { DataAbort, DataProgress, DataRequest, DataResult } from './data.worker';
+import type { DataAbort, DataFlush, DataProgress, DataRequest, DataResult } from './data.worker';
 import { fetchRetry } from './fetchRetry';
 import { metresPerDegree } from './geo';
 
@@ -20,6 +20,8 @@ const TILEJSON = 'https://tiles.openfreemap.org/planet';
 export const CORRIDOR = 140;
 /** Hard ceiling for the whole download: the scene opens by then whatever happened. */
 const DEADLINE_MS = 40_000;
+/** After the deadline, how long the worker gets to hand over what it has. */
+const FLUSH_MS = 3_000;
 /** Routes kept in memory (each holds thousands of footprints). */
 const MAX_ENTRIES = 3;
 /** A partial result (some tiles failed) or the demo fallback is reused only this long. */
@@ -167,6 +169,7 @@ function start(key: string, route: LngLat[], focus?: number): Entry {
       settled = true;
       entry.settled = true;
       clearTimeout(deadline);
+      clearTimeout(flushTimer);
       worker?.terminate();
       worker = null;
       if (ctl.signal.aborted || d.roads.length === 0) {
@@ -187,7 +190,16 @@ function start(key: string, route: LngLat[], focus?: number): Entry {
       const demo = await demoFallback(route, streetOrigin(route), ctl.signal);
       finish(demo ?? empty(errors));
     };
-    const deadline = setTimeout(() => void fallback(['map data timed out']), DEADLINE_MS);
+    // Deadline: take what the worker has so far (roads that arrived are worth showing); only when
+    // it has nothing, or does not answer within FLUSH_MS, fall back to the demo street / route only.
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = setTimeout(() => {
+      if (settled || fellBack) return;
+      if (!worker) return void fallback(['map data timed out']);
+      say('Map data is slow: opening with what has loaded…');
+      worker.postMessage({ flush: true } satisfies DataFlush);
+      flushTimer = setTimeout(() => void fallback(['map data timed out']), FLUSH_MS);
+    }, DEADLINE_MS);
     ctl.signal.addEventListener('abort', () => {
       worker?.postMessage({ abort: true } satisfies DataAbort);
       finish(empty(['cancelled']));

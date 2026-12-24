@@ -251,6 +251,20 @@ describe('restaurant pickup', () => {
     expect(computeTracking(inputs({ pickupMs: PICK }), T0 + PICK + LEG + 1).state).toBe('at_door');
   });
 
+  it('never shows more distance left once the ride starts than during the pickup', () => {
+    // OSRM's reported distance can differ from the drawn geometry (seen live: 9.09 km at the
+    // restaurant, then 9.11 km a moment into the ride). Both phases must measure the same way.
+    const geomKm = cumulativeKm(ROUTE).at(-1)!;
+    for (const routeKm of [geomKm * 0.98, geomKm * 1.03]) {
+      const pickup = computeTracking(inputs({ pickupMs: PICK, routeKm }), T0 + 29_000);
+      const ride = computeTracking(inputs({ pickupMs: PICK, routeKm }), T0 + PICK + 1_000);
+      expect(pickup.state).toBe('at_restaurant');
+      expect(ride.state).toBe('in_transit');
+      expect(ride.remaining_distance_km!).toBeLessThanOrEqual(pickup.remaining_distance_km!);
+      expect(pickup.remaining_distance_km!).toBeCloseTo(geomKm, 1);
+    }
+  });
+
   it('emits one PICKUP_UPDATED per phase change, then DELIVERY_STARTED when the ride begins', () => {
     const a = computeTracking(inputs({ pickupMs: PICK }), T0 + 1_000);
     const b = computeTracking(inputs({ pickupMs: PICK }), T0 + 2_000);

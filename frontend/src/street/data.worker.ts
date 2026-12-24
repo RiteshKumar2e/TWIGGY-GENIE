@@ -27,6 +27,11 @@ export interface DataRequest {
 }
 /** [ux] Sent by the loader to cancel a download (route changed, page closed). */
 export interface DataAbort { abort: true }
+/**
+ * Sent by the loader when its deadline passes: reply now with whatever has loaded so far (marked
+ * partial) and stop, so roads that did arrive are used instead of being thrown away.
+ */
+export interface DataFlush { flush: true }
 export interface RoadLine { cls: RoadClass; oneway: boolean; bridge: boolean; pts: number[] }
 export interface BuildingFoot {
   id: string;
@@ -81,10 +86,22 @@ async function fetchTile(url: string, signal: AbortSignal): Promise<VectorTile |
   return new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer())));
 }
 let current: AbortController | null = null;
+/** What the running download has collected so far (for a flush). */
+let snapshot: (() => DataResult) | null = null;
 
-self.onmessage = async (ev: MessageEvent<DataRequest | DataAbort>) => {
+self.onmessage = async (ev: MessageEvent<DataRequest | DataAbort | DataFlush>) => {
   if ('abort' in ev.data) {
     current?.abort(new DOMException('Cancelled', 'AbortError'));
+    snapshot = null;
+    return;
+  }
+  if ('flush' in ev.data) {
+    const take = snapshot;
+    snapshot = null;
+    current?.abort(new DOMException('Deadline', 'AbortError'));
+    const res: DataResult = take ? take() : { id: 0, roads: [], buildings: [], shops: [], errors: [] };
+    res.errors = [...res.errors, 'timed out: partial street data'];
+    (self as unknown as Worker).postMessage(res);
     return;
   }
   const req = ev.data;
@@ -241,6 +258,7 @@ self.onmessage = async (ev: MessageEvent<DataRequest | DataAbort>) => {
 
   // ---- Buildings (Overture) ----
   const buildings: BuildingFoot[] = [];
+  snapshot = () => ({ id: req.id, roads: [...roads], buildings: [...buildings], shops: [...shops], errors: [...errors] });
   let buildingsDone: Promise<unknown> = Promise.resolve();
   if (req.buildings) {
     const pm = new PMTiles(req.buildings);
@@ -292,7 +310,8 @@ self.onmessage = async (ev: MessageEvent<DataRequest | DataAbort>) => {
   }
 
   await Promise.all([roadsDone, buildingsDone]);
-  if (signal.aborted) return; // [ux] cancelled: the loader has already moved on
+  if (signal.aborted) return; // [ux] cancelled or flushed: the loader has already moved on
+  snapshot = null;
   const res: DataResult = { id: req.id, roads, buildings, shops, errors };
   (self as unknown as Worker).postMessage(res);
 };

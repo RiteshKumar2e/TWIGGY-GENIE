@@ -1,7 +1,7 @@
 // End-to-end: the REAL app (not the lab). Demo login through the UI, a fresh pay-at-door order
 // through the real API (cart → preview → checkout), then the tracking page recorded until DELIVERED.
 // Every 5 s: the server's tracking snapshot + the page's status text; a screenshot on every change.
-// Usage: node order-e2e.cjs <outDir> <appUrl> <apiUrl> [maxMinutes] [width height]
+// Usage: node order-e2e.cjs <outDir> <appUrl> <apiUrl> [maxMinutes] [width height]   (PLACE_ONLY=1: place and exit)
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -58,6 +58,8 @@ const log = (...a) => { const s = `[${new Date().toISOString().slice(11, 19)}] $
   const orderId = placed.order.id ?? placed.order.order_id;
   log('order placed', orderId, placed.restaurant, placed.dish, 'total', placed.total);
   fs.writeFileSync(path.join(out, 'order.json'), JSON.stringify(placed, null, 1));
+  // PLACE_ONLY=1: just place the order (e.g. to record it with street3d-e2e.cjs) and stop.
+  if (process.env.PLACE_ONLY === '1') { log('placed only', orderId); await ctx.close(); await browser.close(); return; }
 
   // 3. Tracking page, recorded until delivered.
   await page.goto(`${app}/orders/${orderId}/track?streetdebug`);

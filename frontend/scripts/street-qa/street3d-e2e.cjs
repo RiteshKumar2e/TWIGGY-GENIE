@@ -2,7 +2,7 @@
 // Demo login through the UI, open /orders/<id>/track, click "Street view (3D)". Every 2 s: the
 // engine's rider line (state · stop reason · speed · next signal), the page's status text and the
 // server's tracking state; screenshots on stop-reason / signal / state changes and every 60 s.
-// Usage: node street3d-e2e.cjs <outDir> <appUrl> <apiUrl> <orderId> [maxMinutes] [width height]
+// Usage: node street3d-e2e.cjs <outDir> <appUrl> <apiUrl> <orderId> [maxMinutes] [width height]   (STALL_BUILDINGS=<s>)
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +18,18 @@ const log = (...a) => { const s = `[${new Date().toISOString().slice(11, 19)}] $
   page.on('pageerror', (e) => errors.push({ t: Date.now(), kind: 'pageerror', msg: String(e) }));
   page.on('console', (m) => { if (m.type() === 'error') errors.push({ t: Date.now(), kind: 'console', msg: m.text() }); });
   page.on('requestfailed', (r) => { if (!/stream/.test(r.url())) errors.push({ t: Date.now(), kind: 'requestfailed', msg: `${r.method()} ${r.url()} ${r.failure()?.errorText}` }); });
+  // STALL_BUILDINGS=<seconds>: building tiles hang for that long, then load normally: reproduces a
+  // slow / dropped network at load time (the scene must open with the roads, then add the buildings).
+  const stall = Number(process.env.STALL_BUILDINGS || 0);
+  if (stall > 0) {
+    const t0 = Date.now();
+    await ctx.route(/buildings\.pmtiles/, async (r) => {
+      const wait = t0 + stall * 1000 - Date.now();
+      if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+      await r.continue().catch(() => {});
+    });
+    log('stalling building tiles for', stall, 's');
+  }
   await page.goto(`${app}/login`);
   await page.getByRole('button', { name: 'Explore Demo Account' }).click();
   await page.waitForURL(/dashboard/, { timeout: 60000 });

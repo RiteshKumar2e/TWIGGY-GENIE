@@ -21,7 +21,7 @@ let current: DisplayedRider | null = null;
 
 /** Distance left along the route: km with one decimal far out, metres near the door, never "0.0 km". */
 export function fmtRemaining(m: number): string {
-  if (m >= 1000) return `${(m / 1000).toFixed(1)} km`;
+  if (m >= 995) return `${(m / 1000).toFixed(1)} km`; // (995 m and up would round to "1000 m")
   if (m >= 100) return `${Math.round(m / 10) * 10} m`;
   return `${Math.max(1, Math.round(m))} m`;
 }

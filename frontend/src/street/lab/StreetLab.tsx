@@ -13,13 +13,14 @@
  *   &streetdebug                         debug hooks (window.__streetEngine, __streetMotionLog, …)
  * Route geometry: OSRM on OpenStreetMap data (© OpenStreetMap contributors, ODbL) — fixtures/labRoute.json.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Tracking } from '../../lib/types';
 import { PICKUP_PHASES, PICKUP_SECONDS } from '../../lib/pickup';
 import { HANDOVER_PHASES, HANDOVER_SECONDS } from '../../lib/handover';
 import { cumulativeKm, distanceAtProgress, timeProfile, type LngLat } from '../../lib/route';
-import { startStreet, type MotionSnapshot, type StreetEngine } from '../engine';
+import { startStreet, type MotionSnapshot, type RiderFix, type StreetEngine } from '../engine';
+import { RouteOverview } from '../RouteOverview';
 import fixture from '../fixtures/labRoute.json';
 
 const q = new URLSearchParams(location.search);
@@ -124,6 +125,10 @@ function Lab() {
   const clockRef = useRef(new LabClock());
   const tlRef = useRef(timeline(Date.now()));
   const eng = useRef<StreetEngine | null>(null);
+  const sink = useRef<((r: RiderFix) => void) | null>(null);
+  const register = useCallback((fn: ((r: RiderFix) => void) | null) => {
+    sink.current = fn;
+  }, []);
   const [status, setStatus] = useState('loading');
   const [info, setInfo] = useState<{ m: MotionSnapshot | null; state: string; speed: number; paused: boolean; vt: number }>({ m: null, state: '', speed: 1, paused: false, vt: 0 });
 
@@ -139,6 +144,7 @@ function Lab() {
       customerKind: 'neutral',
       onStatus: (s) => setStatus(s.status + (s.message ? `: ${s.message}` : '')),
       timeScale: () => (clock.paused ? 0 : clock.speed),
+      onRider: (r) => sink.current?.(r),
     });
     eng.current = e;
     (window as unknown as { __lab?: unknown }).__lab = {
@@ -166,6 +172,7 @@ function Lab() {
   return (
     <div className="fixed inset-0 bg-[#cfdbe4]">
       <div ref={box} className="absolute inset-0" />
+      {status === 'ready' && <RouteOverview tracking={tracking(c.now(), tl)} register={register} debug={q.has('streetdebug')} />}
       <div className="absolute left-2 top-2 z-10 flex max-w-[95vw] flex-wrap gap-1" id="lab-controls">
         <span className="rounded bg-amber-500 px-2 py-1 text-xs font-semibold text-black">STREET LAB (dev) · simulated</span>
         <button className={btn} onClick={() => (c.paused = !c.paused)}>{info.paused ? 'Resume' : 'Pause'}</button>

@@ -25,7 +25,7 @@ import { buildRider } from '../components/riderModel';
 import { customerHumanId, loadHuman, warmUp, type Human } from '../components/humans';
 import type { DataResult } from './data.worker';
 import { CORRIDOR, loadStreetData } from './streetData';
-import { at, buildNetwork, redLeft, signalState, type Junction, type Lane, type Network, type V2 } from './network';
+import { approachPhaseA, at, buildNetwork, redLeft, signalState, type Junction, type Lane, type Network, type V2 } from './network';
 import { buildRoads, KERB } from './roads';
 import { accessPath, buildBuildings, pathLeg, type BuildingsResult } from './buildings'; // [city] accessPath, pathLeg
 import { addScatter, planScatter, SolidGrid } from './scatter';
@@ -36,7 +36,7 @@ import { pbr, disposeTextures } from './materials';
 import { disposeAssets } from './assets';
 import { angleDelta, damp } from './coords';
 import { buildRiderPath, buildRouteModel, type RiderPath } from './riderRoute';
-import { RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
+import { FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
 import { SimClock } from './simClock';
 import { CameraRig, type CameraMode, type CameraState } from './camera';
 import { attachDebugOverlay, debugOn } from './debugOverlay'; // [city]
@@ -65,6 +65,11 @@ export interface StreetOptions {
   customerKind: 'man' | 'woman' | 'neutral';
   onStatus: (s: { status: 'loading' | 'ready' | 'error'; message?: string; notice?: string }) => void;
   onStats?: (s: StreetStats) => void;
+  /**
+   * The displayed rider, about ten times a second: the one position the route overview and the 3D
+   * view share (it stops at a red light together with the scooter, never runs on with the server).
+   */
+  onRider?: (r: RiderFix) => void;
   /** Dev street lab only: simulation speed (0 = paused). Production never passes it (always 1). */
   timeScale?: () => number;
 }
@@ -105,6 +110,22 @@ export interface StreetEngine {
 }
 
 /** Duck-typed extras a richer rider rig may offer (rider agent): used only when present. */
+/** Where the displayed rider is, for the route overview and the dev debug overlay. */
+export interface RiderFix {
+  lng: number;
+  lat: number;
+  /** Share of the route behind the rider (0..1), along the same path the scooter rides. */
+  frac: number;
+  /** Metres of road left to the door. */
+  remainingM: number;
+  /** m/s */
+  speed: number;
+  /** Motion state (cruise, signal, follow, filter, curve, catchup, idle, real). */
+  state: string;
+  /** Next signal-controlled stop line on the rider's path. */
+  signal: { id: number; state: 'green' | 'amber' | 'red'; distM: number } | null;
+}
+
 type RiderExtras = Partial<{
   update: (dt: number, s: { speed: number; steer: number; lean: number; braking: boolean }) => void;
   boxAnchor: () => THREE.Object3D | THREE.Vector3;
@@ -533,7 +554,9 @@ export function startStreet(o: StreetOptions): StreetEngine {
       }
       const tArr = lo / 1000;
       const red = hashStr(`${j.id}:${rm.version}`) % 2 === 0;
-      const u = red ? 40 - (6 + ((j.id * 7) % 5)) : 5;
+      // The rider's approach (route leg from its lower-s side) may run in phase A or B (network.approachPhaseA).
+      const pa = approachPhaseA(j, net.route, arm.s, arm.r, -1);
+      const u = (red ? 40 - (6 + ((j.id * 7) % 5)) : 5) + (pa ? 0 : 20);
       j.offset = u - (((tArr % 40) + 40) % 40);
     }
     return true;
@@ -552,6 +575,7 @@ export function startStreet(o: StreetOptions): StreetEngine {
   let fps = 60;
   let slowFor = 0;
   let statsAt = 0;
+  let riderAt = 0;
   let phase = '';
   let snap: MotionSnapshot | null = null;
   let logAt = 0;
@@ -942,6 +966,27 @@ export function startStreet(o: StreetOptions): StreetEngine {
       slowFor = 0;
     }
 
+    if (o.onRider && now - riderAt > 100) {
+      riderAt = now;
+      const rp = rider.root.position;
+      const ll = rm.frame.toLngLat(rp.x, rp.z);
+      const len = path ? path.len : 0;
+      const l = path ? motion.l : 0;
+      let signal: RiderFix['signal'] = null;
+      if (path) {
+        const st = pathStops.find((p) => p.l >= l + FRONT - 1);
+        if (st) signal = { id: st.junction.id, state: signalState(st.junction, st.phaseA, serverT), distM: st.l - (l + FRONT) };
+      }
+      o.onRider({
+        lng: ll[0],
+        lat: ll[1],
+        frac: len > 0 ? Math.min(1, l / len) : frac,
+        remainingM: len > 0 ? Math.max(0, len - l) : Math.max(0, (1 - frac) * rm.totalKm * 1000),
+        speed,
+        state: motion.state,
+        signal,
+      });
+    }
     if (now - statsAt > 1000) {
       statsAt = now;
       const info = renderer.info;

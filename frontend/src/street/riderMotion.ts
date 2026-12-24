@@ -12,9 +12,9 @@
  *  - it may fall behind (signals, queues, curves) by at most a lag budget, then catches up at a bounded
  *    speed. The budget is the smaller of LAG_CAP_SEC seconds of the server's speed and what can still be
  *    recovered before the server's arrival time (so it is fully caught up when the hand-over starts);
- *  - past the budget it takes the least-bad realistic option: it filters between lanes past queued
- *    cars and two-wheelers (Indian two-wheeler practice) and, only if a red light would push it beyond
- *    the budget, proceeds slowly through the junction (cross traffic yields to it; counted in stats);
+ *  - past the budget it filters between lanes past queued cars and two-wheelers (Indian two-wheeler
+ *    practice). It NEVER crosses a stop line on red: a red light is waited out whatever the lag (the
+ *    stop line is a hard clamp on the front of the scooter, so no frame step can carry it over);
  *  - beyond LAG_CUT (tab asleep, server jump) it resynchronises outright: no fast-forward, no replay.
  *  - when the server says the delivery is NOT simulated (real GPS), the rider follows the authority only
  *    and traffic has to give way (motion never alters a real position for decoration).
@@ -100,8 +100,7 @@ export class RiderMotion {
   private init = false;
   private waitBehind = 0;
   private clearFor = 0;
-  private latch = new Map<number, 'stop' | 'go' | 'creep'>();
-  private lastStopId = -1;
+  private latch = new Map<number, 'stop' | 'go'>();
   private stoppedAtRed = false;
 
   /** Jump to the authority (first frame, long gap, server jump). Never replays anything. */
@@ -169,31 +168,23 @@ export class RiderMotion {
     const stop = env.stopAhead(this.l + FRONT - 1);
     // Signal decision, latched per stop line so the rider never dithers at amber.
     let stopLine = Infinity;
-    let creep = false;
     if (stop) {
       const d = stop.l - STOP_MARGIN - front;
       let dec = this.latch.get(stop.id);
       if (stop.state === 'green') {
-        if (dec !== 'creep') dec = undefined;
+        dec = undefined;
         this.latch.delete(stop.id);
       } else if (stop.state === 'amber') {
         if (dec === undefined) dec = d > (this.v * this.v) / (2 * bComf) ? 'stop' : 'go';
       } else {
-        // Red. Wait unless the wait would push the rider past its budget (then the least-bad option).
-        const affordable = vRef > 0.5 ? (budget - Math.max(0, lag)) / vRef : Infinity;
-        if (dec === undefined || dec === 'go') {
-          // Committed on amber and too close to stop comfortably: clear the junction.
-          if (dec === 'go' && d < (this.v * this.v) / (2 * bHard) + 1) dec = 'go';
-          else dec = env.moving && stop.redLeft > affordable + 1 && pressure > 0.6 ? 'creep' : 'stop';
-        }
+        // Red: always wait at the line, however far behind the server that leaves the rider (it
+        // catches up afterwards at a bounded speed). The only exception is legal: a rider who
+        // committed on amber and is already too close to stop even with hard braking clears the junction.
+        if (dec === 'go' && d < (this.v * this.v) / (2 * bHard) + 1) dec = 'go';
+        else dec = 'stop';
       }
       if (dec) this.latch.set(stop.id, dec);
       if (dec === 'stop') stopLine = stop.l - STOP_MARGIN;
-      if (dec === 'creep') {
-        creep = true;
-        if (stop.id !== this.lastStopId) this.stats.redCreeps++;
-        this.lastStopId = stop.id;
-      }
     }
 
     // ── Filtering decision. ──
@@ -257,8 +248,6 @@ export class RiderMotion {
           state = 'signal';
         }
       }
-      // Creeping through a red only near the junction (cross traffic yields to the rider's corridor).
-      if (creep && stop && stop.l - fr < 25) vDes = Math.min(vDes, 4);
       if (lead) {
         const g = leadRear - fr - S0 - this.v * T_HEAD * 0.5;
         const vl = Math.sqrt(Math.max(0, lead.speed * lead.speed + 2 * bComf * 0.85 * Math.max(0, g)));

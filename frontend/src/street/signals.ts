@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { prepare } from './assets';
-import { at, signalState, type Junction, type Network } from './network';
+import { approachPhaseA, at, signalState, type Junction, type Network } from './network';
 import { KERB } from './roads';
 
 interface Head { junction: Junction; phaseA: boolean; red: THREE.MeshStandardMaterial; amber: THREE.MeshStandardMaterial; green: THREE.MeshStandardMaterial }
@@ -63,7 +63,7 @@ export async function buildSignals(net: Network): Promise<Signals> {
           });
           return found ?? new THREE.MeshStandardMaterial();
         };
-        heads.push({ junction: j, phaseA: road === j.axis, red: lamp(/^red/i), amber: lamp(/^yellow/i), green: lamp(/^green/i) });
+        heads.push({ junction: j, phaseA: approachPhaseA(j, road, arm.s, arm.r, sgn as -1 | 1), red: lamp(/^red/i), amber: lamp(/^yellow/i), green: lamp(/^green/i) });
         group.add(obj);
       }
     }

@@ -145,7 +145,18 @@ export class Human {
   }
 
   /** Pose from a blend of clips at given times (weights are normalised). */
+  /** Every bone's local transform as the mixer last left it (see pose). */
+  private rest: Array<{ b: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }> | null = null;
+
   pose(layers: Layer[]) {
+    // three.js writes a bone only when the clip's value differs from the one it wrote last time. A
+    // held pose (same clip, same time) would then keep every edit made on top of it (rig turns, finger
+    // curls) and the next edit would add to it, frame after frame: a rider folding over the bars. So
+    // first put every bone back as the mixer left it, then let the mixer apply what changed.
+    if (this.rest) for (const r of this.rest) {
+      r.b.quaternion.copy(r.q);
+      r.b.position.copy(r.p);
+    }
     let total = 0;
     for (const l of layers) total += Math.max(0, l.weight);
     for (const a of this.actions.values()) a.enabled = false;
@@ -162,6 +173,15 @@ export class Human {
     // Walk clips carry their own forward motion; the scene moves the person along its path instead.
     this.hip.position.x = 0;
     this.hip.position.z = 0;
+    if (!this.rest) {
+      this.rest = [];
+      this.root.traverse((o) => {
+        if ((o as THREE.Bone).isBone) this.rest!.push({ b: o, q: o.quaternion.clone(), p: o.position.clone() });
+      });
+    } else for (const r of this.rest) {
+      r.q.copy(r.b.quaternion);
+      r.p.copy(r.b.position);
+    }
   }
 
   /** Turn a skeleton node by `angle` (radians) about a world-space `axis`, on top of its current pose. */

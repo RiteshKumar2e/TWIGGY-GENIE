@@ -7,6 +7,8 @@ function run(opts: {
   vAuth?: number;
   seconds: number;
   stop?: (t: number) => StopInfo | null;
+  /** Several stop lines: the first one at or after l. */
+  stops?: (t: number, l: number) => StopInfo | null;
   lead?: (t: number, lFront: number) => LeadInfo | null;
   busy?: (t: number, l: number) => boolean;
   canFilter?: boolean;
@@ -34,6 +36,7 @@ function run(opts: {
       len,
       vLimit: opts.vLimit ?? (() => 60),
       stopAhead: (l) => {
+        if (opts.stops) return opts.stops(t, l);
         const s = opts.stop?.(t) ?? null;
         return s && s.l >= l ? s : null;
       },
@@ -130,5 +133,94 @@ describe('RiderMotion', () => {
     const { log } = run({ seconds: 40, simulated: false, stop: () => red });
     const late = log.filter((p) => p.t > 5);
     for (const p of late) expect(Math.abs(p.lAuth - p.l)).toBeLessThan(1.5);
+  });
+
+  // ── Red-light compliance: the scooter's front never passes a stop line while it is red. ──
+  /** Signal with a 40 s cycle: green 0–16, amber 16–19, red 19–40 (shifted by `offset`). */
+  const phase = (t: number, offset: number): StopInfo['state'] => {
+    const u = (((t + offset) % 40) + 40) % 40;
+    return u < 16 ? 'green' : u < 19 ? 'amber' : 'red';
+  };
+  const redLeftAt = (t: number, offset: number) => {
+    const u = (((t + offset) % 40) + 40) % 40;
+    return u >= 19 ? 40 - u : 0;
+  };
+  /** Every logged step where a red line is behind the front of the scooter (a violation). */
+  const violations = (log: Array<{ t: number; l: number }>, lines: Array<{ l: number; offset: number }>) => {
+    const bad: string[] = [];
+    let prev = 0;
+    for (const p of log) {
+      for (const ln of lines) {
+        // Crossed during this step while red (it may only cross on green/amber).
+        if (prev + FRONT <= ln.l && p.l + FRONT > ln.l + 1e-6 && phase(p.t, ln.offset) === 'red') bad.push(`t=${p.t.toFixed(2)} line ${ln.l}`);
+      }
+      prev = p.l;
+    }
+    return bad;
+  };
+
+  it('waits out an already-red light even with fast demo timing (never creeps through)', () => {
+    const line = 600;
+    const red = (t: number) => t > 5 && t < 30;
+    const { m, log } = run({ vAuth: 36, len: 5400, seconds: 60, stop: (t) => ({ l: line, state: red(t) ? 'red' : 'green', redLeft: red(t) ? 30 - t : 0, id: 1 }) });
+    for (const p of log.filter((q) => red(q.t))) expect(p.l + FRONT).toBeLessThanOrEqual(line + 1e-6);
+    expect(m.stats.redStops).toBe(1);
+    expect(m.stats.redCreeps).toBe(0);
+  });
+
+  it('stops when the light turns from green to red during the approach', () => {
+    const line = 300;
+    // Green until t = 38 (the rider is ~40 m short then at 7 m/s), amber 38–41, red 41–70.
+    const st = (t: number): StopInfo => ({ l: line, state: t < 38 ? 'green' : t < 41 ? 'amber' : t < 70 ? 'red' : 'green', redLeft: t >= 41 && t < 70 ? 70 - t : 0, id: 3 });
+    const { log } = run({ seconds: 90, stop: st });
+    for (const p of log.filter((q) => q.t >= 41 && q.t < 70)) expect(p.l + FRONT).toBeLessThanOrEqual(line + 1e-6);
+    const waited = log.filter((q) => q.t > 45 && q.t < 69 && q.v < 0.05);
+    expect(waited.length).toBeGreaterThan(60 * 20); // stationary for (nearly) the whole red
+    // Then it goes again after green.
+    expect(log.at(-1)!.l + FRONT).toBeGreaterThan(line + 20);
+  });
+
+  it('never crosses a red line at a low frame rate (large time steps)', () => {
+    const lines = [{ l: 350, offset: 0 }, { l: 900, offset: 13 }];
+    const stops = (t: number, l: number): StopInfo | null => {
+      const ln = lines.find((x) => x.l >= l);
+      return ln ? { l: ln.l, state: phase(t, ln.offset), redLeft: redLeftAt(t, ln.offset), id: ln.l } : null;
+    };
+    for (const fps of [4, 10, 30]) {
+      const { log } = run({ seconds: 200, len: 1400, fps, stops });
+      expect(violations(log, lines)).toEqual([]);
+      expect(log.at(-1)!.l).toBeGreaterThan(1300); // and it still gets there
+    }
+  });
+
+  it('obeys several consecutive signals and only crosses on green or a committed amber', () => {
+    const lines = [150, 420, 700, 1000, 1350].map((l, i) => ({ l, offset: i * 11 }));
+    const stops = (t: number, l: number): StopInfo | null => {
+      const ln = lines.find((x) => x.l >= l);
+      return ln ? { l: ln.l, state: phase(t, ln.offset), redLeft: redLeftAt(t, ln.offset), id: ln.l } : null;
+    };
+    const { m, log } = run({ seconds: 320, len: 1600, stops });
+    expect(violations(log, lines)).toEqual([]);
+    expect(m.stats.redStops).toBeGreaterThan(0);
+    expect(log.at(-1)!.l).toBeGreaterThan(1550);
+  });
+
+  it('does not stop for a perpendicular signal (no stop line on its own path)', () => {
+    // The cross street's red is not on the rider's path: stopAhead reports nothing.
+    const { m, log } = run({ seconds: 80, stops: () => null });
+    expect(m.stats.redStops).toBe(0);
+    expect(log.filter((p) => p.t > 10 && p.v < 0.5).length).toBe(0);
+  });
+
+  it('waits behind a car stopped past the line even when the light is green', () => {
+    const line = 250;
+    const carRear = line + 6; // a car blocking the junction exit
+    const { log } = run({
+      seconds: 70,
+      stop: () => ({ l: line, state: 'green', redLeft: 0, id: 9 }),
+      lead: (t, lFront) => (t < 55 && carRear > lFront ? { gap: carRear - lFront, speed: 0, kind: 'car' } : null),
+    });
+    for (const p of log.filter((q) => q.t < 55)) expect(p.l + FRONT).toBeLessThan(carRear);
+    expect(log.at(-1)!.l + FRONT).toBeGreaterThan(carRear + 10); // moves on once it clears
   });
 });

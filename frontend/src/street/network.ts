@@ -427,7 +427,7 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
           if (arm.road !== road) continue;
           const s = dir === 1 ? arm.s : road.len - arm.s;
           const stopAt = s - arm.r - 0.8;
-          if (stopAt > 2) stops.push({ s: stopAt, junction: j, phaseA: road === j.axis });
+          if (stopAt > 2) stops.push({ s: stopAt, junction: j, phaseA: approachPhaseA(j, road, arm.s, arm.r, dir === 1 ? -1 : 1) });
         }
       }
       stops.sort((a, b) => a.s - b.s);
@@ -541,7 +541,7 @@ export function buildNetwork(lines: RoadLine[], routePts: V2[]): Network {
         const p = at(road.pts, road.cum, sz);
         const off = road.hw + Math.max(0.6, road.sw / 2);
         crossings.push({
-          road, s: sz, junction: j, phaseA: road === j.axis,
+          road, s: sz, junction: j, phaseA: approachPhaseA(j, road, arm.s, arm.r, sgn as -1 | 1),
           a: [p.x + p.dz * off, p.z - p.dx * off],
           b: [p.x - p.dz * off, p.z + p.dx * off],
         });
@@ -561,6 +561,34 @@ export const CYCLE = 40;
  * Seconds of red left for traffic in this phase at time t (0 when it is not red): how long people
  * on foot may still safely be on a crossing over that road.
  */
+/**
+ * The signal phase of traffic arriving at junction `j` along `road` from its lower-s side (side −1)
+ * or its higher-s side (side +1). Phases go by DIRECTION, not by road name: a road that turns inside
+ * the junction (the rider's route often does) has two perpendicular legs there, and they must not
+ * share a green. Phase A is the axis road's leg arriving from its lower-s side and every leg within
+ * 45° of that line (both ways); the perpendicular legs are phase B. Two conflicting (crossing)
+ * approaches therefore never get green together, and the stop lines, the zebra crossings and the
+ * lamps all read this one function.
+ */
+export function approachPhaseA(j: Junction, road: Road, armS: number, armR: number, side: -1 | 1): boolean {
+  const legDir = (r: Road, s0: number, rr: number, sd: -1 | 1): V2 => {
+    const s = Math.max(0, Math.min(r.len, s0 + sd * (rr + 6)));
+    const p = at(r.pts, r.cum, s);
+    const dx = p.x - j.x;
+    const dz = p.z - j.z;
+    const l = Math.hypot(dx, dz);
+    if (l > 0.5) return [dx / l, dz / l];
+    const q = at(r.pts, r.cum, s0); // leg too short to measure: the road's own direction there
+    return [q.dx, q.dz];
+  };
+  const ax = j.arms.find((a) => a.road === j.axis) ?? j.arms[0]!;
+  // The axis leg on its lower-s side; if the axis road starts in the junction, its higher-s leg.
+  const axSide: -1 | 1 = ax.s - ax.r - 6 > 0 ? -1 : 1;
+  const a = legDir(ax.road, ax.s, ax.r, axSide);
+  const b = legDir(road, armS, armR, side);
+  return Math.abs(a[0] * b[0] + a[1] * b[1]) > Math.SQRT1_2;
+}
+
 export function redLeft(j: Junction, phaseA: boolean, t: number): number {
   const u = (((t + j.offset) % CYCLE) + CYCLE) % CYCLE;
   if (phaseA) return u >= 19 ? CYCLE - u : 0; // A: green 0–16, amber 16–19, red 19–40

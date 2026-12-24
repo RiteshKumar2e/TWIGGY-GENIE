@@ -1,0 +1,138 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import type { Tracking } from '../lib/types';
+import { along, cumulativeKm, distanceAtProgress, liveProgress, timeProfile, type LngLat } from '../lib/route';
+import type { RiderFix } from './engine';
+
+/**
+ * The route overview under the 3D street view: the whole road route, the restaurant, the door, the
+ * part already ridden and the rider, with distance left, ETA and status. Drawn as SVG (no second map,
+ * no extra requests). The rider marker is the 3D scene's own displayed rider (engine onRider), so both
+ * views always show the same spot: when the scooter waits at a red light, so does the marker.
+ * Updates write to the DOM directly (about 10 Hz); React only re-renders on expand / collapse.
+ */
+export function RouteOverview({ tracking, register, debug }: {
+  tracking: Tracking;
+  /** Hands this overview the function the engine calls with each rider fix. */
+  register: (fn: ((r: RiderFix) => void) | null) => void;
+  debug?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const live = useRef(tracking);
+  live.current = tracking;
+  const done = useRef<SVGPolylineElement>(null);
+  const marker = useRef<SVGGElement>(null);
+  const left = useRef<HTMLSpanElement>(null);
+  const eta = useRef<HTMLSpanElement>(null);
+  const status = useRef<HTMLSpanElement>(null);
+  const dbg = useRef<HTMLSpanElement>(null);
+
+  // Keyed on the route's content: every tracking update brings a new (equal) route object.
+  const coords = (tracking.route?.coordinates as LngLat[] | undefined) ?? [];
+  const routeKey = coords.length ? `${coords.length}:${coords[0]!.join(',')}:${coords.at(-1)!.join(',')}` : '';
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const route = useMemo<LngLat[]>(() => coordsRef.current, [routeKey]);
+  const geo = useMemo(() => {
+    if (route.length < 2) return null;
+    const lat0 = route[0]![1];
+    const kx = Math.cos((lat0 * Math.PI) / 180);
+    const xs = route.map((p) => p[0] * kx);
+    const ys = route.map((p) => -p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const W = 1000, H = 560, PAD = 60;
+    const s = Math.min((W - 2 * PAD) / (maxX - minX || 1e-6), (H - 2 * PAD) / (maxY - minY || 1e-6));
+    const ox = (W - (maxX - minX) * s) / 2, oy = (H - (maxY - minY) * s) / 2;
+    const proj = (p: LngLat): [number, number] => [ox + (p[0] * kx - minX) * s, oy + (-p[1] - minY) * s];
+    const cum = cumulativeKm(route);
+    return { proj, cum, W, H, pts: route.map(proj).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ') };
+  }, [route]);
+
+  useEffect(() => {
+    if (!geo) return;
+    const fmtKm = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
+    const put = (fix: Pick<RiderFix, 'lng' | 'lat' | 'frac' | 'remainingM' | 'speed' | 'state' | 'signal'>) => {
+      const t = live.current;
+      const here = along(route, geo.cum, fix.frac);
+      const trail = [...here.travelled.slice(0, -1), [fix.lng, fix.lat] as LngLat];
+      done.current?.setAttribute('points', trail.map(geo.proj).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+      const [x, y] = geo.proj([fix.lng, fix.lat]);
+      marker.current?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+      const riding = t.state === 'in_transit' || t.state === 'arriving';
+      if (left.current) left.current.textContent = t.state === 'delivered' ? 'Delivered' : `${fmtKm(fix.remainingM)} left`;
+      // ETA from the displayed rider's distance at the server's planned pace, so it stays consistent
+      // with what the views show (it grows a little while the rider waits at a red light).
+      const pace = t.remaining_distance_km && t.eta_minutes ? (t.remaining_distance_km * 1000) / (t.eta_minutes * 60) : 6.7;
+      const v = Math.min(15, Math.max(3, pace));
+      if (eta.current) eta.current.textContent = riding ? `ETA ~${Math.max(1, Math.ceil(fix.remainingM / v / 60))} min` : '';
+      const stoppedRed = fix.state === 'signal' && fix.speed < 0.3 && fix.signal?.state !== 'green';
+      const label = t.state === 'delivered' ? 'Order delivered'
+        : t.state === 'at_door' ? 'Rider at your door'
+        : t.state === 'at_restaurant' || t.state === 'awaiting_dispatch' ? 'At the restaurant'
+        : stoppedRed ? 'Waiting at a red light'
+        : fix.state === 'follow' && fix.speed < 0.5 ? 'Waiting in traffic'
+        : t.state === 'arriving' ? 'Arriving' : 'On the way';
+      if (status.current) status.current.textContent = label;
+      if (dbg.current) {
+        const brake = (fix.speed * fix.speed) / (2 * 3.2);
+        const sg = fix.signal;
+        const ok = !sg || sg.state === 'green' || sg.distM > brake + 1;
+        dbg.current.textContent = `state ${fix.state} · v ${fix.speed.toFixed(1)} m/s · next signal ${sg ? `#${sg.id} ${sg.state} in ${sg.distM.toFixed(1)} m` : 'none'} · brake ${brake.toFixed(1)} m · ${ok ? 'may go' : 'must stop'}`;
+      }
+    };
+    // Before the 3D scene reports (still loading): the server's position.
+    const t = live.current;
+    const p = liveProgress(t, Date.parse(t.computed_at) - Date.now()) ?? (t.state === 'delivered' ? 1 : 0);
+    const total = geo.cum.at(-1) ?? 0;
+    const km = total > 0 ? distanceAtProgress(geo.cum, timeProfile(route, geo.cum), p) : 0;
+    const pt = along(route, geo.cum, total > 0 ? km / total : 0).point;
+    put({ lng: pt[0], lat: pt[1], frac: total > 0 ? km / total : 0, remainingM: Math.max(0, (total - km) * 1000), speed: 0, state: 'idle', signal: null });
+    register(put);
+    return () => register(null);
+  }, [geo, route, register]);
+
+  if (!geo) return null;
+  const [sx, sy] = geo.proj(route[0]!);
+  const [ex, ey] = geo.proj(route.at(-1)!);
+  return (
+    <section
+      className={`pointer-events-auto absolute z-10 flex flex-col overflow-hidden rounded-xl bg-surface/95 shadow-lg ring-1 ring-line ${
+        expanded ? 'inset-x-2 top-14 bottom-7' : 'right-2 bottom-7 h-32 w-[min(21rem,calc(100%-8.5rem))] sm:h-36'
+      }`}
+      aria-label="Route overview"
+    >
+      <svg viewBox={`0 0 ${geo.W} ${geo.H}`} className="min-h-0 w-full flex-1 bg-[#eef1ec]" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Whole delivery route with the rider's position">
+        <polyline points={geo.pts} fill="none" stroke="#c9d3c5" strokeWidth={26} strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points={geo.pts} fill="none" stroke="#9aa39c" strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="1 22" />
+        <polyline ref={done} fill="none" stroke="#3d4b41" strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={sx} cy={sy} r={20} fill="#fff" stroke="#3d4b41" strokeWidth={6} />
+        <circle cx={ex} cy={ey} r={20} fill="#3d4b41" stroke="#fff" strokeWidth={6} />
+        {expanded && (
+          <>
+            <text x={sx} y={sy - 32} textAnchor="middle" fontSize={26} fill="#3d4b41" fontWeight={600}>{tracking.restaurant?.name ?? 'Restaurant'}</text>
+            <text x={ex} y={ey - 32} textAnchor="middle" fontSize={26} fill="#3d4b41" fontWeight={600}>You</text>
+          </>
+        )}
+        <g ref={marker}>
+          <circle r={expanded ? 18 : 26} fill="#e8590c" stroke="#fff" strokeWidth={7} />
+        </g>
+      </svg>
+      <div className="flex items-center gap-2 border-t border-line px-2.5 py-1 text-[11px] text-ink-soft">
+        <span ref={status} className="truncate font-medium text-ink" aria-live="polite" />
+        <span ref={left} className="tabular-nums" />
+        <span ref={eta} className="tabular-nums" />
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          className="ml-auto grid size-7 shrink-0 place-items-center rounded-md text-ink hover:bg-subtle pointer-coarse:size-10"
+          aria-label={expanded ? 'Shrink the route overview' : 'Expand the route overview'}
+          aria-expanded={expanded}
+        >
+          {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+        </button>
+      </div>
+      {debug && <span ref={dbg} className="block bg-black/70 px-2 py-0.5 font-mono text-[10px] text-white" />}
+    </section>
+  );
+}

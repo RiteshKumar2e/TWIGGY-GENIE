@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, Move, Navigation, Route as RouteIcon } from 'lucide-react';
 import type { Tracking } from '../lib/types';
-import { startStreet, type CameraMode, type StreetEngine, type StreetStats } from './engine';
+import { startStreet, type CameraMode, type RiderFix, type StreetEngine, type StreetStats } from './engine';
+import { RouteOverview } from './RouteOverview';
 import { loadStreetData, type StreetSource } from './streetData';
 import { webglAvailable } from './StreetBoundary';
 
@@ -66,6 +67,11 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
   const debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('streetdebug');
+  // The route overview's update function: the engine hands it the displayed rider (no React state per frame).
+  const riderSink = useRef<((r: RiderFix) => void) | null>(null);
+  const registerOverview = useCallback((fn: ((r: RiderFix) => void) | null) => {
+    riderSink.current = fn;
+  }, []);
 
   useEffect(() => {
     const server = Date.parse(tracking.computed_at);
@@ -102,6 +108,7 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
         customerKind,
         onStatus: (s) => alive && setStatus(s),
         onStats: debug ? setStats : undefined,
+        onRider: (r) => riderSink.current?.(r),
       });
     } catch (err) {
       console.error('Street view could not start:', err);
@@ -256,6 +263,7 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
           {`${stats.fps} fps · ${stats.drawCalls} draws · ${(stats.triangles / 1000).toFixed(0)}k tris\nload ${stats.loadMs ?? '…'} ms · geo ${stats.geometries} · tex ${stats.textures}\nroads ${stats.roads} · bldg ${stats.buildings} · junc ${stats.junctions} · signals ${stats.signals}\ncars ${stats.vehiclesVisible} · people ${stats.pedestriansVisible} · ${stats.phase}${stats.missing.length ? `\nmissing: ${stats.missing.join(', ')}` : ''}\ndata ${source?.source ?? '…'} · try ${attempt}`}
         </pre>
       )}
+      {ready && <RouteOverview tracking={tracking} register={registerOverview} debug={debug} />}
       {ready && <details className="absolute bottom-6 left-2 text-[11px]">
         <summary className="inline-flex min-h-7 cursor-pointer list-none items-center rounded-md bg-surface/90 px-2 py-1 text-ink-soft shadow-sm pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">What's real here?</summary>
         <div className="absolute bottom-full left-0 mb-1 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-md bg-surface/95 p-2.5 text-ink-soft shadow">

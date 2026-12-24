@@ -36,17 +36,22 @@ node scripts/street-qa/serve.cjs ../qa-artifacts/lab-dist 4173
 | `record.cjs <outDir> [url] [seconds]` | Records a WebM of the lab, samples `window.__street` once a second (`samples.json`), screenshots every 15 s and whenever a signal ahead is within 45 m (`signal-<id>-<state>-t<sec>.png`), logs page errors. |
 | `bench.cjs base=<url> new=<url> [--reps=2]` | A/B frame-time benchmark: same timeline points (`start=ride`, `start=mid`), lab clock paused, frame times from `requestAnimationFrame` (mean fps, median, p95), triangles and draw calls. |
 | `lamps.cjs <outDir> [url]` | Close-up stills of the nearest signal heads through the real renderer (tone mapping, fog, sun), saved per lit colour. |
-| `lodgen.mjs <in.glb> <out.glb> <materialRegex>=<keep>[:<minWholeTris>] …` | Foliage LOD: keeps a deterministic fraction of small disconnected pieces (leaf cards, twigs, leaf clusters), scales each kept piece about its centre by 1/√keep, keeps pieces of ≥ minWholeTris whole, strips textures (the app shares the full model's materials by name). |
+| `lodgen.mjs <in.glb> <out.glb> <materialRegex>=<keep>[:<minWholeTris>] …` | Foliage LOD: keeps a deterministic fraction of small disconnected pieces (leaf cards, twigs, leaf clusters), scales each kept piece about its centre by 1/√keep, keeps pieces of ≥ minWholeTris whole, strips textures but keeps the UVs (the app shares the full model's materials by name). `<re>=simplify:<ratio>:<error>` welds and simplifies a primitive instead. |
 
 The LOD files in `public/models/city` were made with:
 
 ```sh
-node scripts/street-qa/lodgen.mjs public/models/city/island_tree_01.glb public/models/city/island_tree_01_lod1.glb "_leaves$=0.3" "_branches$=0.35:8"
-node scripts/street-qa/lodgen.mjs public/models/city/island_tree_02.glb public/models/city/island_tree_02_lod1.glb "_leaves$=0.3" "_branches$=0.35:8"
-node scripts/street-qa/lodgen.mjs public/models/city/shrub_02.glb public/models/city/shrub_02_lod1.glb "^shrub_02$=0.4"
-# hard-surface props: plain mesh simplification, then textures stripped the same way
-npx gltf-transform simplify public/models/city/street_lamp_01.glb lamp.glb --ratio 0.2 --error 0.02
-npx gltf-transform simplify public/models/city/modular_electricity_poles.glb poles.glb --ratio 0.5 --error 0.02
+M=public/models/city
+for t in 01 02; do
+  node scripts/street-qa/lodgen.mjs $M/island_tree_$t.glb $M/island_tree_${t}_lod1.glb "_leaves$=0.3" "_branches$=0.35:8"
+  # LOD2 (beyond 110 m): thin hard, then simplify the remaining limbs and the trunk
+  node scripts/street-qa/lodgen.mjs $M/island_tree_$t.glb lod2-pass1.glb "_leaves$=0.05" "_branches$=0.1:40"
+  node scripts/street-qa/lodgen.mjs lod2-pass1.glb $M/island_tree_${t}_lod2.glb "_branches$=simplify:0.2:0.1" "^island_tree_$t\$=simplify:0.3:0.02"
+done
+node scripts/street-qa/lodgen.mjs $M/shrub_02.glb $M/shrub_02_lod1.glb "^shrub_02$=0.4"
+# hard-surface props: plain mesh simplification
+node scripts/street-qa/lodgen.mjs $M/street_lamp_01.glb $M/street_lamp_01_lod1.glb ".*=simplify:0.2:0.02"
+node scripts/street-qa/lodgen.mjs $M/modular_electricity_poles.glb $M/modular_electricity_poles_lod1.glb ".*=simplify:0.5:0.02"
 ```
 
 Do not use plain `simplify` on foliage: it collapses the leaf cards and far trees turn into bare branches.

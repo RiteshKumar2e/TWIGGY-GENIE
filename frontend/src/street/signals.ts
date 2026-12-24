@@ -10,7 +10,9 @@ import { KERB } from './roads';
 
 interface Head { junction: Junction; phaseA: boolean; red: THREE.MeshStandardMaterial; amber: THREE.MeshStandardMaterial; green: THREE.MeshStandardMaterial }
 
-const ON = { red: new THREE.Color(1, 0.08, 0.04), amber: new THREE.Color(1, 0.62, 0.05), green: new THREE.Color(0.15, 1, 0.35) };
+// Signal colours (linear): red with no green so it cannot read as amber, amber clearly orange-yellow,
+// green leaning blue-green like real signal lenses.
+const ON = { red: new THREE.Color(1, 0.015, 0.005), amber: new THREE.Color(1, 0.42, 0), green: new THREE.Color(0.02, 1, 0.3) };
 
 export interface Signals { group: THREE.Group; update: (t: number) => void; dispose: () => void }
 
@@ -52,7 +54,11 @@ export async function buildSignals(net: Network): Promise<Signals> {
             if (idx < 0) return;
             const own = (list[idx] as THREE.MeshStandardMaterial).clone();
             own.emissive = new THREE.Color(0, 0, 0);
-            own.emissiveIntensity = 2.2;
+            // A lamp is a light source, not a lit surface: ACES tone mapping desaturated a bright red
+            // (emissive ×2.2 over a sunlit red lens) to peach, so the lit lens skips tone mapping and
+            // shows its signal colour as is.
+            own.emissiveIntensity = 1;
+            own.toneMapped = false;
             mats.push(own);
             if (Array.isArray(m.material)) {
               const copy = [...m.material];
@@ -81,10 +87,11 @@ export async function buildSignals(net: Network): Promise<Signals> {
         h.red.emissive.copy(st === 'red' ? ON.red : BLACK);
         h.amber.emissive.copy(st === 'amber' ? ON.amber : BLACK);
         h.green.emissive.copy(st === 'green' ? ON.green : BLACK);
-        // Unlit lenses look dark glass, not coloured paint.
-        h.red.color.set(st === 'red' ? 0xff3322 : 0x3a1210);
-        h.amber.color.set(st === 'amber' ? 0xffaa22 : 0x3a2a08);
-        h.green.color.set(st === 'green' ? 0x33ff66 : 0x0c2a12);
+        // Unlit lenses look dark glass, not coloured paint. A lit lens's own surface colour stays dark
+        // too, so sunlight on it cannot wash the emitted colour out (the emissive carries the colour).
+        h.red.color.set(st === 'red' ? 0x200000 : 0x3a1210);
+        h.amber.color.set(st === 'amber' ? 0x201200 : 0x3a2a08);
+        h.green.color.set(st === 'green' ? 0x002008 : 0x0c2a12);
       }
     },
     dispose: () => mats.forEach((m) => m.dispose()),

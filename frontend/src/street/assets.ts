@@ -13,11 +13,15 @@ export type AssetId =
   | 'car-sedan' | 'car-hatchback-sports' | 'car-suv' | 'car-taxi' | 'car-van' | 'car-truck' | 'car-delivery' | 'car-garbage-truck'
   | 'bus' | 'traffic-light' | 'streetlight';
 
+/** A model file: the asset itself, or its simplified far-distance level of detail (`<id>_lod1.glb`,
+ * made with gltf-transform simplify from the same CC0 source; see CREDITS.md). */
+export type AssetFile = AssetId | `${AssetId}_lod1`;
+
 const BASE = `${import.meta.env.BASE_URL}models/city/`;
 let loader: GLTFLoader | null = null;
-const cache = new Map<AssetId, Promise<GLTF>>();
+const cache = new Map<AssetFile, Promise<GLTF>>();
 
-export function loadAsset(id: AssetId): Promise<GLTF> {
+export function loadAsset(id: AssetFile): Promise<GLTF> {
   loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   let p = cache.get(id);
   if (!p) {
@@ -34,7 +38,7 @@ export interface Prepared {
   size: THREE.Vector3;
 }
 
-export async function prepare(id: AssetId, opts: { height?: number; length?: number; faceZ?: boolean; shadows?: boolean } = {}): Promise<Prepared> {
+export async function prepare(id: AssetFile, opts: { height?: number; length?: number; faceZ?: boolean; shadows?: boolean } = {}): Promise<Prepared> {
   const gltf = await loadAsset(id);
   const src = gltf.scene.clone(true);
   const box = new THREE.Box3().setFromObject(src);

@@ -270,15 +270,44 @@ const SIZE: Partial<Record<AssetId, { height?: number; length?: number }>> = {
 
 /** Load the models in the plan and add them as instanced meshes (progressively, as each loads). */
 /** How far away each kind is still drawn (metres): small things vanish into the fog first. */
-const VIEW: Partial<Record<AssetId, number>> = { island_tree_01: 320, island_tree_02: 320, modular_electricity_poles: 240, street_lamp_01: 240, shrub_02: 110, grass_medium_01: 60, plastic_crate_01: 70, metal_trash_can: 80, planter_box_01: 80 };
+// A 0.3 m crate is ~5 px tall at 40 m (1280×720, 55° fov); its photo-scan mesh (10k triangles, no
+// shared vertices) cannot be simplified, so it is simply not drawn further away.
+const VIEW: Partial<Record<AssetId, number>> = { island_tree_01: 320, island_tree_02: 320, modular_electricity_poles: 240, street_lamp_01: 240, shrub_02: 110, grass_medium_01: 60, plastic_crate_01: 40, metal_trash_can: 80, planter_box_01: 80 };
 const CHUNK = 120;
+/**
+ * Level of detail, per instance: kinds with a simplified `<id>_lod1.glb` draw the full model only
+ * within LOD_FULL metres of the camera and the simplified one beyond. Measured in the street lab
+ * (2026-12-24, Radeon Vega 3): trees alone were 56% of the drawn triangles (31.7k / 25.8k each); the
+ * LOD1 trees are 6.0k / 5.0k, the lamp 2.1k (from 10.7k), the shrub 1.3k (from 4.6k). LOD_HYST keeps
+ * an instance near the boundary from flickering between levels.
+ */
+const LOD_FULL: Partial<Record<AssetId, number>> = { island_tree_01: 45, island_tree_02: 45, street_lamp_01: 35, modular_electricity_poles: 35, shrub_02: 25 };
+const LOD_HYST = 4;
+/** Re-sort instances between levels only after the camera has moved this far (metres). */
+const LOD_STEP = 2;
 
 export interface ScatterLayer { missing: string[]; update: (camera: THREE.Vector3, focus?: THREE.Vector3) => void }
 
 /** Tall props the chase camera can end up inside (or behind): hidden while they are in its way. */
 const TALL: Partial<Record<AssetId, number>> = { island_tree_01: 4.6, island_tree_02: 4.3, street_lamp_01: 1.2, modular_electricity_poles: 1.2 };
-type Tall = { g: THREE.Group; items: Placement[]; r: number; saved: Float32Array[]; hidden: Set<number>; x: number; z: number };
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/** One kind in one 120 m cell: its full-detail group and (optionally) its simplified group. Each
+ * group's instanced meshes hold only the instances drawn at that level, packed at the front
+ * (`count`); `saved` keeps every instance's matrix so they can be re-packed. */
+interface Chunk {
+  items: Placement[];
+  x: number;
+  z: number;
+  far: number;
+  full: { g: THREE.Group; saved: Float32Array[] };
+  low: { g: THREE.Group; saved: Float32Array[] } | null;
+  lodFull: number;
+  tallR: number;
+  /** Per instance: drawn at full detail (only meaningful with a low level). */
+  isFull: Uint8Array;
+  hidden: Set<number>;
+  shown: boolean;
+}
 
 /**
  * Load the models in the plan and add them as instanced meshes, one group per 120 m cell, so the
@@ -292,15 +321,18 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
     else byId.set(it.id, [it]);
   }
   const missing: string[] = [];
-  const chunks: Array<{ g: THREE.Group; x: number; z: number; far: number }> = [];
-  const tall: Tall[] = [];
+  const chunks: Chunk[] = [];
   const vendorMesh = buildVendors(plan.vendors, !lite);
   if (vendorMesh) parent.add(vendorMesh);
   await Promise.all(
     [...byId].map(async ([id, list]) => {
       try {
-        const p = await prepare(id, { ...SIZE[id], shadows: !lite || id.includes('tree') });
+        const opts = { ...SIZE[id], shadows: !lite || id.includes('tree') };
+        const p = await prepare(id, opts);
+        // The far level is optional: if it fails to load, the full model is drawn everywhere.
+        const pLow = LOD_FULL[id] ? await prepare(`${id}_lod1`, opts).catch(() => null) : null;
         if (!isAlive()) return;
+        if (pLow) shareMaterials(p.object, pLow.object);
         const cells = new Map<string, Placement[]>();
         for (const it of list) {
           const k = `${Math.floor(it.x / CHUNK)},${Math.floor(it.z / CHUNK)}`;
@@ -312,29 +344,145 @@ export async function addScatter(plan: ScatterPlan, parent: THREE.Group, isAlive
         const up = new THREE.Vector3(0, 1, 0);
         for (const [k, items] of cells) {
           const mats = items.map((it) => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z), q.setFromAxisAngle(up, it.rot).clone(), new THREE.Vector3(it.scale, it.scale, it.scale)));
-          const g = instanced(p, mats, { castShadow: !lite ? id !== 'grass_medium_01' && id !== 'plastic_crate_01' : id.includes('tree') });
+          const castShadow = !lite ? id !== 'grass_medium_01' && id !== 'plastic_crate_01' : id.includes('tree');
+          const g = instanced(p, mats, { castShadow });
           g.name = `${id}@${k}`;
-          const [cx, cz] = k.split(',').map(Number) as [number, number];
-          chunks.push({ g, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far: (VIEW[id] ?? 200) * (lite ? 0.7 : 1) });
-          parent.add(g);
-          const r = TALL[id];
-          if (r) {
-            const saved = g.children.map((c) => Float32Array.from((c as THREE.InstancedMesh).instanceMatrix.array));
-            tall.push({ g, items, r, saved, hidden: new Set(), x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK });
+          const low = pLow ? instanced(pLow, mats, { castShadow }) : null;
+          const save = (grp: THREE.Group) => ({ g: grp, saved: grp.children.map((c) => Float32Array.from((c as THREE.InstancedMesh).instanceMatrix.array)) });
+          if (low) {
+            low.name = `${id}:lod1@${k}`;
+            low.visible = false;
+            parent.add(low);
           }
+          const [cx, cz] = k.split(',').map(Number) as [number, number];
+          const chunk: Chunk = {
+            items, x: (cx + 0.5) * CHUNK, z: (cz + 0.5) * CHUNK, far: (VIEW[id] ?? 200) * (lite ? 0.7 : 1),
+            full: save(g), low: low ? save(low) : null, lodFull: LOD_FULL[id] ?? 0, tallR: TALL[id] ?? 0,
+            isFull: new Uint8Array(items.length).fill(1), hidden: new Set(), shown: true,
+          };
+          chunks.push(chunk);
+          parent.add(g);
+          // Until the first update places the camera: everything at full detail, nothing simplified.
+          if (low) pack(chunk);
         }
       } catch {
         missing.push(id);
       }
     }),
   );
+  let lodX = Infinity;
+  let lodZ = Infinity;
   return {
     missing,
     update: (cam, focus) => {
-      for (const c of chunks) c.g.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < c.far + CHUNK * 0.71;
-      if (focus) for (const t of tall) hideInTheWay(t, cam, focus);
+      const relod = Math.hypot(cam.x - lodX, cam.z - lodZ) > LOD_STEP;
+      if (relod) {
+        lodX = cam.x;
+        lodZ = cam.z;
+      }
+      for (const c of chunks) {
+        const d = Math.hypot(c.x - cam.x, c.z - cam.z);
+        const shown = d < c.far + CHUNK * 0.71;
+        const wasShown = c.shown;
+        c.shown = shown;
+        if (!shown) {
+          c.full.g.visible = false;
+          if (c.low) c.low.g.visible = false;
+          continue;
+        }
+        // Only cells within reach of the camera can hold an instance that changes level or is in its way.
+        const close = d < CHUNK * 0.71 + Math.max(c.lodFull + LOD_HYST, c.tallR ? CHUNK : 0);
+        let changed = !wasShown;
+        if (c.low && (relod || !wasShown)) changed = relevel(c, cam) || changed;
+        if (c.tallR && focus && (close || c.hidden.size)) changed = rehide(c, cam, focus) || changed;
+        if (changed) pack(c);
+        else if (!wasShown) {
+          c.full.g.visible = true;
+          if (c.low) c.low.g.visible = true;
+        }
+      }
     },
   };
+}
+
+/** Level of each instance by its own distance to the camera (with hysteresis). True if any changed. */
+function relevel(c: Chunk, cam: THREE.Vector3): boolean {
+  let changed = false;
+  c.items.forEach((it, i) => {
+    const d = Math.hypot(it.x - cam.x, it.z - cam.z);
+    const full = c.isFull[i] ? d < c.lodFull + LOD_HYST : d < c.lodFull - LOD_HYST;
+    if (full !== !!c.isFull[i]) {
+      c.isFull[i] = full ? 1 : 0;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+/**
+ * Hide the tall props the camera is inside (canopy or trunk) or that stand on the line from the
+ * subject to the camera; they come back once they are clear. True if any changed.
+ */
+function rehide(c: Chunk, cam: THREE.Vector3, focus: THREE.Vector3): boolean {
+  const ex = cam.x - focus.x;
+  const ez = cam.z - focus.z;
+  const len2 = ex * ex + ez * ez || 1;
+  let changed = false;
+  c.items.forEach((it, i) => {
+    const near = Math.hypot(it.x - cam.x, it.z - cam.z) < c.tallR * it.scale;
+    let block = false;
+    if (!near) {
+      // Trunk or pole between the subject and the camera (not right at the subject, which is never hidden by it).
+      const k = ((it.x - focus.x) * ex + (it.z - focus.z) * ez) / len2;
+      if (k > 0.15 && k < 1.05) block = Math.hypot(focus.x + ex * k - it.x, focus.z + ez * k - it.z) < 1.4;
+    }
+    const hide = near || block;
+    if (hide === c.hidden.has(i)) return;
+    changed = true;
+    if (hide) c.hidden.add(i);
+    else c.hidden.delete(i);
+  });
+  return changed;
+}
+
+/** Write each level's drawn instances (not hidden, at that level) to the front of its meshes. */
+function pack(c: Chunk) {
+  const levels = c.low ? [c.full, c.low] : [c.full];
+  levels.forEach((lv, li) => {
+    let n = 0;
+    lv.g.children.forEach((child, ci) => {
+      const m = child as THREE.InstancedMesh;
+      const src = lv.saved[ci]!;
+      const dst = m.instanceMatrix.array as Float32Array;
+      n = 0;
+      for (let i = 0; i < c.items.length; i++) {
+        if (c.hidden.has(i)) continue;
+        if (c.low && (li === 0) !== !!c.isFull[i]) continue;
+        dst.set(src.subarray(i * 16, i * 16 + 16), n * 16);
+        n++;
+      }
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+    });
+    // An empty level is not drawn at all (no draw call, no program switch).
+    lv.g.visible = c.shown && n > 0;
+  });
+}
+
+/** Give the far level the full model's materials (matched by name), so both levels use the same
+ * textures and shader programs: the LOD file's own texture copies are then never uploaded. */
+function shareMaterials(full: THREE.Object3D, low: THREE.Object3D) {
+  const byName = new Map<string, THREE.Material>();
+  full.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (m) for (const mm of Array.isArray(m) ? m : [m]) byName.set(mm.name, mm);
+  });
+  low.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const pick = (mm: THREE.Material) => byName.get(mm.name) ?? mm;
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(pick) : pick(mesh.material);
+  });
 }
 
 /**
@@ -416,35 +564,3 @@ function buildVendors(vendors: Vendor[], shadows: boolean): THREE.Mesh | null {
   return mesh;
 }
 
-/**
- * Hide the instances of a tall prop chunk that the camera is inside (canopy or trunk) or that stand on
- * the line from the subject to the camera; show them again once they are clear. Only chunks near the
- * camera are touched, and only changed instances are rewritten.
- */
-function hideInTheWay(t: Tall, cam: THREE.Vector3, focus: THREE.Vector3) {
-  if (Math.abs(t.x - cam.x) > CHUNK && Math.abs(t.z - cam.z) > CHUNK && !t.hidden.size) return;
-  const ex = cam.x - focus.x;
-  const ez = cam.z - focus.z;
-  const len2 = ex * ex + ez * ez || 1;
-  let changed = false;
-  t.items.forEach((it, i) => {
-    const near = Math.hypot(it.x - cam.x, it.z - cam.z) < t.r * it.scale;
-    let block = false;
-    if (!near) {
-      // Trunk or pole between the subject and the camera (not right at the subject, which is never hidden by it).
-      const k = ((it.x - focus.x) * ex + (it.z - focus.z) * ez) / len2;
-      if (k > 0.15 && k < 1.05) block = Math.hypot(focus.x + ex * k - it.x, focus.z + ez * k - it.z) < 1.4;
-    }
-    const hide = near || block;
-    if (hide === t.hidden.has(i)) return;
-    changed = true;
-    t.g.children.forEach((c, ci) => {
-      const m = c as THREE.InstancedMesh;
-      if (hide) m.setMatrixAt(i, ZERO);
-      else m.instanceMatrix.array.set(t.saved[ci]!.subarray(i * 16, i * 16 + 16), i * 16);
-    });
-    if (hide) t.hidden.add(i);
-    else t.hidden.delete(i);
-  });
-  if (changed) for (const c of t.g.children) (c as THREE.InstancedMesh).instanceMatrix.needsUpdate = true;
-}

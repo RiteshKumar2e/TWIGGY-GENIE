@@ -47,14 +47,18 @@ export function RideProgress({ tracking }: { tracking: Tracking }) {
     if (Number.isFinite(server)) offset.current = server - Date.now();
   }, [tracking.computed_at]);
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
+  // Re-read the displayed rider while it may still be riding (also at the door: it may be a few metres behind).
+  const ticking = moving || tracking.state === 'at_door';
   useEffect(() => {
-    if (!moving) return;
+    if (!ticking) return;
     const t = setInterval(() => setTick((n) => n + 1), 250);
     return () => clearInterval(t);
-  }, [moving]);
+  }, [ticking]);
 
   // The street view's displayed rider when it is open (same spot as both views), else the server.
-  const shown = moving ? displayedRider(tracking.order_id) : null;
+  // (Also after the server's own rider has arrived, until the street view's rider has finished its door scene.)
+  const live = displayedRider(tracking.order_id);
+  const shown = live && (moving || !live.done) ? live : null;
   const p = shown ? shown.frac : liveProgress(tracking, offset.current) ?? 0;
   const totalKm = tracking.route?.distance_km ?? null;
   const leftKm = totalKm !== null ? totalKm * (1 - p) : tracking.remaining_distance_km;

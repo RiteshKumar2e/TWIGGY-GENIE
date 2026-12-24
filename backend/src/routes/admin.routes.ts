@@ -13,7 +13,7 @@ import { authLimiter } from '../middleware/rateLimit.js';
 import { requireAdmin, currentUser } from '../middleware/auth.js';
 import { parse } from '../middleware/validate.js';
 import { hashPassword } from '../auth/password.js';
-import { canTransition } from '../services/order.service.js';
+import { canTransition, deliveryCheckFor } from '../services/order.service.js';
 import { login, logout } from '../services/user.service.js';
 import { flaggedDescriptions, guardrailMonitor, liveDeliveries, reviewDescription } from '../services/adminMonitor.service.js';
 import { adminPayments } from '../services/payment.service.js';
@@ -719,6 +719,13 @@ export function adminRouter(): Router {
   r.patch('/orders/:id/status', async (req, res) => {
     const b = parse(OrderStatusBody, req.body);
     const adminId = currentUser(req).id;
+    if (b.status === 'DELIVERED') {
+      // Same rule as the simulator (domain/deliveryGuard.ts): never delivered while the rider is still riding.
+      const check = await deliveryCheckFor(req.params.id);
+      if (!check.ok && check.reason !== 'not_out_for_delivery') {
+        throw new AppError('CONFLICT', check.message, { reason: check.reason, remaining_m: check.remainingM === null ? null : Math.round(check.remainingM) });
+      }
+    }
     await db.transaction(async (tx) => {
       const order = await tx.select({ status: schema.orders.status }).from(schema.orders).where(eq(schema.orders.id, req.params.id)).get();
       if (!order) throw new AppError('NOT_FOUND', 'Order not found.');

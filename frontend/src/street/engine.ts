@@ -565,7 +565,9 @@ export function startStreet(o: StreetOptions): StreetEngine {
         else hi = mid;
       }
       const tArr = lo / 1000;
-      const red = hashStr(`${j.id}:${rm.version}`) % 2 === 0;
+      // No red in the last 75 s of the server's ride: a wait there could not be made up within a
+      // scooter's limits before the server's rider reaches the door (and the hand-over starts).
+      const red = hashStr(`${j.id}:${rm.version}`) % 2 === 0 && arr / 1000 - tArr > 75;
       // The rider's approach (route leg from its lower-s side) may run in phase A or B (network.approachPhaseA).
       const pa = approachPhaseA(j, net.route, arm.s, arm.r, -1);
       const u = (red ? 40 - (6 + ((j.id * 7) % 5)) : 5) + (pa ? 0 : 20);

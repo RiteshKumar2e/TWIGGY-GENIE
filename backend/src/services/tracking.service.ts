@@ -17,7 +17,7 @@ import { logger } from '../lib/logger.js';
 import { CITY_REFERENCE_POINTS, haversineKm, validCoord } from '../domain/eta.js';
 import { handoverPhase, type HandoverPhase } from '../domain/handover.js';
 import { pickupPhase, type PickupPhase } from '../domain/pickup.js';
-import { rideLeg, routeVersion, type LegBasis, type LegPolicy, type LegRow } from '../domain/rideTiming.js';
+import { rideLeg, routeVersion, type LegBasis, type LegPolicy, type LegRow, type RideLeg } from '../domain/rideTiming.js';
 import { cumulativeKm, distanceAtProgress, legProgress, timeProfile, parseOsrmRoute, pointAlong, type LngLat, type RiderFix } from '../domain/route.js';
 import type { OrderStatus } from '../db/schema.js';
 import { getOrderForUser } from './order.service.js';
@@ -500,13 +500,16 @@ export async function prepareTracking(orderId: string, nowMs = Date.now()): Prom
  * without any routing call. Used by the simulator (DELIVERED timing) and pay-at-door.
  */
 export async function rideLegsFor(orders: Array<{ id: string; restaurantId: string; dispatchedAtMs: number }>, pickupMs = env.PICKUP_SECONDS * 1000): Promise<Map<string, number>> {
+  const full = await rideLegDetailsFor(orders, pickupMs);
+  return new Map([...full].map(([id, l]) => [id, l.ms]));
+}
+
+/** rideLegsFor with the distance each leg was computed from (the delivery guard reports what is left). */
+export async function rideLegDetailsFor(orders: Array<{ id: string; restaurantId: string; dispatchedAtMs: number }>, pickupMs = env.PICKUP_SECONDS * 1000): Promise<Map<string, RideLeg>> {
   const policy = envLegPolicy();
-  const out = new Map<string, number>();
+  const out = new Map<string, RideLeg>();
   if (orders.length === 0) return out;
-  if (policy.fixedSeconds !== null) {
-    for (const o of orders) out.set(o.id, policy.fixedSeconds * 1000);
-    return out;
-  }
+  // (Fixed demo mode too: its leg is held to a physical speed over the order's distance, rideTiming.ts.)
   let rows: Array<LegRow & { orderId: string }> = [];
   try {
     rows = await db.select({
@@ -526,7 +529,7 @@ export async function rideLegsFor(orders: Array<{ id: string; restaurantId: stri
   const rests = await db.select({ id: schema.restaurants.id, lat: schema.restaurants.lat, lng: schema.restaurants.lng }).from(schema.restaurants).where(inArray(schema.restaurants.id, rids)).all();
   const restById = new Map(rests.filter((r) => validCoord(r.lat, r.lng)).map((r) => [r.id, { lat: r.lat!, lng: r.lng! }]));
   for (const o of orders) {
-    out.set(o.id, rideLeg({ dispatchedAtMs: o.dispatchedAtMs, pickupMs, restaurant: restById.get(o.restaurantId) ?? null, row: rowById.get(o.id) ?? null }, policy).ms);
+    out.set(o.id, rideLeg({ dispatchedAtMs: o.dispatchedAtMs, pickupMs, restaurant: restById.get(o.restaurantId) ?? null, row: rowById.get(o.id) ?? null }, policy));
   }
   return out;
 }

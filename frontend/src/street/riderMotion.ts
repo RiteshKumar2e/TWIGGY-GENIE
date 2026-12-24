@@ -6,19 +6,24 @@
  * Coordinates: stations ℓ in metres along the rider's path (riderRoute.ts). Time: simulation seconds
  * from simClock.ts. Pure TypeScript (no three.js), unit-tested in riderMotion.test.ts.
  *
- * Authority: this controller is the ONLY thing that advances the displayed rider (3D scene, overview
- * marker, progress card and ETA all read it). The server supplies the lifecycle only (ride start, the
- * time the rider is due at the door); its own interpolated position is never chased. Consequences:
- *  - speed, acceleration and braking are a city scooter's, whatever the server's timing: cruise 20–35
- *    km/h, up to 40 km/h when behind schedule, accel ≤ A_MAX, comfortable braking ≤ B_COMF (B_HARD only
- *    for an amber commitment or a car braking ahead). A short route and a long one move alike in metres;
- *  - the pace inside that band is chosen to arrive when the server expects the rider; red lights and
- *    queues are made up afterwards within the band, never by racing;
+ * Authority: the SERVER's simulated rider (tracking.service computeTracking, ℓ_auth). The backend
+ * completes a delivery only when that rider has covered the whole route and handed the order over
+ * (backend domain/deliveryGuard.ts), and its ride timing is physically bounded (12–30 km/h average,
+ * rideTiming.ts), so following it never needs an impossible speed. This controller renders it like a
+ * real rider (3D scene, overview marker, progress card and ETA all read this one rider):
+ *  - it never runs more than AHEAD metres ahead of ℓ_auth (0 before the ride starts: the scooter never
+ *    moves while the rider mounts), so it can never be at the door before the server says so;
+ *  - it may fall behind (signals, queues, curves) by a lag budget, then catches up within a scooter's
+ *    limits: at most V_CATCH (45 km/h), accel ≤ A_MAX, comfortable braking ≤ B_COMF (B_HARD only for an
+ *    amber commitment or a car braking ahead). The budget shrinks to what can still be recovered before
+ *    the server's arrival, so it is caught up when the hand-over starts;
  *  - it NEVER crosses a stop line on red: the stop line is a hard clamp on the scooter's FRONT inside
  *    every substep, so no frame step can carry it over; a perpendicular approach's signal is never asked;
+ *  - a vehicle standing still ahead (not at a red light, not inside the junction) is passed after
+ *    STUCK_PASS seconds on a road wide enough, so nothing can hold the rider for ever;
+ *  - beyond LAG_CUT (tab asleep, a stall) it resynchronises to the server outright (camera cut);
  *  - every stop has a reason (stopReason): signal, traffic, destination, or not started;
- *  - when the server says the delivery is NOT simulated (real GPS), the rider follows the authority only
- *    and traffic has to give way (motion never alters a real position for decoration).
+ *  - when the server says the delivery is NOT simulated (real GPS), the rider follows the authority only.
  */
 
 export interface LeadInfo {
@@ -70,17 +75,18 @@ export interface MotionStats {
 }
 
 export const FRONT = 0.95; // m from the scooter's ground point to its front wheel
+const AHEAD = 2; // m the display may run ahead of the server
 const S0 = 2.0; // m standstill gap to the vehicle ahead
 const T_HEAD = 0.9; // s time headway when following
 const STOP_MARGIN = 0.4; // m short of the stop line
 /** Scooter dynamics (simulation defaults, not legal limits). */
-export const V_CRUISE = 8.3; // m/s (30 km/h) when the server gives no arrival time
-export const V_MIN_CRUISE = 5.6; // m/s (20 km/h) slowest open-road pace
-export const V_MAX = 11.1; // m/s (40 km/h) fastest, only when behind schedule
-export const A_MAX = 1.8; // m/s² comfortable acceleration
-export const B_COMF = 2.8; // m/s² comfortable braking
+export const V_CATCH = 12.5; // m/s (45 km/h): the fastest the rider ever goes, only to make up a wait
+export const A_MAX = 2.0; // m/s² comfortable acceleration
+export const B_COMF = 3.0; // m/s² comfortable braking
 export const B_HARD = 6.5; // m/s² hard braking (amber commitment, a car braking ahead)
-const PACE_MARGIN = 1.12; // plan slightly faster than the bare average, for the waits ahead
+const LAG_CAP_SEC = 20;
+const LAG_CAP_MIN = 40;
+const K_CATCH = 0.15; // 1/s: lag → extra speed
 const ARRIVE_ZONE = 30; // m before the door: slow to a walking-pace park
 const FILTER_WAIT = 2.5; // s stopped behind a vehicle before filtering past it
 const UNFILTERABLE = /bus|truck|garbage/i;
@@ -103,8 +109,8 @@ export class RiderMotion {
   state: 'idle' | 'cruise' | 'curve' | 'follow' | 'signal' | 'filter' | 'arrive' | 'parked' | 'real' = 'idle';
   /** Why the rider is (or is about to be) stationary, or null when it is free to ride. */
   stopReason: 'not_started' | 'signal' | 'traffic' | 'destination' | null = 'not_started';
-  /** Pace chosen for open road (m/s), and the target speed of the last substep. */
-  vPace = V_CRUISE;
+  /** The server's pace (m/s), and the target speed of the last substep. */
+  vPace = 0;
   vTarget = 0;
   stats: MotionStats = { maxLag: 0, maxLagSec: 0, redStops: 0, filters: 0, resyncs: 0, hardClamps: 0 };
   /** Server station minus displayed station (diagnostic only: the server is not chased). */
@@ -122,7 +128,7 @@ export class RiderMotion {
   /** Jump to the authority (first frame, long gap, server jump). Never replays anything. */
   resync(lAuth: number, vAuth: number, len: number) {
     this.l = Math.max(0, Math.min(len, lAuth));
-    this.v = Math.max(0, vAuth);
+    this.v = Math.max(0, Math.min(V_CATCH, vAuth));
     this.a = 0;
     this.split = 0;
     this.splitTarget = 0;
@@ -152,17 +158,34 @@ export class RiderMotion {
       return;
     }
 
-    // ── Pace: the open-road speed that reaches the door when the server expects it, kept inside a
-    // scooter's band (never faster because the server's timing is fast, never a crawl because it is slow).
-    const remaining = Math.max(0, env.len - this.l);
-    let vPace = V_CRUISE;
-    if (env.tRem !== null) vPace = env.tRem > 1 ? (remaining / env.tRem) * PACE_MARGIN : V_MAX;
-    vPace = Math.min(V_MAX, Math.max(V_MIN_CRUISE, vPace));
-    this.vPace = vPace;
-    const late = env.tRem !== null && (env.tRem <= 1 || remaining / env.tRem > 0.85 * V_MAX);
-    const pressure = late ? 1 : 0;
-    this.budget = 0;
-    const vRef = vPace;
+    // ── Budget: how far behind the server the rider may be right now. ──
+    const remaining = Math.max(0, env.len - env.lAuth);
+    const vRef = env.tRem !== null && env.tRem > 1 ? Math.max(env.vAuth, remaining / env.tRem) : env.vAuth;
+    this.vPace = vRef;
+    const vMax = V_CATCH;
+    let budget = Math.max(LAG_CAP_MIN, LAG_CAP_SEC * vRef);
+    if (env.tRem !== null) budget = Math.min(budget, Math.max(0, 0.75 * (vMax * Math.max(0, env.tRem) - remaining)));
+    this.budget = budget;
+    const lagCut = Math.max(300, 2 * Math.max(LAG_CAP_MIN, LAG_CAP_SEC * vRef));
+    let lag = env.lAuth - this.l;
+    if (lag > lagCut || lag < -30) {
+      // Never resync across a stop line that is not green (the red-light rule holds for a jump too).
+      let target = env.lAuth - (env.moving ? 1 : 0);
+      for (let probe = this.l + FRONT - 1; ; ) {
+        const st = env.stopAhead(probe);
+        if (!st || st.l - FRONT > target) break;
+        if (st.state !== 'green') {
+          target = Math.min(target, st.l - STOP_MARGIN - FRONT);
+          break;
+        }
+        probe = st.l + 0.01;
+      }
+      if (target > this.l + 1 || lag < -30) {
+        this.resync(target, target < env.lAuth - 2 ? 0 : env.vAuth, env.len);
+        lag = env.lAuth - this.l;
+      }
+    }
+    const pressure = budget > 0 ? Math.max(0, lag) / budget : lag > 0.5 ? 2 : 0;
     const aMax = A_MAX;
     const bComf = B_COMF;
     const bHard = B_HARD;
@@ -199,7 +222,7 @@ export class RiderMotion {
     }
 
     // ── Filtering decision. ──
-    const vTrackNow = env.moving ? vPace : 0;
+    const vTrackNow = Math.min(vMax, Math.max(0, env.vAuth + K_CATCH * lag + (pressure > 0.5 ? (pressure - 0.5) * 4 : 0)));
     if (env.lead) {
       const slowLead = lead && lead.gap < 14 && lead.speed < Math.max(2.5, 0.6 * vTrackNow);
       const passable = lead && !UNFILTERABLE.test(lead.kind);
@@ -251,9 +274,12 @@ export class RiderMotion {
     for (let i = 0; i < steps; i++) {
       if (lead) leadRear += lead.speed * h;
       const fr = this.l + FRONT;
-      // Before the ride starts (pickup) the scooter waits where it is.
-      let vDes = env.moving ? vPace : 0;
+      const lagI = env.lAuth - this.l;
+      let vDes = Math.min(vMax, Math.max(0, env.vAuth + K_CATCH * lagI + (pressure > 0.5 ? (pressure - 0.5) * 4 : 0)));
       state = 'cruise';
+      // Never ahead of the server by more than AHEAD (0 before the ride: the scooter waits).
+      const allowAhead = env.moving ? AHEAD : 0;
+      vDes = Math.min(vDes, Math.max(0, env.vAuth + 1.2 * (env.lAuth + allowAhead - this.l)));
       // The door: a braking envelope to a stop at the end of the path, walking pace in the last metres.
       const toEnd = env.len - this.l;
       if (toEnd < ARRIVE_ZONE + (this.v * this.v) / (2 * bComf)) {
@@ -289,7 +315,7 @@ export class RiderMotion {
       if (this.filtering && this.split > 0.2) {
         // Passing between lanes: moderate speed (with lead() info a queue is passed at ≤ 20 km/h;
         // without it the queue's speed is unknown, so 32 km/h), more when far behind the server.
-        const vf = Math.min(vPace, env.lead ? 5.5 : 8);
+        const vf = Math.min(vMax, Math.max(env.lead ? 5.5 : 8, pressure > 0.3 ? vRef * (1 + pressure * 0.5) : 0));
         if (vf < vDes) vDes = vf;
         state = 'filter';
       }
@@ -322,6 +348,10 @@ export class RiderMotion {
         v = 0;
         this.a = 0;
         this.stats.hardClamps++;
+      }
+      if (l > env.lAuth + allowAhead) {
+        l = Math.max(this.l, env.lAuth + allowAhead);
+        v = Math.min(v, env.vAuth);
       }
       if (l >= env.len) {
         l = env.len;

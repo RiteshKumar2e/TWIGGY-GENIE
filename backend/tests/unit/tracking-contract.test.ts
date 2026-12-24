@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cumulativeKm, type LngLat } from '../../src/domain/route.js';
 import {
-  deliveredDueAtMs, legDistance, legLockMs, legSecondsForKm, minLegMs, rideLeg, routeVersion, ROUTE_LOCK_GRACE_MS, TYPICAL_RIDE_KM,
+  deliveredDueAtMs, legDistance, legLockMs, legSecondsForKm, minLegMs, physicalLegSeconds, rideLeg, routeVersion, ROUTE_LOCK_GRACE_MS, TYPICAL_RIDE_KM,
   type LegPolicy, type LegRow,
 } from '../../src/domain/rideTiming.js';
 import { createIdSequence, parseLastEventId } from '../../src/lib/sseIds.js';
@@ -39,12 +39,24 @@ describe('ride duration from distance and speed', () => {
     expect(legSecondsForKm(5, policy({ minSeconds: 900 }))).toBe(900);
   });
 
-  it('keeps DELIVERY_LEG_SECONDS as a fixed demo override, whatever the distance', () => {
+  it('keeps DELIVERY_LEG_SECONDS as a demo override, but never faster than a scooter can ride it', () => {
     const fixed = policy({ fixedSeconds: 150 });
-    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 500 }) }, fixed)).toEqual({ ms: 150_000, basis: 'fixed', km: null });
-    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 30_000 }) }, fixed).ms).toBe(150_000);
+    // 500 m in 150 s (12 km/h): within the physical band, kept.
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 500 }) }, fixed)).toEqual({ ms: 150_000, basis: 'fixed', km: 0.5 });
+    // 5.5 km in 150 s would be 132 km/h: lengthened to MAX_AVG_RIDE_KMPH (30 km/h) = 660 s.
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 5500 }) }, fixed).ms).toBe(660_000);
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 30_000 }) }, fixed).ms).toBe(3_600_000);
     expect(minLegMs(fixed)).toBe(150_000);
-    expect(minLegMs(policy())).toBe(120_000);
+    expect(minLegMs(policy())).toBe(10_000);
+  });
+
+  it('keeps every leg inside a scooter\'s physical band (12–30 km/h average)', () => {
+    expect(physicalLegSeconds(150, 5.5)).toBe(660); // too fast → 30 km/h
+    expect(physicalLegSeconds(120, 0.3)).toBe(90); // 9 km/h crawl → 12 km/h
+    expect(physicalLegSeconds(750, 5)).toBe(750); // 24 km/h: unchanged
+    expect(physicalLegSeconds(120, 0)).toBe(10);
+    // Distance mode: a 300 m ride no longer crawls for the 120 s minimum.
+    expect(rideLeg({ dispatchedAtMs: T0, pickupMs: PICKUP, restaurant: RESTAURANT, row: row({ routeDistanceM: 300 }) }, policy()).ms).toBe(90_000);
   });
 
   it('uses the stored road distance when the route was known by the lock time', () => {

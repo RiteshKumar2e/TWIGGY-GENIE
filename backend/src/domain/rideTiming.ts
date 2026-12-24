@@ -1,9 +1,14 @@
 /**
  * How long the simulated ride (pickup → doorstep) lasts for one order. Pure: no I/O, no env, no clock.
  *
- *   fixed mode    (DELIVERY_LEG_SECONDS set):  leg = DELIVERY_LEG_SECONDS for every order (demo override)
+ *   fixed mode    (DELIVERY_LEG_SECONDS set):  leg = DELIVERY_LEG_SECONDS (demo override)
  *   distance mode (default):                   leg = clamp(km ÷ DELIVERY_RIDE_SPEED_KMPH × 3600 s,
  *                                                          DELIVERY_LEG_MIN_SECONDS, DELIVERY_LEG_MAX_SECONDS)
+ * and then, in both modes, inside the PHYSICAL band of a city scooter: never an average above
+ * MAX_AVG_RIDE_KMPH (a 150 s demo leg over 5.5 km would be 130 km/h: the rider on screen cannot do
+ * that, so the server's rider must not either, or the order would be "delivered" while the rider is
+ * still kilometres away), and never below MIN_AVG_RIDE_KMPH (a 300 m ride stretched to 120 s crawls).
+ * The server's rider IS the authority every client renders, so its timing has to be one a rider can ride.
  *
  * `km` comes only from persisted facts, so every caller (tracking REST/SSE, admin monitor, the
  * simulator's DELIVERED timing, pay-at-door) derives the SAME leg for the same order:
@@ -27,6 +32,18 @@ export interface LegPolicy {
   maxSeconds: number;
   /** Straight-line → road distance factor for the estimate (ROAD_DISTANCE_FACTOR). */
   roadFactor: number;
+}
+
+/** Fastest average a simulated ride may have (bends, pull-away, signals and the final approach included). */
+export const MAX_AVG_RIDE_KMPH = 30;
+/** Slowest average (short rides the minimum duration would otherwise stretch into a crawl). */
+export const MIN_AVG_RIDE_KMPH = 12;
+
+/** A ride duration moved into the physical band for its distance (whole seconds, at least 10 s). */
+export function physicalLegSeconds(seconds: number, km: number): number {
+  const lo = Math.ceil((Math.max(0, km) / MAX_AVG_RIDE_KMPH) * 3600 - 1e-6);
+  const hi = Math.max(lo, Math.floor((Math.max(0, km) / MIN_AVG_RIDE_KMPH) * 3600 + 1e-6));
+  return Math.max(10, Math.min(hi, Math.max(lo, Math.round(seconds))));
 }
 
 /** Used only when neither a road route nor a destination was known in time. */
@@ -56,7 +73,7 @@ export interface LegFacts {
 export interface RideLeg {
   ms: number;
   basis: LegBasis;
-  /** Distance the leg was computed from (null in fixed mode). */
+  /** Distance the leg was computed from (the physical band applies to it in both modes). */
   km: number | null;
 }
 
@@ -87,9 +104,9 @@ export function legDistance(f: LegFacts, roadFactor: number): { km: number; basi
 
 /** The leg for one order. Deterministic in its inputs; see the module comment. */
 export function rideLeg(f: LegFacts, p: LegPolicy): RideLeg {
-  if (p.fixedSeconds !== null) return { ms: p.fixedSeconds * 1000, basis: 'fixed', km: null };
   const d = legDistance(f, p.roadFactor);
-  return { ms: legSecondsForKm(d.km, p) * 1000, basis: d.basis, km: d.km };
+  if (p.fixedSeconds !== null) return { ms: physicalLegSeconds(p.fixedSeconds, d.km) * 1000, basis: 'fixed', km: d.km };
+  return { ms: physicalLegSeconds(legSecondsForKm(d.km, p), d.km) * 1000, basis: d.basis, km: d.km };
 }
 
 /** When the simulator may write DELIVERED: dispatch + pickup + ride + doorstep hand-over (= tracking's handover.ends_at). */
@@ -99,7 +116,9 @@ export function deliveredDueAtMs(dispatchedAtMs: number, pickupMs: number, legMs
 
 /** The shortest leg any order can have under this policy (the simulator's candidate pre-filter). */
 export function minLegMs(p: LegPolicy): number {
-  return (p.fixedSeconds ?? p.minSeconds) * 1000;
+  // Fixed mode only ever lengthens the override; distance mode may shorten a tiny ride below the
+  // minimum (MIN_AVG_RIDE_KMPH), down to physicalLegSeconds' 10 s floor.
+  return p.fixedSeconds !== null ? p.fixedSeconds * 1000 : Math.min(p.minSeconds, 10) * 1000;
 }
 
 /** FNV-1a 32-bit over the coordinates: a short, stable id for one route geometry. */

@@ -9,7 +9,7 @@ import { db, schema } from '../db/client.js';
 import type { PaymentMethod, PaymentStatus } from '../db/schema.js';
 import { env } from '../config/env.js';
 import { AppError, isAppError } from '../lib/errors.js';
-import { getOrderForUser, placeOrder } from './order.service.js';
+import { deliveryCheckFor, getOrderForUser, placeOrder } from './order.service.js';
 
 export type PaymentChannel = 'web' | 'mcp' | 'genie';
 
@@ -172,18 +172,10 @@ export async function payOnDelivery(userId: string, orderId: string) {
   if (row.method !== 'cod_demo') throw new AppError('CONFLICT', 'Only Cash on Delivery orders are paid at the door.');
   if (row.status === 'SIMULATED_SUCCESS') return { payment: paymentJson(row), replayed: true };
   if (order.status !== 'DELIVERED') {
-    // Also open while the rider is at the door (the hand-over before DELIVERED; domain/handover.ts).
-    const out = order.status === 'OUT_FOR_DELIVERY'
-      ? await db.select({ at: schema.orderEvents.createdAt }).from(schema.orderEvents)
-        .where(and(eq(schema.orderEvents.orderId, orderId), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY'))).orderBy(desc(schema.orderEvents.createdAt)).get()
-      : undefined;
-    // Same per-order ride leg as tracking and the simulator (domain/rideTiming.ts).
-    let arrived = false;
-    if (out !== undefined) {
-      const { rideLegsFor } = await import('./tracking.service.js'); // lazy: avoids an import cycle via order.service
-      const leg = (await rideLegsFor([{ id: orderId, restaurantId: order.restaurantId, dispatchedAtMs: out.at }])).get(orderId)!;
-      arrived = Date.now() >= out.at + env.PICKUP_SECONDS * 1000 + leg;
-    }
+    // Also open while the rider is at the door (the hand-over before DELIVERED; domain/handover.ts),
+    // by the same delivery guard the simulator uses: the rider has covered the whole route.
+    const check = order.status === 'OUT_FOR_DELIVERY' ? await deliveryCheckFor(orderId) : null;
+    const arrived = check !== null && (check.ok || check.reason === 'handing_over');
     if (!arrived) throw new AppError('CONFLICT', 'Payment at the door opens once the rider reaches your door.');
   }
   if (row.status !== 'PAYMENT_DUE') throw new AppError('CONFLICT', 'Nothing is due on this order.');

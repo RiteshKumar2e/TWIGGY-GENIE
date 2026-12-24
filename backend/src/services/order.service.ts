@@ -8,7 +8,8 @@ import { logger } from '../lib/logger.js';
 import { loadCartState, type CartState, type CartView } from './cart.service.js';
 import { selectedAddressFor } from './address.service.js';
 import { paymentJson, type PaymentChannel } from './payment.service.js';
-import { deliveredDueAtMs, minLegMs } from '../domain/rideTiming.js';
+import { minLegMs } from '../domain/rideTiming.js';
+import { checkDelivery, type DeliveryCheck } from '../domain/deliveryGuard.js';
 
 // ---------------------------------------------------------------------------
 // Lifecycle state machine
@@ -469,10 +470,15 @@ export async function advanceDueOrders(
       .orderBy(asc(schema.orders.updatedAt)).limit(200).all(),
   ]);
   // orders.updatedAt of an OUT_FOR_DELIVERY order is its dispatch time (transition() writes both together).
-  const legs = legMs === undefined ? await tracking.rideLegsFor(out.map((o) => ({ id: o.id, restaurantId: o.restaurantId, dispatchedAtMs: o.updatedAt })), pickupMs) : null;
+  const legs = legMs === undefined ? await tracking.rideLegDetailsFor(out.map((o) => ({ id: o.id, restaurantId: o.restaurantId, dispatchedAtMs: o.updatedAt })), pickupMs) : null;
+  // DELIVERED only through the delivery guard (domain/deliveryGuard.ts): the rider has covered the whole
+  // route and the hand-over is complete. Elapsed time alone, an expired ETA or a missing leg never passes.
   const due = [
     ...steps,
-    ...out.filter((o) => nowMs >= deliveredDueAtMs(o.updatedAt, pickupMs, legs ? (legs.get(o.id) ?? Number.POSITIVE_INFINITY) : legMs!, handoverMs)),
+    ...out.filter((o) => checkDelivery({
+      orderId: o.id, status: o.status, dispatchedAtMs: o.updatedAt, pickupMs, handoverMs,
+      legMs: legs ? (legs.get(o.id)?.ms ?? null) : legMs!, routeKm: legs ? (legs.get(o.id)?.km ?? null) : null,
+    }, nowMs).ok),
   ];
   let advanced = 0;
   for (const o of due) {
@@ -481,14 +487,34 @@ export async function advanceDueOrders(
     try {
       if (await transition(o.id, o.status, next, 'simulator', `Simulated: ${next.toLowerCase().replace(/_/g, ' ')}.`)) {
         advanced++;
-        // Distance-based rides: route the order now, so its duration uses the real road distance.
-        if (next === 'OUT_FOR_DELIVERY' && legMs === undefined && policy.fixedSeconds === null) await tracking.prepareTracking(o.id);
+        // Route the order now, so its duration uses the real road distance (both modes: the demo
+        // override is still held to a physically possible average speed over that distance).
+        if (next === 'OUT_FOR_DELIVERY' && legMs === undefined) await tracking.prepareTracking(o.id);
       }
     } catch (e) {
       logger.warn('simulator.transition_failed', { orderId: o.id, error: String(e) });
     }
   }
   return advanced;
+}
+
+/**
+ * The delivery guard for one order right now, from persisted facts only (status, the OUT_FOR_DELIVERY
+ * event, the order's ride leg). Used by the admin status endpoint and pay-at-door, so nothing can
+ * complete a delivery (or take payment at the door) on a different rule than the simulator.
+ */
+export async function deliveryCheckFor(orderId: string, nowMs = Date.now()): Promise<DeliveryCheck> {
+  const order = await db.select({ status: schema.orders.status, restaurantId: schema.orders.restaurantId }).from(schema.orders).where(eq(schema.orders.id, orderId)).get();
+  if (!order) throw new AppError('NOT_FOUND', 'Order not found.');
+  const out = await db.select({ at: schema.orderEvents.createdAt }).from(schema.orderEvents)
+    .where(and(eq(schema.orderEvents.orderId, orderId), eq(schema.orderEvents.status, 'OUT_FOR_DELIVERY'))).orderBy(desc(schema.orderEvents.createdAt)).get();
+  const pickupMs = env.PICKUP_SECONDS * 1000;
+  const tracking = await import('./tracking.service.js'); // lazy: tracking.service imports this module
+  const leg = out ? (await tracking.rideLegDetailsFor([{ id: orderId, restaurantId: order.restaurantId, dispatchedAtMs: out.at }], pickupMs)).get(orderId) : undefined;
+  return checkDelivery({
+    orderId, status: order.status, dispatchedAtMs: out?.at ?? null, pickupMs, handoverMs: env.HANDOVER_SECONDS * 1000,
+    legMs: leg?.ms ?? null, routeKm: leg?.km ?? null,
+  }, nowMs);
 }
 
 export async function listEventsSince(userId: string, orderId: string, sinceMs: number) {

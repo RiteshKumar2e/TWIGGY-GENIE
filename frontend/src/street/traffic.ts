@@ -28,6 +28,7 @@
 import * as THREE from 'three';
 import { prepare, type AssetId, type Prepared } from './assets';
 import { rng } from './builder';
+import { buildProxy, farAt, planProxy, type ProxyPlan } from './farProxy';
 import { procVehicle, varyProc, type ProcKind } from './vehicles';
 import { at, cumulative, signalState, slice, type Junction, type Lane, type LaneExit, type LaneJunction, type Network, type V2 } from './network';
 import { box, pen, SpatialHash, type Box } from './collide';
@@ -95,6 +96,10 @@ interface Vehicle {
   dims: Dims;
   obj: THREE.Object3D;
   wheels: THREE.Object3D[];
+  /** The full model's parts, and its merged far version (farProxy.ts), shown beyond ~70 m. */
+  detail: THREE.Object3D[];
+  far: THREE.Group;
+  isFar: boolean;
   active: boolean;
   path: Path;
   s: number;
@@ -243,6 +248,7 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
 
   // ── Pool ──
   const vehicles: Vehicle[] = [];
+  const plans = new Map<AssetId | ProcKind, ProxyPlan>();
   const cap = lite ? 36 : 80;
   const firstLane = lanes[0] ?? net.lanes[0];
   for (let i = 0; i < cap && kinds.length && firstLane; i++) {
@@ -285,13 +291,20 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
         m.material = c;
       });
     }
+    // The far version: planned once per kind (same parts), built with this vehicle's own paint.
+    let plan = plans.get(kind.id);
+    if (!plan) plans.set(kind.id, (plan = planProxy(obj)));
+    const detail = [...obj.children];
+    const far = buildProxy(obj, plan);
+    far.visible = false;
+    obj.add(far);
     obj.visible = false;
     group.add(obj);
     // Each vehicle has its own seeded stream, so its choices do not depend on the others.
     const vr = rng(Math.floor(r() * 1e9));
     const two = !!kind.two;
     vehicles.push({
-      id: i, kind, dims: dimsOf.get(kind.id)!, obj, wheels, active: false,
+      id: i, kind, dims: dimsOf.get(kind.id)!, obj, wheels, detail, far, isFar: false, active: false,
       path: sharedLanePath(firstLane), s: 0, v: 0, turn: null, turnAt: Infinity, decided: null, endNext: null, hold: null,
       r: vr, spin: 0, state: 'cruising', waitT: 0, resumeT: 0,
       // Reaction time before moving off from a standstill: varied, so a queue does not start in sync.
@@ -1026,6 +1039,13 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
       // The model origin from the collider: undo the footprint-centre offset.
       v.obj.position.set(bx.x - bx.fx * v.dims.cz - bx.fz * v.dims.cx, 0, bx.z - bx.fz * v.dims.cz + bx.fx * v.dims.cx);
       v.obj.rotation.y = Math.atan2(bx.fx, bx.fz);
+      const isFar = camKnown && farAt(Math.hypot(bx.x - camX, bx.z - camZ), v.isFar);
+      if (isFar !== v.isFar) {
+        v.isFar = isFar;
+        v.far.visible = isFar;
+        for (const d of v.detail) d.visible = !isFar;
+      }
+      if (isFar) continue;
       for (const w of v.wheels) {
         if (v.kind.wheelAxis === 'x') w.rotation.x = v.spin;
         else w.rotation.z = -v.spin;
@@ -1151,6 +1171,8 @@ export async function buildTraffic(net: Network, seed: number, lite: boolean, is
         // Only per-vehicle colour clones: the shared model and procedural templates are reused.
         if (m.isMesh && (m.material as THREE.Material).userData.perVehicle) (m.material as THREE.Material).dispose();
       });
+      // Far versions: merged geometry owned here, one set per kind.
+      for (const pl of plans.values()) for (const part of pl.parts) part.geo.dispose();
       connCache.clear();
       moveCache.clear();
       conflictCache.clear();

@@ -69,9 +69,26 @@ export async function prepare(id: AssetFile, opts: { height?: number; length?: n
     if (m.isMesh) {
       m.castShadow = shadows;
       m.receiveShadow = true;
+      for (const mat of ([] as THREE.Material[]).concat(m.material)) cutoutFoliage(mat);
     }
   });
   return { object: holder, size: new THREE.Box3().setFromObject(holder).getSize(new THREE.Vector3()) };
+}
+
+/**
+ * Leaf cards exported as alpha BLEND are drawn as a cut-out instead: blended leaves write no depth,
+ * so every card behind another is shaded again (and drawn in a sorted, transparent pass), and their
+ * shadows ignore the alpha (whole square cards). Measured (street lab, 2026-12-25, Vega 3, 1280×720):
+ * 3.2 ms a frame in Mumbai, 2.3 ms in Bengaluru, about all the trees cost. With MSAA,
+ * alpha-to-coverage keeps the leaf edges soft.
+ */
+export function cutoutFoliage(mat: THREE.Material) {
+  if (!mat.transparent || !/lea(f|ves)|foliage/i.test(mat.name) || !(mat as THREE.MeshStandardMaterial).map) return;
+  mat.transparent = false;
+  mat.depthWrite = true;
+  mat.alphaTest = 0.5;
+  mat.alphaToCoverage = true;
+  mat.needsUpdate = true;
 }
 
 /**
@@ -95,6 +112,7 @@ export async function prepareLevel(id: AssetFile, full: Prepared, shadows: boole
     if (m.isMesh) {
       m.castShadow = shadows;
       m.receiveShadow = true;
+      for (const mat of ([] as THREE.Material[]).concat(m.material)) cutoutFoliage(mat);
     }
   });
   return { object: holder, size: full.size.clone() };

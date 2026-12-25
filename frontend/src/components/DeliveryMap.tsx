@@ -12,7 +12,6 @@ import { displayedRider } from '../lib/displayedRider';
 import { prefetchStreet, prefetchStreetAssets } from '../street/streetData';
 import { StreetBoundary, webglAvailable } from '../street/StreetBoundary';
 import { RouteSketch } from './RouteSketch';
-import { AvatarPreferenceSelect } from './AvatarPreference';
 import { BUILDINGS_LAYER, addRealBuildings, buildingsOnPlot, buildingsUrl, excludeBuildings } from '../lib/buildings';
 import { createCityDetail } from './cityDetail';
 import { buildRider } from './riderModel';
@@ -588,7 +587,11 @@ const MAP_LOAD_TIMEOUT_MS = 20_000;
  */
 type ViewChoice = 'auto' | 'overview' | 'street';
 
-export function DeliveryMap({ tracking }: { tracking: Tracking }) {
+/**
+ * `admin`: the full-control view (Street view switch, Overview, Satellite, "What's real?", notes).
+ * Customers (the default) get only Follow rider, Free camera and Recenter.
+ */
+export function DeliveryMap({ tracking, admin = false }: { tracking: Tracking; admin?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
   const ready = useRef(false);
@@ -623,7 +626,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const firstName = (profileName ?? '').trim().split(/\s+/)[0] ?? '';
   const home = useRef<HomeState>({ visible: false, lng: 0, lat: 0, heading: 0, flip: false, clock: null, kind: 'neutral', kindKnown: false, seed: '', name: '' });
   home.current.kind = receiverFromPreference(profile?.avatar_preference);
-  home.current.kindKnown = !!profile || profileQuery.isError; // no profile: the neutral figure
+  home.current.kindKnown = admin || !!profile || profileQuery.isError; // no profile (or the admin view): the neutral figure
   const customerKind = home.current.kindKnown ? home.current.kind : null;
   useEffect(() => {
     if (customerKind) preloadHumans([customerHumanId(customerKind)]);
@@ -1096,7 +1099,9 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
   const moving = tracking.state === 'in_transit' || tracking.state === 'arriving';
   // The rider is on the road or at the door: the street view's moment.
   const streetMoment = !!tracking.route && !handoverOver && (moving || arrived || tracking.state === 'at_door' || tracking.state === 'at_restaurant' || tracking.state === 'delivered');
-  const streetView = !streetUnavailable && !webglError && (viewChoice === 'street' || (viewChoice === 'auto' && streetMoment));
+  // Customers: the 3D simulation plays by itself from the moment the delivery starts (pickup, ride,
+  // door), with no way to leave it by mistake. The admin can switch views.
+  const streetView = !streetUnavailable && !webglError && (admin ? viewChoice === 'street' || (viewChoice === 'auto' && streetMoment) : streetMoment);
   // Delivery confirmed and the hand-over over: back to the automatic choice, i.e. the completed overview.
   useEffect(() => {
     if (handoverOver) setViewChoice('auto');
@@ -1141,14 +1146,14 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       {streetView && (
         <StreetBoundary onClose={closeStreet} onRetry={() => setSceneKey((k) => k + 1)}>
         <Suspense fallback={<div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center" role="status"><span className="rounded-full bg-surface/95 px-3 py-1.5 text-xs text-ink-soft shadow ring-1 ring-line">Preparing the 3D street view…</span></div>}>
-          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} onClose={closeStreet} onUnavailable={() => setStreetUnavailable(true)} onCoverChange={(c) => {
+          <StreetScene tracking={tracking} customerKind={customerKind ?? 'neutral'} admin={admin} onClose={closeStreet} onUnavailable={() => setStreetUnavailable(true)} onCoverChange={(c) => {
             covered.current = c;
             if (!c) map.current?.triggerRepaint();
           }} />
         </Suspense>
         </StreetBoundary>
       )}
-      {tracking.route && !streetView && !streetUnavailable && !mapFailed && (
+      {admin && tracking.route && !streetView && !streetUnavailable && !mapFailed && (
         <button
           type="button"
           onClick={() => setViewChoice(streetMoment ? 'auto' : 'street')}
@@ -1171,7 +1176,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
           <LocateFixed className="size-3.5" />{arrived ? 'View the door' : 'Follow rider'}
         </button>
       )}
-      <div className="absolute right-36 bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
+      {admin && <div className="absolute right-36 bottom-10 left-3 flex flex-wrap items-center gap-1.5 sm:bottom-16">
         <details className="relative">
           <summary className="inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 text-xs font-medium text-ink shadow ring-1 ring-line hover:bg-subtle pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
             <Info className="size-3.5" aria-hidden="true" />What's real?
@@ -1200,8 +1205,7 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
         >
           <Layers className="size-3.5" />{satellite ? 'Map view' : 'Satellite'}
         </button>
-        <AvatarPreferenceSelect />
-      </div>
+      </div>}
     </div>
   );
 }

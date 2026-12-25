@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,7 +30,11 @@ import { ResponsiveTable } from '../components/ResponsiveTable';
 import { PasswordInput } from '../components/PasswordInput';
 import { Badge, Button, EmptyState, ErrorNote, Spinner } from '../components/ui';
 import { ALL_ALLERGENS, allergenLabel, CITIES, CUISINES, dateTime, inr, STATUS_LABEL } from '../lib/format';
-import type { Diet, OrderStatus, PaymentMethod, PaymentStatus } from '../lib/types';
+import type { Diet, OrderStatus, PaymentMethod, PaymentStatus, Tracking } from '../lib/types';
+import { TrackingStatusChip } from '../components/TrackingStatusChip';
+
+// The full-control delivery map (maplibre + 3D street view) loads only when an admin opens an order.
+const DeliveryMap = lazy(() => import('../components/DeliveryMap').then((m) => ({ default: m.DeliveryMap })));
 import { METHOD_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE } from '../lib/payments';
 
 type AdminMe = { admin: { id: string; email: string | null; role: string } | null };
@@ -1328,6 +1332,7 @@ export function AdminOrders() {
                 <div><span className="text-muted">Delivery address </span>{detail.data.order.delivery_address ?? '—'}</div>
                 <div><span className="text-muted">ETA at order </span>{detail.data.order.eta_minutes == null ? '—' : `${detail.data.order.eta_minutes} minutes`}</div>
               </div>
+              {['ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(detail.data.order.status) && <AdminOrderMap orderId={detail.data.order.id} />}
               <div className="divide-y divide-line rounded-[6px] border border-line">
                 {detail.data.order.items.map((i) => (
                   <div key={i.dish_id} className="flex justify-between px-3 py-2 text-xs">
@@ -1594,6 +1599,28 @@ export function AdminSettings() {
           <Button variant="danger" size="sm" onClick={() => void logout()}>Sign out of all admin sessions</Button>
         </div>
       </section>
+    </div>
+  );
+}
+
+/** The order's delivery map with every control (customers see only Follow rider, Free camera, Recenter). */
+function AdminOrderMap({ orderId }: { orderId: string }) {
+  const q = useQuery({
+    queryKey: ['admin-order-tracking', orderId],
+    queryFn: () => adminApi<{ tracking: Tracking }>(`/api/admin/orders/${orderId}/tracking`).then((r) => r.tracking),
+    refetchInterval: (query) => (query.state.data && ['DELIVERED', 'CANCELLED'].includes(query.state.data.status) ? false : 3_000),
+  });
+  const t = q.data;
+  return (
+    <div className="relative h-80 overflow-hidden rounded-[6px] border border-line">
+      {q.isLoading ? <Spinner /> : q.error ? <div className="p-3"><ErrorNote>{errorMessage(q.error)}</ErrorNote></div> : t && (t.route || t.destination) ? (
+        <>
+          <Suspense fallback={<Spinner />}><DeliveryMap tracking={t} admin /></Suspense>
+          <TrackingStatusChip t={t} />
+        </>
+      ) : (
+        <p className="grid h-full place-items-center p-4 text-center text-xs text-muted">{t?.notice ?? 'No map for this order.'}</p>
+      )}
     </div>
   );
 }

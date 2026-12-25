@@ -17,6 +17,7 @@ import { canTransition, deliveryCheckFor } from '../services/order.service.js';
 import { login, logout } from '../services/user.service.js';
 import { flaggedDescriptions, guardrailMonitor, liveDeliveries, reviewDescription } from '../services/adminMonitor.service.js';
 import { adminPayments } from '../services/payment.service.js';
+import { computeTracking, loadTrackingInputs } from '../services/tracking.service.js';
 import { PAYMENT_METHODS, PAYMENT_STATUSES } from '../db/schema.js';
 
 const LoginBody = z.object({
@@ -714,6 +715,15 @@ export function adminRouter(): Router {
         })),
       },
     });
+  });
+
+  /** The customer's tracking view of one order, for the admin's full-control delivery map. */
+  r.get('/orders/:id/tracking', async (req, res) => {
+    const order = await db.select({ userId: schema.orders.userId }).from(schema.orders).where(eq(schema.orders.id, req.params.id)).get();
+    if (!order) throw new AppError('NOT_FOUND', 'Order not found.');
+    const now = Date.now();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ tracking: computeTracking(await loadTrackingInputs(order.userId, req.params.id, now), now) });
   });
 
   r.patch('/orders/:id/status', async (req, res) => {

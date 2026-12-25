@@ -15,6 +15,8 @@ interface Props {
   onUnavailable?: (reason: string) => void;
   /** The opaque 3D view is (or stops being) on screen: the map underneath can stop drawing. */
   onCoverChange?: (covering: boolean) => void;
+  /** Admin view: every control and note. Customers get only Follow rider, Free camera and Recenter. */
+  admin?: boolean;
 }
 
 type Status = { status: 'loading' | 'ready' | 'error'; message?: string; notice?: string };
@@ -49,7 +51,7 @@ function applyCamera(e: CameraApi, m: UiCamera) {
  * Retry while the route map underneath stays live. Never an endless spinner: past SLOW_MS the pill
  * offers Retry / Route overview, past GIVE_UP_MS it becomes an error.
  */
-export function StreetScene({ tracking, customerKind, onClose, onUnavailable, onCoverChange }: Props) {
+export function StreetScene({ tracking, customerKind, onClose, onUnavailable, onCoverChange, admin = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const live = useRef(tracking);
   live.current = tracking;
@@ -263,7 +265,7 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
               <>
                 <span className="text-muted">Still working; the route map stays live.</span>
                 <button type="button" onClick={() => setAttempt((a) => a + 1)} className="rounded-md border border-line px-2 py-0.5 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Retry</button>
-                <button type="button" onClick={onClose} className="rounded-md border border-line px-2 py-0.5 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Route overview</button>
+                {admin && <button type="button" onClick={onClose} className="rounded-md border border-line px-2 py-0.5 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Route overview</button>}
               </>
             )}
           </span>
@@ -273,14 +275,16 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
         <div className="pointer-events-auto absolute inset-x-3 top-14 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-lg border border-danger/25 bg-surface p-3 text-xs text-danger shadow" role="alert">
           <span className="min-w-40 flex-1">{status.message} The route map below stays live.</span>
           <button type="button" onClick={() => setAttempt((a) => a + 1)} className="rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Retry</button>
-          <button type="button" onClick={onClose} className="rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Route overview</button>
+          {admin && <button type="button" onClick={onClose} className="rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:bg-subtle pointer-coarse:min-h-11">Route overview</button>}
         </div>
       )}
       {/* Camera controls, top right (the status chip sits top left; the rider is in the lower middle). */}
       <div className={`pointer-events-auto absolute right-2 top-2 flex items-center gap-1.5 ${ready ? '' : 'hidden'}`} role="toolbar" aria-label="Street view camera">
-        <button type="button" onClick={onClose} className={`${btn} rounded-md border border-line bg-surface/95 text-ink shadow-sm hover:bg-subtle`} title="Route overview">
-          <RouteIcon className="size-3.5" aria-hidden="true" /><span className="max-sm:sr-only">Route overview</span>
-        </button>
+        {admin && (
+          <button type="button" onClick={onClose} className={`${btn} rounded-md border border-line bg-surface/95 text-ink shadow-sm hover:bg-subtle`} title="Route overview">
+            <RouteIcon className="size-3.5" aria-hidden="true" /><span className="max-sm:sr-only">Route overview</span>
+          </button>
+        )}
         <div className="inline-flex overflow-hidden rounded-md border border-line bg-surface/95 shadow-sm" role="group" aria-label="Camera mode">
           <button type="button" aria-pressed={mode === 'follow'} onClick={() => pick('follow')} className={`${btn} ${mode === 'follow' ? 'bg-ink text-surface' : 'text-ink hover:bg-subtle'}`} title="Follow rider">
             <Navigation className="size-3.5" aria-hidden="true" /><span className="max-sm:sr-only">Follow rider</span>
@@ -293,15 +297,15 @@ export function StreetScene({ tracking, customerKind, onClose, onUnavailable, on
           <Crosshair className="size-3.5" aria-hidden="true" /><span className="max-sm:sr-only">Recenter</span>
         </button>
       </div>
-      {ready && notice && <div className="absolute inset-x-2 top-14 mx-auto w-fit max-w-sm rounded-md bg-surface/95 px-2 py-1 text-center text-[11px] text-ink-soft shadow-sm" role="note">{notice}</div>}
+      {admin && ready && notice && <div className="absolute inset-x-2 top-14 mx-auto w-fit max-w-sm rounded-md bg-surface/95 px-2 py-1 text-center text-[11px] text-ink-soft shadow-sm" role="note">{notice}</div>}
       {debug && stats && (
         <pre className="pointer-events-none absolute right-2 top-14 rounded bg-black/60 p-2 text-[10px] leading-tight text-white">
           {`${stats.fps} fps · ${stats.drawCalls} draws · ${(stats.triangles / 1000).toFixed(0)}k tris\nload ${stats.loadMs ?? '…'} ms · geo ${stats.geometries} · tex ${stats.textures}\nroads ${stats.roads} · bldg ${stats.buildings} · junc ${stats.junctions} · signals ${stats.signals}\ncars ${stats.vehiclesVisible} · people ${stats.pedestriansVisible} · ${stats.phase}
 ${stats.rider}${stats.missing.length ? `\nmissing: ${stats.missing.join(', ')}` : ''}\ndata ${source?.source ?? '…'} · try ${attempt}`}
         </pre>
       )}
-      {ready && <RouteOverview tracking={tracking} register={registerOverview} debug={debug} />}
-      {ready && <details className="absolute bottom-6 left-2 text-[11px]">
+      {admin && ready && <RouteOverview tracking={tracking} register={registerOverview} debug={debug} />}
+      {admin && ready && <details className="absolute bottom-6 left-2 text-[11px]">
         <summary className="inline-flex min-h-7 cursor-pointer list-none items-center rounded-md bg-surface/90 px-2 py-1 text-ink-soft shadow-sm pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">What's real here?</summary>
         <div className="absolute bottom-full left-0 mb-1 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-md bg-surface/95 p-2.5 text-ink-soft shadow">
           <p><span className="font-medium text-ink">Real:</span> the road route, street layout and road classes (OpenStreetMap), building outlines and heights (Overture Maps), mapped shops.</p>

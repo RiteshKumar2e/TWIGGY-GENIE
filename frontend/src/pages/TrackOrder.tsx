@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Bike, ChefHat, CircleCheck, CircleX, Clock, DoorOpen, MapPinOff, Navigation, Radio, Route as RouteIcon, WifiOff } from 'lucide-react';
 import { HANDOVER_LABEL } from '../lib/handover';
-import { PICKUP_LABEL } from '../lib/pickup';
 import { errorMessage } from '../lib/api';
 import { useLiveOrder } from '../lib/useLiveOrder';
 import type { Tracking } from '../lib/types';
@@ -11,7 +10,6 @@ import { OrderTimeline } from '../components/OrderTimeline';
 import { PayAtDoor } from '../components/PayAtDoor';
 import { RideProgress } from '../components/RideProgress';
 import { ErrorNote, Spinner } from '../components/ui';
-import { displayedRider, fmtRemaining } from '../lib/displayedRider';
 
 // MapLibre is large; load it only on this page.
 const DeliveryMap = lazy(() => import('../components/DeliveryMap').then((m) => ({ default: m.DeliveryMap })));
@@ -86,32 +84,8 @@ export function TrackOrderPage() {
             <Spinner label="Loading map…" />
           ) : showMap && t ? (
             <>
+              {/* Customers see only the camera controls; the status chip is on the admin's map. */}
               <Suspense fallback={<Spinner label="Loading map…" />}><DeliveryMap tracking={t} /></Suspense>
-              {/* Status chip, top left: compact, never over the rider (lower middle) or the camera controls (top right). */}
-              <div className="pointer-events-none absolute top-3 left-3 z-30 max-w-[calc(100%-11rem)] rounded-md bg-surface/95 px-3 py-1.5 text-xs text-ink shadow sm:max-w-[min(60%,26rem)]" aria-live="polite">
-                {t.state === 'awaiting_dispatch'
-                  ? 'Waiting for pickup · the rider appears here when the order is out for delivery'
-                  : t.state === 'at_restaurant'
-                    ? `${PICKUP_LABEL[t.pickup?.phase ?? 'parking']} · simulated, not GPS`
-                  : t.state === 'in_transit' || t.state === 'arriving'
-                    ? 'Rider on the way · simulated, not GPS'
-                    : t.state === 'at_door'
-                      ? `${HANDOVER_LABEL[t.handover?.phase ?? 'parking']} · simulated, not GPS`
-                    : t.state === 'delivered'
-                      ? 'Delivered · this is the route your order took (simulated)'
-                      : 'Simulated rider · not live GPS'}
-                {(t.state === 'in_transit' || t.state === 'arriving') && (t.eta_minutes != null || t.remaining_distance_km != null) && (
-                  <div className="mt-0.5 font-semibold tabular-nums">
-                    {(() => {
-                      // What the street view shows (same spot as the scooter), else the server's figures.
-                      const shown = displayedRider(t.order_id);
-                      const min = shown ? shown.etaMin : t.eta_minutes;
-                      const km = shown ? shown.remainingM / 1000 : t.remaining_distance_km;
-                      return [min != null ? `${min} min` : null, km != null ? `${fmtRemaining(km * 1000)} left` : null].filter(Boolean).join(' · ');
-                    })()}
-                  </div>
-                )}
-              </div>
             </>
           ) : (
             <div className="grid h-full place-items-center p-6 text-center">

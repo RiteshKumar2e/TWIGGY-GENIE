@@ -783,7 +783,7 @@ Provisions a brand-new, isolated evaluation user with the supplied constraints a
 | Cart, order preview, confirmation gate | ✅ Done | Single-use `confirmation_id`; second confirmation above ₹2,000 |
 | Remote MCP server (8 tools) | ✅ Done | Stateless Streamable HTTP, bearer-token identity |
 | Genie conversational ordering | ✅ Done | Text, voice in/out, Hinglish, preference memory |
-| Genie reliability under load | 🟡 Partial | Last eval: 14/40 passed, 0 safety violations; 24 stopped by free-tier rate limits |
+| Evals (40 intents) | ✅ Done | Last run: 30/40 passed (75%), 0 constraint violations; 5 failures were rate limits or dropped connections ([results](#latest-recorded-evaluation-results)) |
 | Live order status (SSE) | ✅ Done | Statuses advanced by the database-backed order simulator |
 | Map tracking | 🟡 Simulated rider | Road route and delivery pin are real; rider position and timing are simulated |
 | 3D street view | ✅ Done | Real streets and buildings from open data; traffic and people are simulated |

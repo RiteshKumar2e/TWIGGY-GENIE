@@ -204,14 +204,14 @@ Environment: `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `JWT_SECRET`, an LLM key (`G
 | SSE instead of WebSockets | One-way updates are enough; works over plain HTTP on Vercel functions | Streams end after ~280 s on Vercel and the client reconnects (`Last-Event-ID`) |
 | Lazy order simulator on Vercel (advance on read) | No background worker or cron needed | Orders move only when someone reads them; reads do a little extra work |
 | Confirmation gate in code, not in the prompt | An LLM cannot place an order the user did not approve | An extra preview → confirm round trip for every order |
-| Free, keyless services (OSRM demo server, OpenFreeMap, Overture Maps, Open-Meteo, Groq free tier) | No billing or secrets needed to run or judge the app | Rate limits and occasional outages (24 of 40 eval intents hit provider limits); each has a fallback |
+| Free, keyless services (OSRM demo server, OpenFreeMap, Overture Maps, Open-Meteo, Groq free tier) | No billing or secrets needed to run or judge the app | Rate limits and occasional outages (3 of 40 eval intents hit provider limits); each has a fallback |
 | 3D street generated in the browser from open data | No paid 3D tiles or API keys | Building heights are estimated where unmapped; heavy on low-end devices, so it uses tiled meshes, far-vehicle proxies and quality tiers |
 
 ---
 
 ## Known Limits
 
-- **Eval pass rate and latency.** The last full run passed 14 of 40 intents with 0 safety violations. 24 intents were stopped by provider rate limits before Genie could act. Turns average about 33.6 s on the free Groq tier. The runner does not yet price `openai/gpt-oss-120b`, so cost is reported as not calculated, with token counts.
+- **Eval pass rate and latency.** The last full run (23 Dec) passed 30 of 40 intents (75%) with 0 constraint violations. 5 failures were infrastructure (3 rate limits, 2 dropped connections); the rest were Genie listing dishes instead of previewing one, or asking instead of saying nothing matches. Turns average about 29.5 s on free-tier models.
 - **The rider is simulated.** The route is real; the position, timing, delivery partner and customer are not.
 - **Photos.** The dataset has no dish photographs; the welcome screen and restaurant covers use per-cuisine photos.
 - **Time zones.** The welcome screen maps any delivery pin inside India's bounding box to `Asia/Kolkata`. That is correct for every city Twiggy serves, but the box also covers parts of neighbouring countries. Opening hours on the server use IST.

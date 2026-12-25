@@ -43,14 +43,16 @@ Twiggy Genie is a full-stack food-commerce platform combining restaurant discove
 10. [Project Structure](#project-structure)
 11. [Local Development](#local-development)
 12. [Environment Configuration](#environment-configuration)
-13. [Demo Access](#demo-access)
+13. [Demo Access](#demo-access) (test logins)
 14. [Testing](#testing)
 15. [Deployment](#deployment)
 16. [API Documentation](#api-documentation)
 17. [Engineering Decisions](#engineering-decisions)
-18. [Roadmap](#roadmap)
-19. [Contributing](#contributing)
-20. [License](#license)
+18. [Feature Status](#feature-status)
+19. [AI Usage Log](#ai-usage-log)
+20. [Roadmap](#roadmap)
+21. [Contributing](#contributing)
+22. [License](#license)
 
 ---
 
@@ -551,6 +553,15 @@ Never commit `.env` files — both `backend/.env` and `frontend/.env` are exclud
 
 No shared hardcoded credentials are committed to this repository. To explore or judge the app safely:
 
+### Test logins
+
+| Role | How to sign in | Password needed |
+|---|---|---|
+| Demo customer | [Live app](https://twiggy-genie-henna-eight.vercel.app/login) → **Explore Demo Account** | No (one click) |
+| Your own customer | `/register` on the live app | Your own |
+| Evaluator / MCP client | `POST https://twiggy-backend.vercel.app/api/eval/token` returns an isolated bearer token for `POST /mcp` | No |
+| Administrator | `/admin/login` | Shared privately with judges in the submission notes, never in this repo |
+
 ### Hackathon Demo Access
 
 On `/login`, press **Explore Demo Account**. You are signed in as a ready-made demo customer and land on the dashboard. Nothing to type, no registration.
@@ -760,6 +771,40 @@ Provisions a brand-new, isolated evaluation user with the supplied constraints a
 - **Why hosted Turso (libSQL)?** Keeps schema and migrations lightweight with Drizzle ORM while enforcing one shared remote database across local dev, tests, and stateless instances — intentionally disallowing silent fallback to ephemeral local SQLite files.
 - **How dietary & allergen restrictions are validated:** Enforced at every stage (`search_restaurants`, `get_menu`, `add_to_cart`, `preview_order`, `place_order`), keeping `jain` strictly distinct from general `veg`, normalizing allergen synonyms, and backing dataset tags with dish-name keyword checks.
 - **How user isolation is maintained:** Every table holding personal or commerce state is keyed by `users.id`. MCP tool schemas never accept a `user_id` parameter; identity is always derived from the verified bearer token.
+
+---
+
+## Feature Status
+
+| Area | Status | Notes |
+|---|---|---|
+| Restaurant discovery, search and filters | ✅ Done | City, cuisine, price, rating, spice, ETA |
+| Diet and allergen guardrails | ✅ Done | Enforced in code at search, menu, cart, preview and place |
+| Cart, order preview, confirmation gate | ✅ Done | Single-use `confirmation_id`; second confirmation above ₹2,000 |
+| Remote MCP server (8 tools) | ✅ Done | Stateless Streamable HTTP, bearer-token identity |
+| Genie conversational ordering | ✅ Done | Text, voice in/out, Hinglish, preference memory |
+| Genie reliability under load | 🟡 Partial | Last eval: 14/40 passed, 0 safety violations; 24 stopped by free-tier rate limits |
+| Live order status (SSE) | ✅ Done | Statuses advanced by the database-backed order simulator |
+| Map tracking | 🟡 Simulated rider | Road route and delivery pin are real; rider position and timing are simulated |
+| 3D street view | ✅ Done | Real streets and buildings from open data; traffic and people are simulated |
+| Payments | 🟡 Simulated | Demo UPI, card and cash on delivery; no real money moves |
+| Group orders from a shared link | ✅ Done | Guests need no account; host checks out through the normal gate |
+| Admin portal | ✅ Done | Catalogue, users, orders, live deliveries, guardrails, audit log |
+| Password reset, email verification | ⬜ Not started | Planned |
+| Real rider app with live GPS | ⬜ Not started | Planned (replaces the simulated rider) |
+
+---
+
+## AI Usage Log
+
+AI tools were used as coding assistants. Every change was reviewed, run and tested before it was committed; the safety rules (guardrails, confirmation gate, identity from the token) are plain code, not prompts.
+
+| Tool | Used for | How it was checked |
+|---|---|---|
+| Claude Code | Pair programming on features and fixes, e.g. 3D street view performance (tiled building meshes, far-vehicle proxies, foliage cutouts), the rider motion fix, the admin-only map controls, tests for these | Typecheck, Vitest suites, production build, and FPS measurements in the street lab (`qa-artifacts/REPORT-2026-12-25.md`) |
+| Groq (`openai/gpt-oss-120b`, `gpt-oss-20b`) and Google Gemini | Runtime model behind Genie (inside the product, not for writing code) | 40-intent evaluation runner (`backend/eval-results/report.json`) |
+
+AI was not used to generate the dataset, the evaluation results or any benchmark numbers.
 
 ---
 

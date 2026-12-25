@@ -282,7 +282,9 @@ const CHUNK = 120;
  * lodgen.mjs). The lamp LOD1 is 2.1k (from 10.7k), the shrub 1.3k (from 4.6k). LOD_HYST keeps an
  * instance near a boundary from flickering between levels.
  */
-const LOD: Partial<Record<AssetId, number[]>> = { island_tree_01: [45, 110], island_tree_02: [45, 110], street_lamp_01: [35], modular_electricity_poles: [35], shrub_02: [25] };
+// Trees: full detail only within 30 m (beyond it LOD1 reads the same at 1280×720; Mumbai's tree-lined
+// streets had ~280k full-detail tree triangles in view with 45 m).
+const LOD: Partial<Record<AssetId, number[]>> = { island_tree_01: [30, 110], island_tree_02: [30, 110], street_lamp_01: [35], modular_electricity_poles: [35], shrub_02: [25] };
 const LOD_HYST = 4;
 /** Re-sort instances between levels only after the camera has moved this far (metres). */
 const LOD_STEP = 2;

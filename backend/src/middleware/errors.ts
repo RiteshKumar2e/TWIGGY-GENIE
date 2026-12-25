@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Request, Response, NextFunction, ErrorRequestHandler } from 'express';
 import { isAppError } from '../lib/errors.js';
+import { describeCauses, isTransientDbError } from '../lib/dbErrors.js';
 import { logger } from '../lib/logger.js';
 import { recordGuardrail } from '../services/guardrailLog.service.js';
 
@@ -42,6 +43,15 @@ export const errorHandler: ErrorRequestHandler = async (err, req, res, _next) =>
     res.status(413).json({ error: { code: 'VALIDATION_ERROR', message: 'Request body too large.' }, request_id: req.requestId });
     return;
   }
-  logger.error('http.unhandled', { rid: req.requestId, error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+  // The database briefly out of reach (deadline, dropped connection): a retryable 503, not a bug.
+  if (isTransientDbError(err)) {
+    logger.warn('http.db_unavailable', { rid: req.requestId, path: req.path, causes: describeCauses(err) });
+    if (!res.headersSent) {
+      res.setHeader('Retry-After', '2');
+      res.status(503).json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The service is busy for a moment. Please try again.' }, request_id: req.requestId });
+    }
+    return;
+  }
+  logger.error('http.unhandled', { rid: req.requestId, error: err instanceof Error ? err.message : String(err), causes: describeCauses(err).slice(1), stack: err instanceof Error ? err.stack : undefined });
   res.status(500).json({ error: { code: 'INTERNAL', message: 'Something went wrong.' }, request_id: req.requestId });
 };

@@ -18,9 +18,12 @@ import { SolidGrid } from './scatter';
 const BAY = 3; // metres per window bay
 /** Walls start below the ground plane (y = -0.04), so no building ever shows a gap at its foot. */
 const FOOT = -0.3;
+/** Exterior paints (linear RGB): mostly whites and creams, with the pastel yellows, pinks, blues and
+ * greens of Indian street houses. */
 const PAINTS: Array<[number, number, number]> = [
   [0.95, 0.92, 0.85], [0.93, 0.88, 0.78], [0.97, 0.96, 0.93], [0.92, 0.84, 0.78], [0.86, 0.84, 0.8],
   [0.94, 0.87, 0.72], [0.8, 0.86, 0.88], [0.84, 0.88, 0.8], [0.9, 0.8, 0.77], [0.93, 0.87, 0.7], [0.86, 0.83, 0.88],
+  [0.95, 0.84, 0.55], [0.93, 0.74, 0.72], [0.68, 0.8, 0.88], [0.74, 0.87, 0.74], [0.96, 0.78, 0.6], [0.8, 0.76, 0.88],
 ];
 // Atlas cells (4 × 2): 0 sliding window + chajja, 1 balcony, 2 small windows, 3 vent only,
 // 4 rolling shutter, 5 glass shop front, 6 door + window, 7 aluminium apartment window.
@@ -291,6 +294,9 @@ function facadeMaterial(anisotropy: number, atlas: THREE.Texture): THREE.MeshSta
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        // The plaster photo is a dirty brown (mean sRGB 124/113/87): keep only its light and dark detail
+        // (stains, trowel marks; luminance over its mean 0.1714, softened), so each wall shows its paint.
+        diffuseColor.rgb = diffuse * 0.8 * mix(1.0, dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.1714, 0.6);
         float glassMask = 0.0;
         if (vExtra.x >= 0.0) {
           vec2 cellXY = vec2(mod(vExtra.x, 4.0), floor(vExtra.x / 4.0));
@@ -307,7 +313,7 @@ function facadeMaterial(anisotropy: number, atlas: THREE.Texture): THREE.MeshSta
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.18, glassMask);');
   };
-  m.customProgramCacheKey = () => 'street-facade-v1';
+  m.customProgramCacheKey = () => 'street-facade-v2';
   return m;
 }
 
@@ -532,7 +538,8 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
     const storey = Math.min(4, Math.max(2.8, (top - 0.9) / floors));
     const isApartment = floors >= 4;
     const paint = PAINTS[Math.floor(r() * PAINTS.length)]!;
-    const tone: [number, number, number] = isApartment ? [0.9, 0.89, 0.86] : paint;
+    // Apartment blocks: the same paints, toned halfway to a light grey (big blocks are rarely bright).
+    const tone: [number, number, number] = isApartment ? [paint[0] * 0.5 + 0.44, paint[1] * 0.5 + 0.44, paint[2] * 0.5 + 0.43] : paint;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const [x, z] of ring) {
       minX = Math.min(minX, x);

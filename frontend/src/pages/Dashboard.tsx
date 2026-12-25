@@ -190,13 +190,14 @@ export function DashboardPage() {
 
       <GenieLauncher profile={p} hasOrders={allOrders.length > 0} />
 
+      {/* min-w-0: a grid column may not grow past the screen to fit its widest child (map, long rows). */}
       <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           {!active && <ActiveOrder orderId={undefined} />}
           <RecentOrders orders={allOrders} />
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <LiveCartPreview />
           <ProfileCard p={p} />
           {ins && ins.favourite_dishes.length > 0 && (

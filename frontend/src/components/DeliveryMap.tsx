@@ -719,7 +719,8 @@ export function DeliveryMap({ tracking }: { tracking: Tracking }) {
       setWebglError(true);
       return;
     }
-    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    // Bottom-right: the top-right corner holds the "Street view (3D)" button, which covered these.
+    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
     // A style that never loads (map service down, blocked or offline) must not leave a blank box:
     // after a while the 2D route sketch is shown on top; it goes away if the map loads later.
     const loadTimer = setTimeout(() => !cancelled && !m.loaded() && setMapFailed(true), MAP_LOAD_TIMEOUT_MS);

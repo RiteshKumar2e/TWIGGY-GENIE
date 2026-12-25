@@ -8,6 +8,7 @@
  *   /?streetlab                          pickup first (30 s), then a distance-based ride (40 km/h, the app's default)
  *   &leg=150                             old fast demo timing (leg seconds; default: distance at 40 km/h)
  *   &start=pickup|ride|mid|arrive|door   where on the timeline to open (mid = opening mid-delivery)
+ *   &city=bengaluru|mumbai|delhi|hyderabad|chennai|pune   which recorded route (fixtures/labRoute*.json)
  *   &speed=4                             initial simulation speed
  *   &real=1                              payload says simulated:false (real GPS behaviour)
  *   &streetdebug                         debug hooks (window.__streetEngine, __streetMotionLog, …)
@@ -21,9 +22,17 @@ import { HANDOVER_PHASES, HANDOVER_SECONDS } from '../../lib/handover';
 import { cumulativeKm, distanceAtProgress, timeProfile, type LngLat } from '../../lib/route';
 import { startStreet, type MotionSnapshot, type RiderFix, type StreetEngine } from '../engine';
 import { RouteOverview } from '../RouteOverview';
-import fixture from '../fixtures/labRoute.json';
+import bengaluru from '../fixtures/labRoute.json';
+import mumbai from '../fixtures/labRoute-mumbai.json';
+import delhi from '../fixtures/labRoute-delhi.json';
+import hyderabad from '../fixtures/labRoute-hyderabad.json';
+import chennai from '../fixtures/labRoute-chennai.json';
+import pune from '../fixtures/labRoute-pune.json';
 
 const q = new URLSearchParams(location.search);
+/** `?city=`: the recorded route to ride (OSRM on OpenStreetMap); Bengaluru unless told. */
+const FIXTURES = { bengaluru, mumbai, delhi, hyderabad, chennai, pune };
+const fixture = FIXTURES[(q.get('city') ?? 'bengaluru').toLowerCase() as keyof typeof FIXTURES] ?? bengaluru;
 const ROUTE = fixture.route.coordinates as LngLat[];
 const CUM = cumulativeKm(ROUTE);
 const PROFILE = timeProfile(ROUTE, CUM);

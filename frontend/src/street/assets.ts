@@ -86,7 +86,8 @@ export function cutoutFoliage(mat: THREE.Material) {
   if (!mat.transparent || !/lea(f|ves)|foliage/i.test(mat.name) || !(mat as THREE.MeshStandardMaterial).map) return;
   mat.transparent = false;
   mat.depthWrite = true;
-  mat.alphaTest = 0.5;
+  // Below 0.5: the soft edges of the leaf texture still count, so the canopy keeps its fill.
+  mat.alphaTest = 0.4;
   mat.alphaToCoverage = true;
   mat.needsUpdate = true;
 }

@@ -810,12 +810,13 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
   const wallMat = facadeMaterial(anisotropy, atlas);
   // Closed from every side: a footprint drawn with the wrong winding still shows a wall, never a hole.
   wallMat.side = THREE.DoubleSide;
-  // Tiled, not one city-wide mesh: off-screen tiles are culled by the camera and by the sun's
-  // 110 m shadow frustum (Mumbai's ~300k building triangles were all re-drawn in every shadow pass).
-  const TILE = 80;
-  const addTiled = (gb: GeoBuilder, mat: THREE.Material, name: string, cast: boolean, receive: boolean) => {
+  // The heavy meshes are tiled, not city-wide: off-screen tiles are culled by the camera and by the
+  // sun's 110 m shadow frustum (Mumbai's ~300k building triangles were all re-drawn in every shadow
+  // pass). Tiles are large because each one is a draw call per pass; the light meshes stay whole.
+  const TILE = 160;
+  const add = (gb: GeoBuilder, mat: THREE.Material, name: string, cast: boolean, receive: boolean, tiled: boolean) => {
     if (gb.empty) return;
-    for (const geo of gb.buildTiles(TILE)) {
+    for (const geo of tiled ? gb.buildTiles(TILE) : [gb.build()]) {
       const m = new THREE.Mesh(geo, mat);
       m.name = name;
       m.castShadow = cast;
@@ -823,18 +824,18 @@ export function buildBuildings(foots: BuildingFoot[], net: Network, shops: numbe
       group.add(m);
     }
   };
-  addTiled(walls, wallMat, 'building-walls', true, true);
+  add(walls, wallMat, 'building-walls', true, true, true);
   const roofMat = pbr('dirty_concrete', anisotropy, { color: 0xc4beb4 });
   roofMat.side = THREE.DoubleSide;
-  addTiled(roofs, roofMat, 'building-roofs', true, true);
+  add(roofs, roofMat, 'building-roofs', true, true, true);
   const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.55, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  addTiled(signs, signMat, 'shop-signs', false, false);
+  add(signs, signMat, 'shop-signs', false, false, false);
   const awnMat = new THREE.MeshStandardMaterial({ map: awnTex, roughness: 0.85, side: THREE.DoubleSide });
-  addTiled(awnings, awnMat, 'awnings', true, false);
+  add(awnings, awnMat, 'awnings', true, false, false);
   const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05, side: THREE.DoubleSide });
-  addTiled(trim, trimMat, 'building-details', true, true);
+  add(trim, trimMat, 'building-details', true, true, true);
   const railMat = new THREE.MeshStandardMaterial({ map: railTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.4 });
-  addTiled(rails, railMat, 'railings', false, false);
+  add(rails, railMat, 'railings', false, false, false);
   if (tanks.length) {
     const geo = new THREE.CylinderGeometry(0.62, 0.62, 1.3, 14, 2);
     // Moulded ribs of a Sintex-style tank.

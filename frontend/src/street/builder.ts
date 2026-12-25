@@ -106,6 +106,50 @@ export class GeoBuilder {
     return g;
   }
 
+  /**
+   * The same triangles split into square ground tiles (by triangle centre), one geometry per tile.
+   * A whole-city merged mesh is never culled, so every frame (and every shadow pass) draws all of
+   * it; tiles let the camera and the sun's shadow frustum skip what they cannot see.
+   */
+  buildTiles(tile: number): THREE.BufferGeometry[] {
+    const buckets = new Map<string, number[]>();
+    const p = this.pos;
+    for (let t = 0; t + 2 < this.idx.length; t += 3) {
+      const a = this.idx[t]!;
+      const b = this.idx[t + 1]!;
+      const c = this.idx[t + 2]!;
+      const cx = (p[a * 3]! + p[b * 3]! + p[c * 3]!) / 3;
+      const cz = (p[a * 3 + 2]! + p[b * 3 + 2]! + p[c * 3 + 2]!) / 3;
+      const key = `${Math.floor(cx / tile)},${Math.floor(cz / tile)}`;
+      let list = buckets.get(key);
+      if (!list) buckets.set(key, (list = []));
+      list.push(a, b, c);
+    }
+    const out: THREE.BufferGeometry[] = [];
+    for (const tris of buckets.values()) {
+      const part = new GeoBuilder();
+      part.withColor = this.withColor;
+      part.withExtra = this.withExtra;
+      const remap = new Map<number, number>();
+      for (const v of tris) {
+        let nv = remap.get(v);
+        if (nv === undefined) {
+          nv = part.pos.length / 3;
+          remap.set(v, nv);
+          part.pos.push(p[v * 3]!, p[v * 3 + 1]!, p[v * 3 + 2]!);
+          part.nor.push(this.nor[v * 3]!, this.nor[v * 3 + 1]!, this.nor[v * 3 + 2]!);
+          part.uv.push(this.uv[v * 2]!, this.uv[v * 2 + 1]!);
+          // Same layout as build(): the attribute arrays line up with the vertices.
+          if (this.withColor) for (let k = 0; k < 3; k++) part.col.push(this.col[v * 3 + k] ?? 1);
+          if (this.withExtra) for (let k = 0; k < 4; k++) part.extra.push(this.extra[v * 4 + k] ?? this.defaultExtra[k]!);
+        }
+        part.idx.push(nv);
+      }
+      out.push(part.build());
+    }
+    return out;
+  }
+
   get empty() {
     return this.idx.length === 0;
   }

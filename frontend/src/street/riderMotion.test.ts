@@ -267,4 +267,20 @@ describe('RiderMotion', () => {
     for (const p of log.filter((q) => q.t < 55)) expect(p.l + FRONT).toBeLessThan(carRear);
     expect(log.at(-1)!.l + FRONT).toBeGreaterThan(carRear + 10); // moves on once it clears
   });
+
+  it('makes up a red light at a 40 km/h server pace when the road cap is V_CATCH (a 40 km/h cap never could)', { timeout: 20_000 }, () => {
+    // The server averages 40 km/h; a 25 s red light at 600 m puts the rider ~280 m behind.
+    const vAuth = 40 / 3.6;
+    const red = (t: number) => t > 40 && t < 65;
+    const stop = (t: number): StopInfo => ({ l: 600, state: red(t) ? 'red' : 'green', redLeft: red(t) ? 65 - t : 0, id: 1 });
+    const lagAt = (cap: number, at: number) => {
+      const { log } = run({ len: 4000, vAuth, seconds: 200, stop, vLimit: () => cap });
+      const p = log.find((q) => q.t >= at)!;
+      return p.lAuth - p.l;
+    };
+    // Old road cap (40 km/h = the average itself): still far behind two minutes after the light.
+    expect(lagAt(vAuth, 190)).toBeGreaterThan(100);
+    // V_CATCH road cap: back with the server.
+    expect(lagAt(V_CATCH, 190)).toBeLessThan(15);
+  });
 });

@@ -36,7 +36,7 @@ import { pbr, disposeTextures } from './materials';
 import { disposeAssets } from './assets';
 import { angleDelta, damp } from './coords';
 import { buildRiderPath, buildRouteModel, stationMap, type RiderPath } from './riderRoute';
-import { B_COMF, FRONT, RiderMotion, type LeadInfo, type MotionEnv } from './riderMotion';
+import { B_COMF, FRONT, RiderMotion, V_CATCH, type LeadInfo, type MotionEnv } from './riderMotion';
 import { SimClock } from './simClock';
 import { CameraRig, type CameraMode, type CameraState } from './camera';
 import { attachDebugOverlay, debugOn } from './debugOverlay'; // [city]
@@ -492,7 +492,10 @@ export function startStreet(o: StreetOptions): StreetEngine {
       door = bld.door ?? { x: endP.x + lx * (route.hw + route.sw + 3), z: endP.z + lz * (route.hw + route.sw + 3), nx: -lx, nz: -lz };
 
       // The rider's path along the left lane of the route road, and its stop lines in path stations.
-      path = buildRiderPath(route.pts, route.hw, 40);
+      // Road cap = V_CATCH (55 km/h), not the 40 km/h average: the server's pace already averages in
+      // signals, bends and traffic, so a 40 km/h cap kept the rider permanently behind it (it could
+      // never make up a red light). Cruising still targets the server's pace; only catching up goes faster.
+      path = buildRiderPath(route.pts, route.hw, V_CATCH);
       if (riderLane) {
         // Lane ↔ path stations by local projection (not one global ratio: that drifts metres on curves
         // and parked the scooter on the zebra); the stop lines and the lead car use the same map.
